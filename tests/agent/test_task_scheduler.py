@@ -467,10 +467,14 @@ class TestSchedulerIntegration:
         s = TaskScheduler()
         s.schedule_interval(0.03, lambda: None)
         s.start()
-        time.sleep(0.2)  # extended window for reliable scheduling
+        # Poll instead of a fixed sleep: a fixed 0.2s window produced only 4
+        # runs on a loaded CI runner (2026-11-27). The deadline bounds a hang.
+        deadline = time.monotonic() + 5.0
+        while s.list_jobs()[0]["run_count"] < 5 and time.monotonic() < deadline:
+            time.sleep(0.01)
         s.shutdown(wait=True)
         jobs = s.list_jobs()
-        assert jobs[0]["run_count"] >= 5  # ~0.2/0.03 = 6-7 expected, safe lower bound
+        assert jobs[0]["run_count"] >= 5
 
 
 class TestGetScheduler:

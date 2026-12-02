@@ -12,8 +12,12 @@ All notable changes to Aurelius are documented in this file.
   use; a BF16 merge audit found most low-magnitude LoRA updates round back to the
   base weights. The post-release distillation pilot is still under evaluation, and
   no claim is made for it.
-- **Repository**: the open Dependabot backlog is now 148 alerts (was 125). Two
-  scheduled CI runs failed in the memory test job, and the cause is open.
+- **Repository**: the open Dependabot backlog is now 148 alerts (was 125).
+- **Tests**: stabilized two timing-flaky tests that failed scheduled CI on
+  2026-11-27 and 2026-12-01. `test_run_count_increments` now polls with a 5 s
+  deadline instead of a fixed 0.2 s sleep. The default limit for
+  `test_massive_append_performance` is now 60 s (was 10 s), and
+  `SDB_APPEND_MAX_SECONDS` still overrides it.
 
 ## 2026-11-17
 

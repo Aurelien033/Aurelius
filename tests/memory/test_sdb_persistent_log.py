@@ -165,9 +165,10 @@ def test_wal_mode_survives_interrupt() -> None:
 
 def test_massive_append_performance() -> None:
     # Threshold is deliberately generous: CI runners (shared, virtualized)
-    # have shown 5.0-6.0s on this loop while dev machines sit well under.
-    # Regression signal is order-of-magnitude, not a tight bound.
-    max_seconds = float(os.environ.get("SDB_APPEND_MAX_SECONDS", "10.0"))
+    # usually take 5-6s on this loop, but have hit 16.7s (2026-12-01) with
+    # no code change. Regression signal is order-of-magnitude, not a tight
+    # bound, so the default sits ~10x above the typical runner time.
+    max_seconds = float(os.environ.get("SDB_APPEND_MAX_SECONDS", "60.0"))
     tmp, path = _tmp_db()
     with tmp:
         log = SDBPersistentLog(path)
