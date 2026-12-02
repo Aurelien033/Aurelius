@@ -140,21 +140,23 @@ class AureliusHandler(BaseHTTPRequestHandler, _JSONMixin):
 
     def _serve_static(self, relative_path: str) -> None:
         """Serve a file from the built frontend dist directory."""
-        frontend_root = _FRONTEND_DIST.resolve()
+        root_str = os.path.realpath(_FRONTEND_DIST)
+        frontend_root = Path(root_str)
         parsed_path = unquote(urlparse(relative_path).path)
         safe_path = parsed_path.lstrip("/").replace("\\", "/")
         try:
-            file_path = (frontend_root / safe_path).resolve()
-        except OSError:
+            resolved = os.path.realpath(os.path.join(root_str, safe_path))
+        except (OSError, ValueError):
             self.send_response(403)
             self.end_headers()
             return
 
-        if file_path != frontend_root and frontend_root not in file_path.parents:
+        if resolved != root_str and not resolved.startswith(root_str + os.sep):
             self.send_response(403)
             self.end_headers()
             return
 
+        file_path = Path(resolved)
         if not file_path.exists() or file_path.is_dir():
             # Fallback to index.html for SPA routing
             index_path = frontend_root / "index.html"

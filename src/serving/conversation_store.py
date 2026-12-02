@@ -89,14 +89,15 @@ class ConversationStore:
 
     def save(self, conversation_id: str, messages: list[dict]) -> None:
         """Atomically persist *messages* to disk."""
-        path = self._path(conversation_id)
+        digest = self._conversation_digest(conversation_id)
+        path = self.storage_dir / f"{digest}.json"
         payload = json.dumps(messages, ensure_ascii=False, indent=2)
 
         def _write() -> None:
             # Atomic write: write to temp file in the same directory, then rename
             fd, tmp = tempfile.mkstemp(
                 dir=self.storage_dir,
-                prefix=f".tmp-{conversation_id}-",
+                prefix=f".tmp-{digest[:16]}-",
                 suffix=".json",
             )
             try:

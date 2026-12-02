@@ -45,3 +45,18 @@ def test_workspace_session_flow(client: TestClient):
     result = prompt.json()["result"]
     assert result["mode"] == "coding"
     assert "Summarize" in result["prompt"]
+
+
+def test_workspace_rejects_paths_outside_root(client: TestClient, tmp_path, monkeypatch):
+    """POST /workspaces must not register (and later list) arbitrary host dirs."""
+    root = tmp_path / "root"
+    (root / "inside").mkdir(parents=True)
+    monkeypatch.setenv("AURELIUS_WORKSPACE_ROOT", str(root))
+
+    for bad in ("/etc", "..", "../..", "inside/../../", str(tmp_path)):
+        resp = client.post("/workspaces", json={"path": bad})
+        assert resp.status_code == 400, bad
+
+    ok = client.post("/workspaces", json={"path": "inside"})
+    assert ok.status_code == 200
+    assert ok.json()["path"] == str((root / "inside").resolve())

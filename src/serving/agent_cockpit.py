@@ -65,12 +65,24 @@ class PermissionEngine:
         return self._decisions.get(action_id)
 
 
+def _workspace_root() -> str:
+    """Directory that every workspace must live under.
+
+    Defaults to the server's working directory; override with
+    ``AURELIUS_WORKSPACE_ROOT``.
+    """
+    return os.path.realpath(os.environ.get("AURELIUS_WORKSPACE_ROOT") or os.getcwd())
+
+
 class WorkspaceManager:
     def __init__(self) -> None:
         self._workspaces: dict[str, WorkspaceRecord] = {}
 
     def create(self, path: str) -> WorkspaceRecord:
-        workspace_path = str(Path(path or os.getcwd()).resolve())
+        root = _workspace_root()
+        workspace_path = os.path.realpath(os.path.join(root, path or "."))
+        if workspace_path != root and not workspace_path.startswith(root + os.sep):
+            raise ValueError("workspace path must be inside the workspace root")
         record = WorkspaceRecord(
             id=uuid.uuid4().hex[:12],
             path=workspace_path,
@@ -179,7 +191,10 @@ if app:
 
     @app.post("/workspaces")
     async def create_workspace(req: CreateWorkspaceRequest):
-        record = workspace_mgr.create(req.path or os.getcwd())
+        try:
+            record = workspace_mgr.create(req.path)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
         workspaces[record.id] = record
         return _workspace_payload(record)
 
