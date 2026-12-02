@@ -28,7 +28,7 @@ full = [
     "trl>=1.12.0",
     "peft>=0.19.1",
     "pydantic>=2.13.5",
-    "pillow>=12.3.0",
+    "pillow>=13.0.0",
     "huggingface_hub>=1.30.0",
     "pyarrow>=14.0.0",
     "scipy>=1.12.0",
@@ -79,7 +79,7 @@ dev = [
         "openai>=3.8.0",
         "psutil>=6.0.0",
         "einops>=0.8.0",
-        "msgpack>=1.2.1",]
+        "msgpack>=1.2.3",]
 
 xgrammar = [
     # Optional structured-output decoding. Moved out of dev/serve because
@@ -97,7 +97,7 @@ aurelius-api = "src.backend:start_api"
 aurelius-server = "gateway.aurelius_api:start"
 
 [build-system]
-requires = ["setuptools>=84.0.0"]
+requires = ["setuptools>=84.1.0"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
