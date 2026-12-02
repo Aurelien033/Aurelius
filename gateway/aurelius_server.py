@@ -151,7 +151,10 @@ class AureliusHandler(BaseHTTPRequestHandler, _JSONMixin):
             self.end_headers()
             return
 
-        if resolved != root_str and not resolved.startswith(root_str + os.sep):
+        if resolved == root_str:
+            # The root itself is a directory: serve the SPA entry point.
+            resolved = os.path.join(root_str, "index.html")
+        if not resolved.startswith(root_str + os.sep):
             self.send_response(403)
             self.end_headers()
             return
