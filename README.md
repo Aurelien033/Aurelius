@@ -57,27 +57,33 @@ prototypes into reproducible artifacts, and expand agentic tool-use evaluation.
 
 ## Current Status
 
-*Snapshot: 2026-11-17. Full detail: [progress report](docs/reports/PROGRESS-2026-11-17.md).*
+*Snapshot: 2026-12-02. Full detail: [progress report](docs/reports/PROGRESS-2026-12-02.md).*
 Anchor links in this section are stable across status-date updates.
 
 ### In flight
 
 - **Aurelius-9B public state** — merged bf16 checkpoint is public and non-gated on
-  Hugging Face under Apache-2.0. Claim scope stays limited to the observed-loss
-  screen; quantized formats and adapters have no release date or parity claim.
-- **Papers** — the SISA arXiv package is assembled but not submitted; a
-  near-misses / instrument-fragility paper is in draft.
-- **Agentic tooling** — the evaluation harness, audit logger, and head store are
-  tested artifacts. The latter two are libraries or staged files, not wired into
-  serving or training.
-- **Security backlog** — 125 open Dependabot alerts on `main` at 2026-11-17
-  (8 critical, 56 high, 52 moderate, 9 low). Remediation is open. The older
+  Hugging Face under Apache-2.0 (revision unchanged since 2026-11-08). Claim scope
+  stays limited to the observed-loss screen.
+- **Post-release training** — a distillation pilot is under evaluation. Attempt 1
+  failed its no-harm check: free-running generations looped (exposure bias).
+  Attempt 2, with an anchor term and replay data, is being graded. No verdict is
+  claimed yet.
+- **Papers** — the SISA paper is revised to include a passing pre-registered
+  follow-up, replicated on two model families. Status: draft, not submitted.
+- **Prototypes** — a weight-shared looped-layer block that folds into a stock
+  deeper checkpoint. It passes CPU parity checks. No quality claim.
+- **Security backlog** — 148 open Dependabot alerts on `main` at 2026-12-02
+  (9 critical, 62 high, 68 moderate, 9 low). Remediation is open. The older
   "34 → 2" figure below is a 2026-09 snapshot, not current state.
 
 ### Measured results (published)
 
 | Result | Finding |
 |---|---|
+| SISA follow-up (2026-11-25/29) | A pre-registered follow-up with a margin-based admission rule **passed** on Qwen (24 of 32 tests show a benefit, 0 show harm). It **replicated** on Mistral-7B (24 benefit, 0 harm). The earlier top-1 rule's failure stays published. |
+| Thinking-budget study (2026-11-28) | Capping reasoning length on the public 9B caused **no accuracy loss** at either budget and used about 0.66× and 0.76× the tokens. One of three hypotheses (code gain) did **not replicate**. |
+| BF16 merge audit (2026-11-28) | 81% of LoRA-adapted weights round back to bit-identical base values in a BF16 merge, because the change is below half a ulp. The effect on behavior is unknown. |
 | Self-improvement pilot (2026-09) | Rejection-SFT stayed within noise: gated **+0.8pp**, committee **+1.2pp**, unfiltered **−2.0pp**; round 2 self-regressed **−7.2pp**. Swapping only the objective to RLVR (GRPO) produced the first movement on both axes: **+2.4pp pass@1 / +6.0pp pass@8**, with 60.6% of groups carrying zero reward variance. |
 | Falsification series E1–E10 | The default α range capped GDN memory at ~2–3 tokens (0.5¹⁷ ≈ 7.6e-6). Fixed in model defaults: **100% vs 2.3% recall at delay 17**. |
 | 9B hybrid code audit | 10 bugs found, fixed, and re-verified (chunked scan, RoPE/KV-cache positions, beta gate, OPD loop, real eval harness). 5/5 integration tests, 8/8 scan cases. |
@@ -175,6 +181,7 @@ is shown by the badges above and in the [Actions tab](https://github.com/Aurelie
 | Document | Description |
 |---|---|
 | [CHANGELOG.md](CHANGELOG.md) | Release history |
+| [docs/reports/PROGRESS-2026-12-02.md](docs/reports/PROGRESS-2026-12-02.md) | Public-safe progress since 2026-11-17 |
 | [docs/reports/PROGRESS-2026-11-17.md](docs/reports/PROGRESS-2026-11-17.md) | Public-safe progress since 2026-10-08 |
 | [paper/CLAIMS_LEDGER.md](paper/CLAIMS_LEDGER.md) | Evidence ledger backing the paper's claims |
 | [release/ARTIFACT_MANIFEST.md](release/ARTIFACT_MANIFEST.md) | Release artifact manifest |

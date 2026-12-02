@@ -2,6 +2,19 @@
 
 All notable changes to Aurelius are documented in this file.
 
+## 2026-12-02
+
+- **Documentation**: README status refreshed to 2026-12-02. Added
+  `docs/reports/PROGRESS-2026-12-02.md` (compiled from the lab's Claude, Codex, and
+  Gemini session records) and indexed it.
+- **Research**: the SISA pre-registered follow-up passed on two model families; a
+  thinking-budget study on the public 9B showed no accuracy loss at reduced token
+  use; a BF16 merge audit found most low-magnitude LoRA updates round back to the
+  base weights. The post-release distillation pilot is still under evaluation, and
+  no claim is made for it.
+- **Repository**: the open Dependabot backlog is now 148 alerts (was 125). Two
+  scheduled CI runs failed in the memory test job, and the cause is open.
+
 ## 2026-11-17
 
 - **Documentation**: README reorganized around project direction, stable status
