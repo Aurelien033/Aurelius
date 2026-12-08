@@ -2,6 +2,17 @@
 
 All notable changes to Aurelius are documented in this file.
 
+## 2026-12-07
+
+- **Documentation**: Refreshed README status to 2026-12-07 and added
+  `docs/reports/PROGRESS-2026-12-07.md` (indexed in `docs/reports/README.md`).
+- **Campaign (`Aurelius-Zero-4B-A1B`)**: Documented the from-scratch 4B-total /
+  ~1B-active hybrid GDN+RoPE looped MoE pretraining campaign (Stage-1 Leg 1A
+  100M tokens complete, Leg 1B active past 184.7M tokens) and the Dec 6–7
+  canary matrix (including `NaN` divergence boundaries and raw-FIM nulls).
+- **Post-release (`Aurelius-9B`)**: Recorded P1 v3 length-balanced KD closure
+  (`+0.77 pp` Mean4) and P3 RLVR from-base pass (`+4.77 pp` Mean4, `n=840`).
+
 ## 2026-12-02
 
 - **Documentation**: README status refreshed to 2026-12-02. Added

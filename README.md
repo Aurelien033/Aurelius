@@ -57,30 +57,35 @@ prototypes into reproducible artifacts, and expand agentic tool-use evaluation.
 
 ## Current Status
 
-*Snapshot: 2026-12-02. Full detail: [progress report](docs/reports/PROGRESS-2026-12-02.md).*
+*Snapshot: 2026-12-07. Full detail: [progress report](docs/reports/PROGRESS-2026-12-07.md).*
 Anchor links in this section are stable across status-date updates.
 
 ### In flight
 
+- **Aurelius-Zero-4B-A1B (primary campaign, from-scratch pretraining)** —
+  4B-total / ~1B-active sparse MoE (`3:1` Gated DeltaNet : RoPE `500k`, `k=2`
+  looped middle core, Sinkhorn `xHC` `N=4`, `1` shared + routed `top-1`, `32k`
+  vocab, hybrid Muon + AdamW, WSD linear). Stage-1 Leg 1A (`100M` tokens)
+  **COMPLETE** (`val_loss 3.1263`); Leg 1B (`100M → 300M` tokens) **ACTIVE**
+  (past `184.7M` tokens, `val_loss 2.7842`); Leg 1C (`300M → 600M`) queued.
+  No downstream capability claim yet.
 - **Aurelius-9B public state** — merged bf16 checkpoint is public and non-gated on
   Hugging Face under Apache-2.0 (revision unchanged since 2026-11-08). Claim scope
   stays limited to the observed-loss screen.
-- **Post-release training** — a distillation pilot is under evaluation. Attempt 1
-  failed its no-harm check: free-running generations looped (exposure bias).
-  Attempt 2, with an anchor term and replay data, is being graded. No verdict is
-  claimed yet.
+- **Post-release training (secondary)** — distillation pilot v3 (length-balanced)
+  eliminated v2's math truncation regression (`+0.77 pp` Mean4, `0` real drops).
+  RLVR from-base (`n=840`) passed (`+4.77 pp` Mean4).
 - **Papers** — the SISA paper is revised to include a passing pre-registered
   follow-up, replicated on two model families. Status: draft, not submitted.
-- **Prototypes** — a weight-shared looped-layer block that folds into a stock
-  deeper checkpoint. It passes CPU parity checks. No quality claim.
-- **Security backlog** — 148 open Dependabot alerts on `main` at 2026-12-02
-  (9 critical, 62 high, 68 moderate, 9 low). Remediation is open. The older
-  "34 → 2" figure below is a 2026-09 snapshot, not current state.
+- **Security backlog** — open Dependabot lockfile advisories were patched on
+  `2026-12-02`; 148 open alerts remained on `main` at that snapshot.
 
 ### Measured results (published)
 
 | Result | Finding |
 |---|---|
+| Aurelius-Zero-4B-A1B pretraining canaries (2026-12-06/07) | Small-scale canaries locked `WSD linear`, `32k` vocab, `RoPE 500k`, `muon_mom=0.90` / `lr=0.015`, `z_loss=5e-4`, `aux_ce=0.10 + self_kd=0.15` (`87.5%` drafter agree), and `15%` sentinel-tagged FIM. Published nulls/divergences: `muon_mom=0.97` (`NaN`), `z_loss >= 1e-3` stacked with `aux_draft=0.15 + softcap=30` (`NaN`), raw FIM without sentinels (regressed L2R & FIM). |
+| Aurelius-9B P3 RLVR from-base (2026-12-05) | Pooled `n=840` **PASS / REAL**: **+4.77 pp** Mean4 (Code +10.00 pp, Science +5.00 pp, Cyber +2.00 pp, Math +2.08 pp). Earlier GRPO rollout audit found 15.4% multi-`\boxed{}` stuffing; `AUR-VER-02` passed 0/10 false accepts. |
 | SISA follow-up (2026-11-25/29) | A pre-registered follow-up with a margin-based admission rule **passed** on Qwen (24 of 32 tests show a benefit, 0 show harm). It **replicated** on Mistral-7B (24 benefit, 0 harm). The earlier top-1 rule's failure stays published. |
 | Thinking-budget study (2026-11-28) | Capping reasoning length on the public 9B caused **no accuracy loss** at either budget and used about 0.66× and 0.76× the tokens. One of three hypotheses (code gain) did **not replicate**. |
 | BF16 merge audit (2026-11-28) | 81% of LoRA-adapted weights round back to bit-identical base values in a BF16 merge, because the change is below half a ulp. The effect on behavior is unknown. |
