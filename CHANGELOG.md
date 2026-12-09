@@ -2,6 +2,13 @@
 
 All notable changes to Aurelius are documented in this file.
 
+## 2026-12-09
+
+- Updated [Aurelius-Zero campaign status](docs/reports/PROGRESS-2026-12-09.md)
+  through 540.9M Stage-1 tokens and documented the checkpoint parameter count.
+- Recorded the Atlantic-CC mixture comparisons, architecture canary results,
+  and the scope of the local DiLoCo validation.
+
 ## 2026-12-07
 
 - **Documentation**: Refreshed README status to 2026-12-07 and added
