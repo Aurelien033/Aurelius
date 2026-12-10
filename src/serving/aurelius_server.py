@@ -15,7 +15,7 @@ Endpoints
 Static:
   GET  /                       → serve built React app
   GET  /assets/*               → serve Vite-generated assets
-  GET  /vite.svg               → serve static assets
+  GET  /favicon.svg            → serve the Aurelius icon
 
 API (JSON):
   GET  /api/health             → health check

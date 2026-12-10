@@ -4,6 +4,8 @@ All notable changes to Aurelius are documented in this file.
 
 ## 2026-12-09
 
+- Removed the standalone trading package, generic utility examples, and
+  unused frontend starter assets.
 - Updated [Aurelius-Zero campaign status](docs/reports/PROGRESS-2026-12-09.md)
   through 540.9M Stage-1 tokens and documented the checkpoint parameter count.
 - Recorded the Atlantic-CC mixture comparisons, architecture canary results,
