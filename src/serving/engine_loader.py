@@ -31,6 +31,7 @@ def make_mock_generate_fn() -> Callable[[ChatRequest], str]:
                 break
         return f"Mock response to: {last_user_message}"
 
+    _generate._is_mock = True  # type: ignore[attr-defined]
     return _generate
 
 

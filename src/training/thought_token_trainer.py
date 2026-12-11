@@ -122,7 +122,7 @@ class ThoughtTokenInserter:
 
         if self.config.loss_on_thoughts:
             # At each thought position t, the label is the next token in the full sequence
-            # i.e., labels[:, t] = full_ids[:, t + 1]
+            # i.e., labels[:, t] = full_ids[:, t]
             # For thought positions in [T_start, T_start+K), that's [T_start+1, T_start+K+1)
             # We only unmask the thought positions (not the prompt prefix)
             thought_start = TK - self.config.n_thought_tokens  # = T (prompt length)
@@ -130,7 +130,7 @@ class ThoughtTokenInserter:
 
             for t in range(thought_start, thought_end):
                 # label at position t is the token at position t+1
-                labels[:, t] = full_ids[:, t + 1]
+                labels[:, t] = full_ids[:, t]
 
         return labels
 

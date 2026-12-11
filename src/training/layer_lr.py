@@ -213,11 +213,8 @@ class LayerLRTrainer:
         self.model.train()
         self.optimizer.zero_grad()
 
-        # Shift labels: predict next token
-        labels = input_ids[:, 1:].contiguous()
-        model_input = input_ids[:, :-1].contiguous()
-
-        loss, logits, past_key_values = self.model(model_input, labels=labels)
+        # AureliusTransformer.forward shifts labels internally
+        loss, logits, past_key_values = self.model(input_ids, labels=input_ids)
 
         loss.backward()
         self.optimizer.step(step)

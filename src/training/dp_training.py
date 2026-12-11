@@ -147,9 +147,7 @@ class DPTrainer:
 
         # Forward — model returns (loss, logits, past_key_values)
         # Use next-token prediction: labels are input_ids shifted left by 1
-        labels = input_ids[:, 1:].contiguous()
-        inputs = input_ids[:, :-1].contiguous()
-        loss, logits, pkv = self.model(inputs, labels=labels)
+        loss, logits, pkv = self.model(input_ids, labels=input_ids)
 
         # Backward
         loss.backward()

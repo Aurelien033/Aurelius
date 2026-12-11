@@ -81,7 +81,6 @@ def create_api_server(
         auth_middleware=auth_mw,
     )
     server._started_at = time.time()
-    server._is_mock = model_path is None
     server.model_id = os.environ.get("AURELIUS_MODEL_ID", "aurelius")
     return server
 
