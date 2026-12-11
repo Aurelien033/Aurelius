@@ -196,7 +196,7 @@ class TauBenchScorer:
           per_task         : list[dict]  (individual score_trajectory results)
           n_tasks          : int
         """
-        if not tasks or not trajectories:
+        if not tasks:
             return {
                 "success_rate": 0.0,
                 "avg_turns": 0.0,
@@ -205,25 +205,45 @@ class TauBenchScorer:
                 "domain_breakdown": {},
                 "per_task": [],
                 "n_tasks": 0,
+                "n_completed": 0,
+                "completion_rate": 0.0,
             }
 
-        n = min(len(tasks), len(trajectories))
+        traj_by_id: dict[str, Any] = {}
+        for tr in trajectories:
+            tid = getattr(tr, "task_id", "")
+            if tid:
+                traj_by_id[tid] = tr
+
+        n_tasks = len(tasks)
+        n_completed = 0
         per_task = []
         domain_successes: dict[str, list[bool]] = defaultdict(list)
         domain_turns: dict[str, list[int]] = defaultdict(list)
 
-        for i in range(n):
-            try:
-                result = self.score_trajectory(tasks[i], trajectories[i])
-            except Exception:
+        for i, task in enumerate(tasks):
+            tid = getattr(task, "task_id", "")
+            traj = traj_by_id.get(tid) if tid else (trajectories[i] if i < len(trajectories) else None)
+            if traj is None:
                 result = {
                     "success": False,
                     "turns": 0,
                     "tool_accuracy": 0.0,
                     "partial_credit": 0.0,
                 }
+            else:
+                n_completed += 1
+                try:
+                    result = self.score_trajectory(task, traj)
+                except Exception:
+                    result = {
+                        "success": False,
+                        "turns": 0,
+                        "tool_accuracy": 0.0,
+                        "partial_credit": 0.0,
+                    }
             per_task.append(result)
-            domain = _safe_str(getattr(tasks[i], "domain", "unknown"))
+            domain = _safe_str(getattr(task, "domain", "unknown"))
             domain_successes[domain].append(bool(result["success"]))
             domain_turns[domain].append(int(result["turns"]))
 
@@ -231,9 +251,9 @@ class TauBenchScorer:
         turns_list = [r["turns"] for r in per_task]
         tool_acc_list = [r["tool_accuracy"] for r in per_task]
 
-        success_rate = sum(successes) / n
-        avg_turns = sum(turns_list) / n if n > 0 else 0.0
-        tool_accuracy = sum(tool_acc_list) / n if n > 0 else 0.0
+        success_rate = sum(successes) / n_tasks
+        avg_turns = sum(turns_list) / n_tasks
+        tool_accuracy = sum(tool_acc_list) / n_tasks
 
         # Efficiency: reward agents that succeed with fewer turns.
         # Normalised so that completing every task in 1 turn → 1.0.
@@ -259,7 +279,9 @@ class TauBenchScorer:
             "efficiency_score": efficiency_score,
             "domain_breakdown": domain_breakdown,
             "per_task": per_task,
-            "n_tasks": n,
+            "n_tasks": n_tasks,
+            "n_completed": n_completed,
+            "completion_rate": n_completed / n_tasks,
         }
 
     def check_success(

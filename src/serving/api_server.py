@@ -55,6 +55,8 @@ class ChatRequest:
     stream: bool = False
     system: str | None = None
     amc: dict | None = None
+    tools: list[dict] | None = None
+    tool_choice: Any = None
 
 
 @dataclass
@@ -90,6 +92,7 @@ def _check_auth_and_rate_limit(handler: BaseHTTPRequestHandler) -> bool:
     if auth_mw is not None:
         auth_result = auth_mw.authenticate(dict(handler.headers))
         if not auth_result.authenticated:
+            handler._last_block_status = 401  # type: ignore[attr-defined]
             handler._send_error(401, auth_result.error or "Unauthorized")
             return False
 
@@ -109,6 +112,7 @@ def _check_auth_and_rate_limit(handler: BaseHTTPRequestHandler) -> bool:
             result = rate_limiter.check(identifier)
 
         if not result.allowed:
+            handler._last_block_status = 429  # type: ignore[attr-defined]
             handler.send_response(429)
             handler.send_header("Content-Type", "application/json")
             handler.send_header("Retry-After", str(int(result.retry_after_s) + 1))
@@ -158,13 +162,20 @@ def _validate_chat_request(body: dict) -> ChatRequest:
     if not (1 <= max_tokens <= 32_768):
         raise ValueError("max_tokens must be between 1 and 32768")
 
+    tools = body.get("tools")
+    if tools is not None and (not isinstance(tools, list) or not all(isinstance(t, dict) for t in tools)):
+        raise ValueError("tools must be a list of objects")
+
     return ChatRequest(
-        model=str(body.get("model", "aurelius")),
+        model=model_str if "model_str" in locals() else str(body.get("model", "aurelius")),
         messages=messages,
         temperature=temperature,
         max_tokens=max_tokens,
         stream=bool(body.get("stream", False)),
         system=body.get("system"),
+        amc=body.get("amc"),
+        tools=tools,
+        tool_choice=body.get("tool_choice"),
     )
 
 
@@ -359,7 +370,7 @@ class AureliusRequestHandler(BaseHTTPRequestHandler):
             self._record_metrics(start, 200)
             return
         if not _check_auth_and_rate_limit(self):
-            self._record_metrics(start, 401)
+            self._record_metrics(start, getattr(self, "_last_block_status", 401))
             return
         if self.path == "/v1/models":
             model_id = getattr(self.server, "model_id", "aurelius")
@@ -391,7 +402,7 @@ class AureliusRequestHandler(BaseHTTPRequestHandler):
             self._record_metrics(start, 404)
             return
         if not _check_auth_and_rate_limit(self):
-            self._record_metrics(start, 401)
+            self._record_metrics(start, getattr(self, "_last_block_status", 401))
             return
 
         try:
@@ -501,6 +512,7 @@ class AureliusServer(HTTPServer):
         rate_limiter: TokenBucketLimiter | RateLimiterChain | None = None,
         coalescer: RequestCoalescer | None = None,
         bind_and_activate: bool = True,
+        is_mock: bool | None = None,
     ):
         super().__init__(
             (host, port),
@@ -512,6 +524,7 @@ class AureliusServer(HTTPServer):
         self.auth_middleware = auth_middleware
         self.rate_limiter = rate_limiter
         self.coalescer = coalescer
+        self._is_mock = bool(getattr(generate_fn, "_is_mock", False)) if is_mock is None else bool(is_mock)
 
 
 def create_server(
@@ -524,6 +537,7 @@ def create_server(
     rate_limiter: TokenBucketLimiter | RateLimiterChain | None = None,
     coalescer: RequestCoalescer | None = None,
     bind_and_activate: bool = True,
+    is_mock: bool | None = None,
 ) -> AureliusServer:
     if host not in ("127.0.0.1", "localhost", "::1") and (
         auth_middleware is None or not auth_middleware.is_configured
@@ -541,6 +555,7 @@ def create_server(
         rate_limiter=rate_limiter,
         coalescer=coalescer,
         bind_and_activate=bind_and_activate,
+        is_mock=is_mock,
     )
 
 
@@ -553,6 +568,7 @@ def make_mock_generate_fn() -> Callable[[ChatRequest], str]:
                 break
         return f"Mock response to: {last_user_message}"
 
+    _generate._is_mock = True  # type: ignore[attr-defined]
     return _generate
 
 
@@ -671,7 +687,7 @@ if __name__ == "__main__":
         n_spec_tokens=args.n_spec_tokens,
     )
     server = create_server(args.host, args.port, generate_fn, auth_middleware=auth_mw)
-    server._is_mock = args.engine == "mock"
+    server._is_mock = (backend_label == "mock") or bool(getattr(generate_fn, "_is_mock", False))
     server._started_at = time.time()
     logger.info(
         "Aurelius API server listening on http://%s:%d (engine=%s)",
