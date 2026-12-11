@@ -223,7 +223,9 @@ class TauBenchScorer:
 
         for i, task in enumerate(tasks):
             tid = getattr(task, "task_id", "")
-            traj = traj_by_id.get(tid) if tid else (trajectories[i] if i < len(trajectories) else None)
+            traj = (
+                traj_by_id.get(tid) if tid else (trajectories[i] if i < len(trajectories) else None)
+            )
             if traj is None:
                 result = {
                     "success": False,

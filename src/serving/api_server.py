@@ -28,6 +28,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Any
 
 from .auth_middleware import DEFAULT_AUTH_MIDDLEWARE, AuthConfig, AuthMiddleware
 from .cors_middleware import CORS
@@ -163,11 +164,13 @@ def _validate_chat_request(body: dict) -> ChatRequest:
         raise ValueError("max_tokens must be between 1 and 32768")
 
     tools = body.get("tools")
-    if tools is not None and (not isinstance(tools, list) or not all(isinstance(t, dict) for t in tools)):
+    if tools is not None and (
+        not isinstance(tools, list) or not all(isinstance(t, dict) for t in tools)
+    ):
         raise ValueError("tools must be a list of objects")
 
     return ChatRequest(
-        model=model_str if "model_str" in locals() else str(body.get("model", "aurelius")),
+        model=str(body.get("model", "aurelius")),
         messages=messages,
         temperature=temperature,
         max_tokens=max_tokens,
@@ -524,7 +527,9 @@ class AureliusServer(HTTPServer):
         self.auth_middleware = auth_middleware
         self.rate_limiter = rate_limiter
         self.coalescer = coalescer
-        self._is_mock = bool(getattr(generate_fn, "_is_mock", False)) if is_mock is None else bool(is_mock)
+        self._is_mock = (
+            bool(getattr(generate_fn, "_is_mock", False)) if is_mock is None else bool(is_mock)
+        )
 
 
 def create_server(
