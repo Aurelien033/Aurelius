@@ -22,6 +22,7 @@ with their date in mind. The live status lives in the repo README and `CHANGELOG
 | [PROGRESS-2026-12-02.md](PROGRESS-2026-12-02.md) | 2026-12-02 | Public-safe progress since 2026-11-17 |
 | [PROGRESS-2026-12-07.md](PROGRESS-2026-12-07.md) | 2026-12-07 | Aurelius-Zero-4B-A1B from-scratch pretraining & canary matrix |
 | [PROGRESS-2026-12-09.md](PROGRESS-2026-12-09.md) | 2026-12-09 | Zero Stage 1, proxy results, Stage-2 data, and DiLoCo validation |
+| [PROGRESS-2026-12-12.md](PROGRESS-2026-12-12.md) | 2026-12-12 | Zero >1.04B tokens, systems/precision audits, 112B readout, `TRACE_PLAN` falsification |
 
 ## MVP traceability
 

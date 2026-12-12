@@ -57,18 +57,19 @@ prototypes into reproducible artifacts, and expand agentic tool-use evaluation.
 
 ## Current Status
 
-*Snapshot: 2026-12-09. Full detail is in the [progress report](docs/reports/PROGRESS-2026-12-09.md).*
+*Snapshot: 2026-12-12. Full detail is in the [progress report](docs/reports/PROGRESS-2026-12-12.md).*
 Anchor links in this section are stable across status-date updates.
 
 ### In flight
 
 - **Aurelius-Zero-4B-A1B (primary campaign, from-scratch pretraining)** —
-  Stage-1 Leg 1B reached **300.0M tokens**. Leg 1C reached **540.9M tokens**
-  at step 8,254, with a best observed validation loss of **2.4418**.
+  Stage-1 Leg 1D completed at **1,000,013,824 tokens** (step `15,259`, median
+  `2,219.1 tok/s`), and Leg 1E is active at **1,040,777,216 tokens** (step
+  `15,881`, `val_loss=2.2576` at step `15,800`, `40.91 GiB` peak).
   The looped hybrid MoE checkpoint has **3.457B trainable weights**, with
   approximately **1.06B active parameter uses per token** across both passes.
-  The 2B-token review checkpoint is the next major milestone. Downstream
-  evaluations are pending.
+  Stage-2 v3 data (`stable` 7B + `anneal` 3B) and opt-in zero-shock reasoning
+  flags are CPU-verified and staged. Downstream evaluations are pending.
 - **Aurelius-9B public state** — the merged BF16 checkpoint remains public and
   non-gated on Hugging Face under Apache-2.0. The published evidence covers
   the observed-loss screen.
@@ -84,6 +85,9 @@ Anchor links in this section are stable across status-date updates.
 
 | Result | Finding |
 |---|---|
+| Aurelius-Zero systems & precision audit (2026-12-12) | All `87,168` RMSNorm weights were frozen at `1.0` in BF16 across steps `14,000–15,500` (remediated via FP32 `--adam-master`); `xHC` lanes 2/3 collapsed bitwise (`7,104/7,104` outputs); block-15 exit `RMS ≈ 1,341` required `stopgrad(RMS(h))` scaling for BF16 visibility; hierarchical 23→28 upcycle passed `201.3M` BF16 logits with `0` flips; `ChunkGDN` remainder parity verified (`T=44`, `1.9e-6`). |
+| 112-byte Value-Cache readout (2026-12-12) | Conditional-28 passed all 4 locked checks on `65,536` held-out targets (`−1.74%` PPL, `32/32` shards, `+59` correct / `+31` novel; `−2.06%` post-restart). Caveats: no clear 32-token rollout win, `−8` on digits, `3.56 ms/tok` CPU prototype. Unrestricted-48 rejected (`−142` novel). |
+| Evidence-selection falsification `TRACE_PLAN` (2026-12-12) | **FALSIFIED (`0/6` criteria passed):** `ordered` two-pointer selector lost to `single` (`0.4444` vs `0.3611` `same`, `0.1944` vs `0.0347` `wording`) and `relative` (`0.2292` vs `0.1458` `keys`) across 4,032 prompts, saving ~9.5 GB10 hours. |
 | Aurelius-Zero pretraining canaries (2026-12-09) | Atlantic-CC/FineWeb-Edu blending led the aggregate web-loss comparisons. The full hybrid control led the follow-up n-gram and feedback comparison. Details and trade-offs are in the [Dec. 9 report](docs/reports/PROGRESS-2026-12-09.md). |
 | Aurelius-Zero-4B-A1B pretraining canaries (2026-12-06/07) | Small-scale canaries locked `WSD linear`, `32k` vocab, `RoPE 500k`, `muon_mom=0.90` / `lr=0.015`, `z_loss=5e-4`, `aux_ce=0.10 + self_kd=0.15` (`87.5%` drafter agree), and `15%` sentinel-tagged FIM. Published nulls/divergences: `muon_mom=0.97` (`NaN`), `z_loss >= 1e-3` stacked with `aux_draft=0.15 + softcap=30` (`NaN`), raw FIM without sentinels (regressed L2R & FIM). |
 | Aurelius-9B P3 RLVR from-base (2026-12-05) | Pooled `n=840` **PASS / REAL**: **+4.77 pp** Mean4 (Code +10.00 pp, Science +5.00 pp, Cyber +2.00 pp, Math +2.08 pp). Earlier GRPO rollout audit found 15.4% multi-`\boxed{}` stuffing; `AUR-VER-02` passed 0/10 false accepts. |
@@ -187,6 +191,8 @@ is shown by the badges above and in the [Actions tab](https://github.com/Aurelie
 | Document | Description |
 |---|---|
 | [CHANGELOG.md](CHANGELOG.md) | Release history |
+| [docs/reports/PROGRESS-2026-12-12.md](docs/reports/PROGRESS-2026-12-12.md) | Aurelius-Zero >1.04B tokens, systems audits, 112B readout, `TRACE_PLAN` falsification |
+| [docs/reports/PROGRESS-2026-12-09.md](docs/reports/PROGRESS-2026-12-09.md) | Zero Stage 1, proxy results, Stage-2 data, and DiLoCo validation |
 | [docs/reports/PROGRESS-2026-12-02.md](docs/reports/PROGRESS-2026-12-02.md) | Public-safe progress since 2026-11-17 |
 | [docs/reports/PROGRESS-2026-11-17.md](docs/reports/PROGRESS-2026-11-17.md) | Public-safe progress since 2026-10-08 |
 | [paper/CLAIMS_LEDGER.md](paper/CLAIMS_LEDGER.md) | Evidence ledger backing the paper's claims |

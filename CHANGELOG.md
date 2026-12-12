@@ -2,6 +2,24 @@
 
 All notable changes to Aurelius are documented in this file.
 
+## 2026-12-12
+
+- **Pretraining (`Aurelius-Zero-4B-A1B`)**: Stage-1 Leg 1D completed at
+  **1,000,013,824 tokens** (step `15,259`, `2,219.1 tok/s` median); Leg 1E
+  reached **1,040,777,216 tokens** (step `15,881`, `val_loss=2.2576` at step
+  `15,800`). See [PROGRESS-2026-12-12.md](docs/reports/PROGRESS-2026-12-12.md).
+- **Systems & precision audits**: Identified BF16 RMSNorm AdamW update freeze
+  (`87,168/87,168` weights stuck at `1.0` across steps `14,000–15,500`,
+  remediated via FP32 `--adam-master`), `xHC` lane 2/3 bitwise collapse
+  (`7,104/7,104` outputs), block-15 `RMS ≈ 1,341` BF16 visibility scaling,
+  and verified hierarchical 23→28 upcycling (`0` flips across `201.3M` BF16
+  logits) plus `ChunkGDN` remainder parity (`T=44`, `1.9e-6` max diff).
+- **Inference & falsification**: Conditional-28 `ValueReadout` (`112` bytes,
+  `0` extra key cache) passed all 4 locked checks (`−1.74%` PPL on `65,536`
+  targets, `−2.06%` post-restart). `TRACE_PLAN` falsified the `ordered`
+  two-pointer selector (`0/6` criteria passed; `single`/`relative` won across
+  4,032 prompts).
+
 ## 2026-12-09
 
 - Removed the standalone trading package, generic utility examples, and
