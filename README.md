@@ -57,17 +57,16 @@ prototypes into reproducible artifacts, and expand agentic tool-use evaluation.
 
 ## Current Status
 
-*Snapshot: 2026-12-12. Full detail is in the [progress report](docs/reports/PROGRESS-2026-12-12.md).*
+*Snapshot: 2026-12-13. Full detail is in the [Dec 13 10× dossier](docs/reports/REVOLUTIONARY-10X-DOSSIER-2026-12-13.md) and [Dec 12 progress report](docs/reports/PROGRESS-2026-12-12.md).*
 Anchor links in this section are stable across status-date updates.
 
 ### In flight
 
 - **Aurelius-Zero-4B-A1B (primary campaign, from-scratch pretraining)** —
   Stage-1 Leg 1D completed at **1,000,013,824 tokens** (step `15,259`, median
-  `2,219.1 tok/s`), and Leg 1E reached **1,104,936,960 tokens** (step `16,860`,
-  `val_loss=2.2247` at step `16,800`) pre-move before resuming cleanly from
-  `ckpt_step_016500` with lossless `a_proj`/`b_proj` Muon→AdamW migration (now
-  active past step `16,668`, `40.91 GiB` peak).
+  `2,219.1 tok/s`), and Leg 1E is active past **step `18,000`** (**`1,179,648,000` tokens**,
+  best `val_loss=2.2136` at step `17,900`, `40.91 GiB` peak) after resuming cleanly from
+  `ckpt_step_016500` with lossless `a_proj`/`b_proj` Muon→AdamW migration.
   The looped hybrid MoE checkpoint has **3.457B trainable weights**, with
   approximately **1.06B active parameter uses per token** across both passes.
   Stage-2 v3 data (`stable` 7B + `anneal` 3B) and opt-in zero-shock reasoning
@@ -89,6 +88,7 @@ Anchor links in this section are stable across status-date updates.
 
 | Result | Finding |
 |---|---|
+| 10× Dossier, real-ckpt audits & overnight pilots (2026-12-13) | Real `ckpt_step_017500` audits (`calc_02`/`calc_03`): Muon keeps MoE kurtosis at `2.438` (`19.606 dB` MXFP4, Hadamard *hurts* `-0.701 dB`); `K=1→2` improves NLL `4.8723→4.3845` while `K=3,4` drift without `PAR`. Overnight `combo_xhc2_selfkd_streamvar` won (`val_fm_full=4.7359` vs `4.7614`); `stage2_decon_audit` passed `0` dups / `0` GSM8K 13-gram hits across `900` docs. |
 | 18-pilot sweep, 5-branch DiLoCo pre-merge & data audit (2026-12-12) | 18 Dec 12 Kaggle pilots/audits completed (`ns4_then_ns10_cooldown`, `wd_003`, `gate_lr_10x`, `arm4_omega_gptoss_full` won; `loop2-depth-dropout`, `sage_clr`, `crosspass_r16` rejected; `OpenThoughts-114k` flagged at `dup_frac=0.998`). 5-branch DiLoCo pre-merge verified `538` keys / `0` non-finite deltas (`recommended_max_outer_lr=0.0728`, real-ckpt MXFP4 SQNR **`19.41 dB`**). |
 | Aurelius-Zero systems & precision audit (2026-12-12) | All `87,168` RMSNorm weights were frozen at `1.0` in BF16 across steps `14,000–15,500` (remediated via FP32 `--adam-master`); `xHC` lanes 2/3 collapsed bitwise (`7,104/7,104` outputs); block-15 exit `RMS ≈ 1,341` required `stopgrad(RMS(h))` scaling for BF16 visibility; hierarchical 23→28 upcycle passed `201.3M` BF16 logits with `0` flips; `ChunkGDN` remainder parity verified (`T=44`, `1.9e-6`). |
 | 112-byte Value-Cache readout (2026-12-12) | Conditional-28 passed all 4 locked checks on `65,536` held-out targets (`−1.74%` PPL, `32/32` shards, `+59` correct / `+31` novel; `−2.06%` post-restart). Caveats: no clear 32-token rollout win, `−8` on digits, `3.56 ms/tok` CPU prototype. Unrestricted-48 rejected (`−142` novel). |

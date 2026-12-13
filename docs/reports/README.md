@@ -27,6 +27,7 @@ with their date in mind. The live status lives in the repo README and `CHANGELOG
 | [FOUR-AGENT-SYNTHESIS-2026-12-12.md](FOUR-AGENT-SYNTHESIS-2026-12-12.md) | 2026-12-12 | 4-agent cross-audit synthesis |
 | [OPENAI-ANTHROPIC-FORMULAS-2026-12-12.md](OPENAI-ANTHROPIC-FORMULAS-2026-12-12.md) | 2026-12-12 | OpenAI & Anthropic GitHub formulas & zero-shock upgrades dossier |
 | [PILOT-SYNTHESIS-AND-MERGE-PLAN-2026-12-12.md](PILOT-SYNTHESIS-AND-MERGE-PLAN-2026-12-12.md) | 2026-12-12 | 18-pilot synthesis, 5-branch pre-merge verification, and hardware readiness |
+| [REVOLUTIONARY-10X-DOSSIER-2026-12-13.md](REVOLUTIONARY-10X-DOSSIER-2026-12-13.md) | 2026-12-13 | 12-scout frontier sweep, 5 real-ckpt compute audits, and Top-15 action matrix |
 
 ## MVP traceability
 

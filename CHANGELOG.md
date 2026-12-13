@@ -2,6 +2,19 @@
 
 All notable changes to Aurelius are documented in this file.
 
+## 2026-12-13
+
+- **10× Frontier Dossier & Real-Checkpoint Audits**: Added
+  [REVOLUTIONARY-10X-DOSSIER-2026-12-13.md](docs/reports/REVOLUTIONARY-10X-DOSSIER-2026-12-13.md)
+  (12-scout sweep + 5 CPU-only real-checkpoint/scaling calculations). Proved on
+  `ckpt_step_017500` that Muon keeps MoE kurtosis sub-Gaussian (`2.438`,
+  `19.606 dB` MXFP4 vs `18.905 dB` Hadamard) and `K=1→2` improves NLL
+  `4.8723→4.3845` while `K=3,4` drift without `PAR`.
+- **Stage-1 Leg 1E & Overnight Pilots**: Stage-1 Leg 1E passed **step `18,000`**
+  (`1.180B` tokens, best `val_loss=2.2136` at step `17,900`). Overnight
+  `combo_xhc2_selfkd_streamvar` won (`val_fm_full=4.7359`) and
+  `stage2_decon_audit` passed with `0` hits across `900` docs.
+
 ## 2026-12-12
 
 - **Pretraining (`Aurelius-Zero-4B-A1B`)**: Stage-1 Leg 1D completed at
