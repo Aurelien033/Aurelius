@@ -6,8 +6,19 @@ All notable changes to Aurelius are documented in this file.
 
 - **Pretraining (`Aurelius-Zero-4B-A1B`)**: Stage-1 Leg 1D completed at
   **1,000,013,824 tokens** (step `15,259`, `2,219.1 tok/s` median); Leg 1E
-  reached **1,040,777,216 tokens** (step `15,881`, `val_loss=2.2576` at step
-  `15,800`). See [PROGRESS-2026-12-12.md](docs/reports/PROGRESS-2026-12-12.md).
+  reached **1,104,936,960 tokens** (step `16,860`, `val_loss=2.2247` at step
+  `16,800`) pre-move and resumed cleanly from `ckpt_step_016500` with lossless
+  `a_proj`/`b_proj` Muon→AdamW optimizer migration. See
+  [PROGRESS-2026-12-12.md](docs/reports/PROGRESS-2026-12-12.md) and
+  [PILOT-SYNTHESIS-AND-MERGE-PLAN-2026-12-12.md](docs/reports/PILOT-SYNTHESIS-AND-MERGE-PLAN-2026-12-12.md).
+- **18-pilot synthesis, pre-merge & data audit**: Completed 18 Dec 12 Kaggle
+  pilots/audits (winners `ns4_then_ns10_cooldown`, `wd_003`, `gate_lr_10x`,
+  `arm4_omega_gptoss_full`; rejections `loop2-depth-dropout`, `sage_clr`,
+  `crosspass_r16`; `OpenThoughts-114k` `dup_frac=0.998` audit), verified `538`
+  keys / `0` non-finite deltas across 5 DiLoCo branches (`19.41 dB` real-ckpt
+  MXFP4 SQNR), probed GB10 `sm_121` NVFP4 (`nvfp4_available=false`), logged
+  Stage-2 `79.43 GiB` OOM memory gate, and indexed all 2026-12-12 reports in
+  `docs/reports/README.md`.
 - **Systems & precision audits**: Identified BF16 RMSNorm AdamW update freeze
   (`87,168/87,168` weights stuck at `1.0` across steps `14,000–15,500`,
   remediated via FP32 `--adam-master`), `xHC` lane 2/3 bitwise collapse

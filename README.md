@@ -64,12 +64,16 @@ Anchor links in this section are stable across status-date updates.
 
 - **Aurelius-Zero-4B-A1B (primary campaign, from-scratch pretraining)** —
   Stage-1 Leg 1D completed at **1,000,013,824 tokens** (step `15,259`, median
-  `2,219.1 tok/s`), and Leg 1E is active at **1,040,777,216 tokens** (step
-  `15,881`, `val_loss=2.2576` at step `15,800`, `40.91 GiB` peak).
+  `2,219.1 tok/s`), and Leg 1E reached **1,104,936,960 tokens** (step `16,860`,
+  `val_loss=2.2247` at step `16,800`) pre-move before resuming cleanly from
+  `ckpt_step_016500` with lossless `a_proj`/`b_proj` Muon→AdamW migration (now
+  active past step `16,668`, `40.91 GiB` peak).
   The looped hybrid MoE checkpoint has **3.457B trainable weights**, with
   approximately **1.06B active parameter uses per token** across both passes.
   Stage-2 v3 data (`stable` 7B + `anneal` 3B) and opt-in zero-shock reasoning
-  flags are CPU-verified and staged. Downstream evaluations are pending.
+  flags are CPU-verified and staged; see the
+  [18-pilot synthesis & pre-merge dossier](docs/reports/PILOT-SYNTHESIS-AND-MERGE-PLAN-2026-12-12.md).
+  Downstream evaluations are pending.
 - **Aurelius-9B public state** — the merged BF16 checkpoint remains public and
   non-gated on Hugging Face under Apache-2.0. The published evidence covers
   the observed-loss screen.
@@ -85,6 +89,7 @@ Anchor links in this section are stable across status-date updates.
 
 | Result | Finding |
 |---|---|
+| 18-pilot sweep, 5-branch DiLoCo pre-merge & data audit (2026-12-12) | 18 Dec 12 Kaggle pilots/audits completed (`ns4_then_ns10_cooldown`, `wd_003`, `gate_lr_10x`, `arm4_omega_gptoss_full` won; `loop2-depth-dropout`, `sage_clr`, `crosspass_r16` rejected; `OpenThoughts-114k` flagged at `dup_frac=0.998`). 5-branch DiLoCo pre-merge verified `538` keys / `0` non-finite deltas (`recommended_max_outer_lr=0.0728`, real-ckpt MXFP4 SQNR **`19.41 dB`**). |
 | Aurelius-Zero systems & precision audit (2026-12-12) | All `87,168` RMSNorm weights were frozen at `1.0` in BF16 across steps `14,000–15,500` (remediated via FP32 `--adam-master`); `xHC` lanes 2/3 collapsed bitwise (`7,104/7,104` outputs); block-15 exit `RMS ≈ 1,341` required `stopgrad(RMS(h))` scaling for BF16 visibility; hierarchical 23→28 upcycle passed `201.3M` BF16 logits with `0` flips; `ChunkGDN` remainder parity verified (`T=44`, `1.9e-6`). |
 | 112-byte Value-Cache readout (2026-12-12) | Conditional-28 passed all 4 locked checks on `65,536` held-out targets (`−1.74%` PPL, `32/32` shards, `+59` correct / `+31` novel; `−2.06%` post-restart). Caveats: no clear 32-token rollout win, `−8` on digits, `3.56 ms/tok` CPU prototype. Unrestricted-48 rejected (`−142` novel). |
 | Evidence-selection falsification `TRACE_PLAN` (2026-12-12) | **FALSIFIED (`0/6` criteria passed):** `ordered` two-pointer selector lost to `single` (`0.4444` vs `0.3611` `same`, `0.1944` vs `0.0347` `wording`) and `relative` (`0.2292` vs `0.1458` `keys`) across 4,032 prompts, saving ~9.5 GB10 hours. |

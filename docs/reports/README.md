@@ -23,6 +23,10 @@ with their date in mind. The live status lives in the repo README and `CHANGELOG
 | [PROGRESS-2026-12-07.md](PROGRESS-2026-12-07.md) | 2026-12-07 | Aurelius-Zero-4B-A1B from-scratch pretraining & canary matrix |
 | [PROGRESS-2026-12-09.md](PROGRESS-2026-12-09.md) | 2026-12-09 | Zero Stage 1, proxy results, Stage-2 data, and DiLoCo validation |
 | [PROGRESS-2026-12-12.md](PROGRESS-2026-12-12.md) | 2026-12-12 | Zero >1.04B tokens, systems/precision audits, 112B readout, `TRACE_PLAN` falsification |
+| [MASTERPLAN-10X-2026-12-12.md](MASTERPLAN-10X-2026-12-12.md) | 2026-12-12 | 10x architecture & post-training masterplan |
+| [FOUR-AGENT-SYNTHESIS-2026-12-12.md](FOUR-AGENT-SYNTHESIS-2026-12-12.md) | 2026-12-12 | 4-agent cross-audit synthesis |
+| [OPENAI-ANTHROPIC-FORMULAS-2026-12-12.md](OPENAI-ANTHROPIC-FORMULAS-2026-12-12.md) | 2026-12-12 | OpenAI & Anthropic GitHub formulas & zero-shock upgrades dossier |
+| [PILOT-SYNTHESIS-AND-MERGE-PLAN-2026-12-12.md](PILOT-SYNTHESIS-AND-MERGE-PLAN-2026-12-12.md) | 2026-12-12 | 18-pilot synthesis, 5-branch pre-merge verification, and hardware readiness |
 
 ## MVP traceability
 
