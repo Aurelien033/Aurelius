@@ -1,0 +1,1829 @@
+#!/usr/bin/env python3
+"""Production Aurelius-Zero-4B-A1B trainer:
+3:1 ChunkGDN (FP32 state/decay, uncompressed z-gate, optional KDA-M/L_int) : GQA Full-Attn,
+Aux-Free Sparse MoE (untied or g=2 tied), optional xHC, Hybrid Muon + AdamW,
+activation checkpointing, chunked CE, deterministic uint16 shard resume, safetensors export."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from safetensors.torch import load_file as st_load_file
+from safetensors.torch import save_file as st_save_file
+from torch.utils.checkpoint import checkpoint
+
+if os.environ.get("AURELIUS_DISABLE_FLA", "0") != "1":
+    try:
+        from fla.ops.gated_delta_rule import chunk_gated_delta_rule as _fla_chunk_gdn
+    except Exception:
+        _fla_chunk_gdn = None
+else:
+    _fla_chunk_gdn = None
+
+
+@dataclass
+class ModelConfig:
+    d: int = 2048
+    n_layers: int = 32
+    n_heads: int = 16
+    n_kv: int = 4
+    n_experts: int = 16
+    top_k: int = 2
+    h_exp: int = 1024
+    vocab_size: int = 65536
+    seq_len: int = 2048
+    chunk_size: int = 32
+    tied_g2: bool = False
+    use_kdam: bool = False
+    lint_weight: float = 0.0
+    orth_weight: float = 0.0
+    use_xhc: bool = False
+    shared_expert: bool = False
+    loop_prelude: int = 0
+    loop_core: int = 0
+    loop_passes: int = 1
+    topk1_ste: bool = False
+    attn_head_gate: bool = False
+    shared_token_gate: bool = False
+    parent_experts: int = 0
+    freeze_parent_router: bool = False
+    doc_mask: bool = False
+    eos_id: int = 1
+    grouped_moe: bool = False
+    qk_clip_tau: float = 0.0
+    act_ckpt_every: int = 1
+    cp_dves: bool = False
+    sage_clr: bool = False
+    mtp_weight: float = 0.0
+    aux_ce_weight: float = 0.0
+    self_kd_weight: float = 0.0
+    loop_passes_min: int = 0
+    rms_vis_scale: bool = False
+    xhc_break_sym: bool = False
+    gdn2_decoupled: bool = False
+    gdn_conv: bool = False
+    loop_norm_anchor: bool = False
+    engram_slots: int = 0
+    engram_dim: int = 128
+    attn_sink: bool = False
+    swiglu_clamp: float = 0.0
+    stream_attnres_only: bool = False
+    skip_expert_tau: float = 0.0
+    unfreeze_parent_router_step: int = 0
+    gdn_long_memory_init: bool = False
+    gqa_log_scaling_alpha: float = 0.0
+    gqa_log_scaling_n_floor: int = 8192
+    use_value_norm_no_gamma: bool = False
+    qk_l2_clip_threshold: float = 0.0
+
+
+PRESETS = {
+    "tiny-smoke": ModelConfig(d=64, n_layers=4, n_heads=4, n_kv=2, n_experts=4, top_k=2, h_exp=32, vocab_size=256, seq_len=64, chunk_size=16),
+    "zero-4b-a1b-untied": ModelConfig(d=2048, n_layers=32, n_heads=16, n_kv=4, n_experts=16, top_k=2, h_exp=1024, vocab_size=65536, seq_len=2048, chunk_size=32, tied_g2=False),
+    "zero-4b-a1b-tied-g2": ModelConfig(d=2048, n_layers=32, n_heads=16, n_kv=4, n_experts=16, top_k=2, h_exp=1024, vocab_size=65536, seq_len=2048, chunk_size=32, tied_g2=True),
+    "zero-4b-a1b-loop2": ModelConfig(d=2048, n_layers=20, n_heads=16, n_kv=4, n_experts=24, top_k=2, h_exp=1024, vocab_size=32768, seq_len=2048, chunk_size=32, use_xhc=True, loop_prelude=4, loop_core=12, loop_passes=2),
+}
+
+
+def _fp8_quantize(x: torch.Tensor):
+    amax = x.abs().max().float().clamp(min=1e-12)
+    scale = (amax / 448.0).to(torch.float32).reshape(1)
+    x_fp8 = (x.float() / scale).clamp(-448.0, 448.0).to(torch.float8_e4m3fn)
+    return x_fp8, scale
+
+
+def _can_fp8(x: torch.Tensor, w: torch.Tensor) -> bool:
+    if not x.is_cuda or x.shape[0] == 0:
+        return False
+    if torch.cuda.get_device_capability(x.device) < (8, 9):
+        return False
+    return (x.shape[0] % 16 == 0) and (x.shape[1] % 16 == 0) and (w.shape[0] % 16 == 0) and (w.shape[1] % 16 == 0)
+
+
+class _FP8LinearFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx, x, weight, bias=None):
+        ctx.save_for_backward(x, weight, bias)
+        x_2d = x.reshape(-1, x.shape[-1])
+        if _can_fp8(x_2d, weight):
+            x_fp8, sx = _fp8_quantize(x_2d)
+            w_fp8, sw = _fp8_quantize(weight)
+            out = torch._scaled_mm(x_fp8, w_fp8.contiguous().t(), scale_a=sx, scale_b=sw, out_dtype=torch.bfloat16)
+            out = out.reshape(*x.shape[:-1], weight.shape[0]).to(x.dtype)
+            if bias is not None:
+                out = out + bias.to(out.dtype)
+            return out
+        return F.linear(x, weight, bias)
+
+    @staticmethod
+    def backward(ctx, grad_out):
+        x, weight, bias = ctx.saved_tensors
+        g_2d = grad_out.reshape(-1, grad_out.shape[-1])
+        x_2d = x.reshape(-1, x.shape[-1])
+        grad_x = grad_w = grad_b = None
+        if ctx.needs_input_grad[0]:
+            if _can_fp8(g_2d, weight.t()):
+                g_fp8, sg = _fp8_quantize(g_2d)
+                wt_fp8, swt = _fp8_quantize(weight.t().contiguous())
+                gx = torch._scaled_mm(g_fp8, wt_fp8.contiguous().t(), scale_a=sg, scale_b=swt, out_dtype=torch.bfloat16)
+                grad_x = gx.reshape_as(x).to(x.dtype)
+            else:
+                grad_x = (g_2d @ weight).reshape_as(x)
+        if ctx.needs_input_grad[1]:
+            if _can_fp8(g_2d.t().contiguous(), x_2d.t()):
+                gt_fp8, sgt = _fp8_quantize(g_2d.t().contiguous())
+                xt_fp8, sxt = _fp8_quantize(x_2d.t().contiguous())
+                grad_w = torch._scaled_mm(gt_fp8, xt_fp8.contiguous().t(), scale_a=sgt, scale_b=sxt, out_dtype=torch.bfloat16).to(weight.dtype)
+            else:
+                grad_w = g_2d.t() @ x_2d
+        if bias is not None and ctx.needs_input_grad[2]:
+            grad_b = g_2d.sum(dim=0).to(bias.dtype)
+        return grad_x, grad_w, grad_b
+
+
+class FP8Linear(nn.Linear):
+    def __init__(self, in_features: int, out_features: int, bias: bool = True, use_fp8: bool = True):
+        super().__init__(in_features, out_features, bias=bias)
+        self.use_fp8 = use_fp8
+
+    def forward(self, input: torch.Tensor) -> torch.Tensor:
+        if self.use_fp8:
+            return _FP8LinearFn.apply(input, self.weight, self.bias)
+        return F.linear(input, self.weight, self.bias)
+
+
+def enable_fp8_linears(model: nn.Module):
+    """Swap eligible dense Linear layers inside blocks to FP8Linear while preserving state_dict keys."""
+    skip_names = {"routers", "a_proj", "b_proj", "w_down", "w_up", "q_down", "q_up", "emb", "head", "gdn2_erase", "gdn2_write", "engram_gate", "engram_out", "conv_q", "conv_k", "conv_v"}
+    for blk in getattr(model, "blocks", []):
+        for mod in blk.modules():
+            for child_name, child in list(mod.named_children()):
+                if child_name in skip_names or not isinstance(child, nn.Linear):
+                    continue
+                if isinstance(child, FP8Linear):
+                    child.use_fp8 = True
+                    continue
+                fp8_l = FP8Linear(child.in_features, child.out_features, bias=(child.bias is not None), use_fp8=True)
+                fp8_l.weight = child.weight
+                fp8_l.bias = child.bias
+                setattr(mod, child_name, fp8_l)
+        if hasattr(blk, "moe"):
+            blk.moe.use_fp8 = True
+
+
+class RMSNorm(nn.Module):
+    def __init__(self, dim: int, eps: float = 1e-6):
+        super().__init__()
+        self.w = nn.Parameter(torch.ones(dim))
+        self.eps = eps
+
+    def forward(self, x):
+        return x * torch.rsqrt(x.float().pow(2).mean(-1, keepdim=True) + self.eps).to(x.dtype) * self.w
+
+
+def apply_rotary_emb(x, cos, sin):
+    # x: [B, H, T, D], cos/sin: [1, 1, T, D//2]
+    d2 = x.shape[-1] // 2
+    x1, x2 = x[..., :d2], x[..., d2:]
+    out1 = x1 * cos - x2 * sin
+    out2 = x2 * cos + x1 * sin
+    return torch.cat([out1, out2], dim=-1)
+
+
+def _build_doc_metadata(idx: torch.Tensor, eos_id: int = 1):
+    B, T = idx.shape
+    is_eos = idx == eos_id
+    doc_starts = F.pad(is_eos[:, :-1].long(), (1, 0))
+    doc_ids = torch.cumsum(doc_starts, dim=1)
+    pos_ids = torch.zeros_like(idx, dtype=torch.long)
+    for b in range(B):
+        cur = 0
+        for t in range(T):
+            pos_ids[b, t] = cur
+            if is_eos[b, t]:
+                cur = 0
+            else:
+                cur += 1
+    causal = torch.tril(torch.ones((T, T), device=idx.device, dtype=torch.bool)).unsqueeze(0).unsqueeze(0)
+    same_doc = doc_ids[:, None, :, None] == doc_ids[:, None, None, :]
+    attn_mask = same_doc & causal
+    cu_list = [0]
+    for b in range(B):
+        eos_pos = torch.where(is_eos[b])[0].tolist()
+        base = b * T
+        for ep in eos_pos:
+            end = base + ep + 1
+            if end > cu_list[-1]:
+                cu_list.append(end)
+        row_end = (b + 1) * T
+        if row_end > cu_list[-1]:
+            cu_list.append(row_end)
+    cu_seqlens = torch.tensor(cu_list, device=idx.device, dtype=torch.int32)
+    return pos_ids, attn_mask, cu_seqlens, doc_ids
+
+
+class CausalSelfAttn(nn.Module):
+    def __init__(self, cfg: ModelConfig, max_seq_len: int = 8192):
+        super().__init__()
+        self.nh, self.nkv, self.hd = cfg.n_heads, cfg.n_kv, cfg.d // cfg.n_heads
+        self.qk_clip_tau = float(cfg.qk_clip_tau)
+        self.gqa_log_scaling_alpha = float(cfg.gqa_log_scaling_alpha)
+        self.gqa_log_scaling_n_floor = int(cfg.gqa_log_scaling_n_floor)
+        self.use_value_norm_no_gamma = bool(cfg.use_value_norm_no_gamma)
+        self.qk_l2_clip_threshold = float(cfg.qk_l2_clip_threshold)
+        self._last_smax = None
+        self.q = nn.Linear(cfg.d, cfg.d, bias=False)
+        self.k = nn.Linear(cfg.d, cfg.n_kv * self.hd, bias=False)
+        self.v = nn.Linear(cfg.d, cfg.n_kv * self.hd, bias=False)
+        self.o = nn.Linear(cfg.d, cfg.d, bias=False)
+        if cfg.attn_head_gate:
+            self.o_gate = nn.Linear(cfg.d, self.nh, bias=True)
+            nn.init.zeros_(self.o_gate.weight)
+            nn.init.zeros_(self.o_gate.bias)
+        else:
+            self.o_gate = None
+        self.sinks = nn.Parameter(torch.full((self.nh,), -20.0)) if cfg.attn_sink else None
+        self.qn, self.kn = RMSNorm(self.hd), RMSNorm(self.hd)
+        inv_freq = 1.0 / (500000.0 ** (torch.arange(0, self.hd, 2, dtype=torch.float32) / self.hd))
+        freqs = torch.outer(torch.arange(max_seq_len, dtype=torch.float32), inv_freq)
+        self.register_buffer("_rope_cos", freqs.cos().unsqueeze(0).unsqueeze(0), persistent=False)
+        self.register_buffer("_rope_sin", freqs.sin().unsqueeze(0).unsqueeze(0), persistent=False)
+
+    def forward(self, x, pos_ids=None, attn_mask=None):
+        B, T, _ = x.shape
+        q = self.qn(self.q(x).view(B, T, self.nh, self.hd)).transpose(1, 2)
+        k = self.kn(self.k(x).view(B, T, self.nkv, self.hd)).transpose(1, 2)
+        if pos_ids is not None:
+            cos = self._rope_cos[0, 0, pos_ids].unsqueeze(1).to(q.dtype)
+            sin = self._rope_sin[0, 0, pos_ids].unsqueeze(1).to(q.dtype)
+        else:
+            cos, sin = self._rope_cos[:, :, :T, :].to(q.dtype), self._rope_sin[:, :, :T, :].to(q.dtype)
+        q = apply_rotary_emb(q, cos, sin)
+        k = apply_rotary_emb(k, cos, sin)
+        if self.qk_l2_clip_threshold > 0.0:
+            tau = self.qk_l2_clip_threshold
+            q = q * (tau / q.float().norm(dim=-1, keepdim=True).clamp(min=tau)).to(q.dtype)
+            k = k * (tau / k.float().norm(dim=-1, keepdim=True).clamp(min=tau)).to(k.dtype)
+        if self.gqa_log_scaling_alpha > 0.0:
+            pos = (pos_ids.float() + 1.0) if pos_ids is not None else torch.arange(1, T + 1, device=q.device, dtype=torch.float32).unsqueeze(0)
+            scale = (1.0 + self.gqa_log_scaling_alpha * torch.log(pos.clamp(min=1.0) / float(self.gqa_log_scaling_n_floor))).clamp(min=1.0)
+            q = q * scale[:, None, :, None].to(q.dtype)
+        if self.qk_clip_tau > 0.0 and self.training:
+            with torch.no_grad():
+                qn = q.detach().float().norm(dim=-1).amax(dim=(0, 2))
+                kn = k.detach().float().norm(dim=-1).amax(dim=(0, 2)).repeat_interleave(self.nh // self.nkv)
+                self._last_smax = (qn * kn) / math.sqrt(self.hd)
+        k = k.repeat_interleave(self.nh // self.nkv, dim=1)
+        v = self.v(x).view(B, T, self.nkv, self.hd).transpose(1, 2).repeat_interleave(self.nh // self.nkv, dim=1)
+        if self.use_value_norm_no_gamma:
+            vf = v.float()
+            v = (vf * torch.rsqrt(vf.pow(2).mean(dim=-1, keepdim=True) + 1e-6)).to(v.dtype)
+        if self.sinks is not None:
+            z_kv = q.new_zeros((B, self.nh, 1, self.hd))
+            k_ext = torch.cat([z_kv, k], dim=2)
+            v_ext = torch.cat([z_kv, v], dim=2)
+            b_dim = B if attn_mask is not None else 1
+            bias = q.new_zeros((b_dim, self.nh, T, T + 1))
+            bias[..., 0:1] = self.sinks.to(q.dtype).view(1, self.nh, 1, 1)
+            allowed = attn_mask if attn_mask is not None else torch.tril(torch.ones((1, 1, T, T), device=q.device, dtype=torch.bool))
+            bias[..., 1:] = bias[..., 1:].masked_fill(~allowed, float("-inf"))
+            y = F.scaled_dot_product_attention(q, k_ext, v_ext, attn_mask=bias, is_causal=False)
+        else:
+            y = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, is_causal=(attn_mask is None))
+        if self.o_gate is not None:
+            y = y * (2.0 * torch.sigmoid(self.o_gate(x)).transpose(1, 2).unsqueeze(-1))
+        return self.o(y.transpose(1, 2).contiguous().view(B, T, -1))
+
+
+class ChunkGDN(nn.Module):
+    def __init__(self, cfg: ModelConfig):
+        super().__init__()
+        self.nh, self.hd, self.c_size = cfg.n_heads, cfg.d // cfg.n_heads, cfg.chunk_size
+        self.use_kdam = cfg.use_kdam
+        self.lint_weight = cfg.lint_weight
+        self.orth_weight = cfg.orth_weight
+        self.gdn2_decoupled = bool(cfg.gdn2_decoupled)
+        self.gdn_conv = bool(cfg.gdn_conv)
+        self.q_proj = nn.Linear(cfg.d, cfg.d, bias=False)
+        self.k_proj = nn.Linear(cfg.d, cfg.d, bias=False)
+        self.v_proj = nn.Linear(cfg.d, cfg.d, bias=False)
+        self.z_proj = nn.Linear(cfg.d, cfg.d, bias=False)
+        self.a_proj = nn.Linear(cfg.d, cfg.n_heads, bias=True)
+        if cfg.gdn_long_memory_init:
+            with torch.no_grad():
+                alphas = torch.exp(torch.linspace(math.log(0.50), math.log(0.995), cfg.n_heads))
+                softplus_target = -torch.log(alphas)
+                self.a_proj.bias.copy_(torch.log(torch.expm1(softplus_target).clamp(min=1e-6)))
+        self.b_proj = nn.Linear(cfg.d, cfg.n_heads, bias=True)
+        self.o_proj = nn.Linear(cfg.d, cfg.d, bias=False)
+        self.gn = RMSNorm(self.hd)
+        if self.gdn_conv:
+            self.conv_q = nn.Conv1d(cfg.d, cfg.d, kernel_size=4, groups=cfg.d, bias=False)
+            self.conv_k = nn.Conv1d(cfg.d, cfg.d, kernel_size=4, groups=cfg.d, bias=False)
+            self.conv_v = nn.Conv1d(cfg.d, cfg.d, kernel_size=4, groups=cfg.d, bias=False)
+            with torch.no_grad():
+                for cv in (self.conv_q, self.conv_k, self.conv_v):
+                    cv.weight.zero_()
+                    cv.weight[:, 0, -1] = 1.0
+        if cfg.use_kdam:
+            self.w_down, self.w_up = nn.Linear(cfg.d, 16, bias=False), nn.Linear(16, cfg.d, bias=True)
+            self.q_down, self.q_up = nn.Linear(cfg.d, 16, bias=False), nn.Linear(16, cfg.d, bias=True)
+            nn.init.zeros_(self.w_up.weight); nn.init.zeros_(self.w_up.bias)
+            nn.init.zeros_(self.q_up.weight); nn.init.zeros_(self.q_up.bias)
+        if self.gdn2_decoupled:
+            self.gdn2_erase = nn.Linear(cfg.d, cfg.d, bias=True)
+            self.gdn2_write = nn.Linear(cfg.d, cfg.d, bias=True)
+            nn.init.zeros_(self.gdn2_erase.weight); nn.init.zeros_(self.gdn2_erase.bias)
+            nn.init.zeros_(self.gdn2_write.weight); nn.init.zeros_(self.gdn2_write.bias)
+
+    @staticmethod
+    def _causal_conv(conv: nn.Conv1d, x_btd: torch.Tensor) -> torch.Tensor:
+        return conv(F.pad(x_btd.transpose(1, 2), (3, 0))).transpose(1, 2)
+
+    def forward(self, x, cu_seqlens=None, doc_ids=None):
+        B, T, D = x.shape
+        q_lin, k_lin, v_lin = self.q_proj(x), self.k_proj(x), self.v_proj(x)
+        if self.gdn_conv:
+            q_lin = self._causal_conv(self.conv_q, q_lin)
+            k_lin = self._causal_conv(self.conv_k, k_lin)
+            v_lin = self._causal_conv(self.conv_v, v_lin)
+        if _fla_chunk_gdn is not None and x.is_cuda and not (self.training and (self.lint_weight > 0 or self.orth_weight > 0)):
+            q = q_lin.view(B, T, self.nh, self.hd).contiguous()
+            k = k_lin.view(B, T, self.nh, self.hd).contiguous()
+            v = v_lin.view(B, T, self.nh, self.hd).contiguous()
+            z = self.z_proj(x).view(B, T, self.nh, self.hd).contiguous()
+            if self.use_kdam or self.gdn2_decoupled:
+                q = F.normalize(q.float(), dim=-1, eps=1e-6).to(x.dtype)
+                k = F.normalize(k.float(), dim=-1, eps=1e-6).to(x.dtype)
+            if self.use_kdam:
+                q = (q * (2.0 * torch.sigmoid(self.q_up(F.silu(self.q_down(x))))).view(B, T, self.nh, self.hd)).contiguous()
+                v = (v * (2.0 * torch.sigmoid(self.w_up(F.silu(self.w_down(x))))).view(B, T, self.nh, self.hd)).contiguous()
+            if self.gdn2_decoupled:
+                k = (k * (2.0 * torch.sigmoid(self.gdn2_erase(x))).view(B, T, self.nh, self.hd)).contiguous()
+                v = (v * (2.0 * torch.sigmoid(self.gdn2_write(x))).view(B, T, self.nh, self.hd)).contiguous()
+            g = (-F.softplus(self.a_proj(x).float())).contiguous()
+            beta = torch.sigmoid(self.b_proj(x).float()).contiguous()
+            if cu_seqlens is not None:
+                y, _ = _fla_chunk_gdn(q.view(1, B * T, self.nh, self.hd), k.view(1, B * T, self.nh, self.hd), v.view(1, B * T, self.nh, self.hd), g.view(1, B * T, self.nh), beta.view(1, B * T, self.nh), scale=1.0, use_qk_l2norm_in_kernel=(not (self.use_kdam or self.gdn2_decoupled)), cu_seqlens=cu_seqlens)
+                y = y.view(B, T, self.nh, self.hd)
+            else:
+                y, _ = _fla_chunk_gdn(q, k, v, g, beta, scale=1.0, use_qk_l2norm_in_kernel=(not (self.use_kdam or self.gdn2_decoupled)))
+            y = self.gn(y.to(x.dtype)) * F.silu(z)
+            return self.o_proj(y.reshape(B, T, D)), x.new_zeros((), dtype=torch.float32)
+
+        q = F.normalize(q_lin.view(B, T, self.nh, self.hd).transpose(1, 2).float(), dim=-1, eps=1e-6)
+        k = F.normalize(k_lin.view(B, T, self.nh, self.hd).transpose(1, 2).float(), dim=-1, eps=1e-6)
+        v = v_lin.view(B, T, self.nh, self.hd).transpose(1, 2).float()
+        z = self.z_proj(x).view(B, T, self.nh, self.hd).transpose(1, 2)
+        if self.use_kdam:
+            v = v * (2.0 * torch.sigmoid(self.w_up(F.silu(self.w_down(x))).float())).view(B, T, self.nh, self.hd).transpose(1, 2)
+            q = q * (2.0 * torch.sigmoid(self.q_up(F.silu(self.q_down(x))).float())).view(B, T, self.nh, self.hd).transpose(1, 2)
+        if self.gdn2_decoupled:
+            k = k * (2.0 * torch.sigmoid(self.gdn2_erase(x).float())).view(B, T, self.nh, self.hd).transpose(1, 2)
+            v = v * (2.0 * torch.sigmoid(self.gdn2_write(x).float())).view(B, T, self.nh, self.hd).transpose(1, 2)
+        g = -F.softplus(self.a_proj(x).float()).transpose(1, 2)
+        beta = torch.sigmoid(self.b_proj(x).float()).transpose(1, 2)
+
+        S = q.new_zeros((B, self.nh, self.hd, self.hd), dtype=torch.float32)
+        outs, lint_acc = [], q.new_zeros((), dtype=torch.float32)
+        eye = torch.eye(self.c_size, device=q.device, dtype=torch.float32)
+        tril_m = torch.tril(torch.ones(self.c_size, self.c_size, device=q.device, dtype=torch.bool))
+        s_tril = torch.tril(torch.ones(self.c_size, self.c_size, device=q.device, dtype=torch.bool), diagonal=-1)
+        n_chunks = (T + self.c_size - 1) // self.c_size
+        prev_doc_end = None
+        for ci in range(n_chunks):
+            s, e = ci * self.c_size, min(T, (ci + 1) * self.c_size)
+            c_len = e - s
+            eye_c = eye[:c_len, :c_len]
+            tril_c = tril_m[:c_len, :c_len]
+            s_tril_c = s_tril[:c_len, :c_len]
+            Q_c, K_c, V_c, g_c, b_c = q[:, :, s:e, :], k[:, :, s:e, :], v[:, :, s:e, :], g[:, :, s:e], beta[:, :, s:e]
+            g_cum = torch.cumsum(g_c, dim=-1)
+            d_mat = torch.exp((g_cum.unsqueeze(-1) - g_cum.unsqueeze(-2)).clamp(max=0.0)) * tril_c
+            keep_s = None
+            if doc_ids is not None:
+                dc = doc_ids[:, s:e]
+                same_c = (dc.unsqueeze(-1) == dc.unsqueeze(-2)).unsqueeze(1)
+                d_mat = d_mat * same_c
+                if prev_doc_end is not None:
+                    keep_s = (dc == prev_doc_end.unsqueeze(-1)).to(S.dtype).unsqueeze(1).unsqueeze(-1)
+            M = (torch.matmul(K_c, K_c.transpose(-1, -2)) * d_mat * b_c.unsqueeze(-1)).masked_fill(~s_tril_c, 0.0)
+            rhs = torch.cat([b_c.unsqueeze(-1) * V_c, b_c.unsqueeze(-1) * torch.exp(g_cum).unsqueeze(-1) * K_c], dim=-1)
+            sol = torch.linalg.solve_triangular(eye_c + M, rhs, upper=False, unitriangular=True)
+            if keep_s is not None:
+                V_new = sol[..., : self.hd] - torch.matmul(sol[..., self.hd :], S) * keep_s
+                q_s = torch.matmul(Q_c * torch.exp(g_cum).unsqueeze(-1), S) * keep_s
+            else:
+                V_new = sol[..., : self.hd] - torch.matmul(sol[..., self.hd :], S)
+                q_s = torch.matmul(Q_c * torch.exp(g_cum).unsqueeze(-1), S)
+            outs.append(q_s + torch.matmul(torch.matmul(Q_c, K_c.transpose(-1, -2)) * d_mat, V_new))
+            if self.lint_weight > 0 and self.training:
+                Sk_c = torch.matmul(K_c * torch.exp(g_cum).unsqueeze(-1), S)
+                lint_acc = lint_acc + (b_c * (V_c - Sk_c).norm(dim=-1) * Sk_c.norm(dim=-1) / (S.flatten(-2).norm(dim=-1, keepdim=True) + 1e-6)).mean()
+            g_end = g_cum[..., -1:]
+            if doc_ids is not None:
+                dc = doc_ids[:, s:e]
+                end_doc = dc[:, -1:]
+                same_end = (dc == end_doc).to(S.dtype).unsqueeze(1).unsqueeze(-1)
+                carry_s = ((prev_doc_end == end_doc[:, 0]).to(S.dtype).view(B, 1, 1, 1) if prev_doc_end is not None else 1.0)
+                S = (S * carry_s) * torch.exp(g_end).unsqueeze(-1) + torch.matmul((K_c * torch.exp((g_end - g_cum).clamp(max=0.0)).unsqueeze(-1) * same_end).transpose(-1, -2), V_new)
+                prev_doc_end = end_doc[:, 0]
+            else:
+                S = S * torch.exp(g_end).unsqueeze(-1) + torch.matmul((K_c * torch.exp((g_end - g_cum).clamp(max=0.0)).unsqueeze(-1)).transpose(-1, -2), V_new)
+
+        aux = q.new_zeros((), dtype=torch.float32)
+        if self.lint_weight > 0 and self.training:
+            aux = aux + self.lint_weight * (lint_acc / max(1, n_chunks))
+        if self.orth_weight > 0 and self.training:
+            km = k.reshape(B * self.nh, T, self.hd)
+            gram = torch.matmul(km.transpose(-1, -2), km) / max(1, T)
+            aux = aux + self.orth_weight * ((gram - torch.eye(self.hd, device=q.device).unsqueeze(0)) ** 2).mean()
+        y = self.gn(torch.cat(outs, dim=2).to(x.dtype)) * F.silu(z)
+        return self.o_proj(y.transpose(1, 2).contiguous().view(B, T, D)), aux
+
+
+class BatchedExperts(nn.Module):
+    def __init__(self, n_experts: int, d: int, h: int):
+        super().__init__()
+        self.w1 = nn.Parameter(torch.empty(n_experts, d, h))
+        self.w3 = nn.Parameter(torch.empty(n_experts, d, h))
+        self.w2 = nn.Parameter(torch.empty(n_experts, h, d))
+
+
+class AuxFreeSparseMoE(nn.Module):
+    def __init__(self, cfg: ModelConfig, shared_experts=None, n_passes: int = 1):
+        super().__init__()
+        self.n_experts, self.top_k, self.n_passes, self.shared_expert = cfg.n_experts, cfg.top_k, n_passes, cfg.shared_expert
+        self.n_parent = cfg.parent_experts if cfg.parent_experts > 0 else cfg.n_experts
+        self.n_extra = cfg.n_experts - self.n_parent
+        assert self.n_extra >= 0, f"n_experts ({cfg.n_experts}) < parent_experts ({self.n_parent})"
+        if self.n_extra > 0:
+            assert cfg.top_k == 1, f"Hierarchical split requires top_k=1, got {cfg.top_k}"
+        self.topk1_ste = cfg.topk1_ste
+        self.freeze_parent_router = cfg.freeze_parent_router
+        self.skip_expert_tau = float(cfg.skip_expert_tau)
+        self.grouped_moe = bool(cfg.grouped_moe)
+        self.swiglu_clamp = float(cfg.swiglu_clamp)
+        self.use_fp8 = False
+        self.routers = nn.ModuleList([nn.Linear(cfg.d, self.n_parent, bias=False) for _ in range(n_passes)])
+        if self.freeze_parent_router:
+            self.routers.requires_grad_(False)
+        self.register_buffer("router_bias", torch.zeros(n_passes, self.n_parent, dtype=torch.float32))
+        self.register_buffer("_pending_counts", torch.zeros(n_passes, self.n_parent, dtype=torch.float32), persistent=False)
+        if self.n_extra > 0:
+            self.register_buffer("split_parent", torch.full((n_passes, self.n_extra), -1, dtype=torch.int64))
+            self.register_buffer("split_axis", torch.zeros((n_passes, self.n_extra), dtype=torch.int64))
+            self.register_buffer("split_cut", torch.full((n_passes, self.n_extra), float("inf"), dtype=torch.float32))
+            self.register_buffer("split_child", torch.arange(self.n_parent, cfg.n_experts, dtype=torch.int64).unsqueeze(0).expand(n_passes, -1).clone())
+        self.experts = shared_experts if shared_experts is not None else BatchedExperts(cfg.n_experts, cfg.d, cfg.h_exp)
+        if cfg.shared_expert:
+            self.sw1 = nn.Linear(cfg.d, cfg.h_exp, bias=False)
+            self.sw3 = nn.Linear(cfg.d, cfg.h_exp, bias=False)
+            self.sw2 = nn.Linear(cfg.h_exp, cfg.d, bias=False)
+            if cfg.shared_token_gate:
+                self.sh_gate = nn.Linear(cfg.d, 1, bias=True)
+                nn.init.zeros_(self.sh_gate.weight)
+                nn.init.zeros_(self.sh_gate.bias)
+            else:
+                self.sh_gate = None
+        else:
+            self.sh_gate = None
+
+    def forward(self, x, pass_idx: int = 0):
+        B, T, D = x.shape
+        p_idx = min(pass_idx, self.n_passes - 1)
+        flat = x.reshape(-1, D)
+        logits = self.routers[p_idx](flat).float()
+        probs = F.softmax(logits, dim=-1)
+        _, parent_idx = torch.topk(probs + self.router_bias[p_idx].unsqueeze(0), self.top_k, dim=-1)
+        topk_w = torch.gather(probs, -1, parent_idx)
+        raw_prob = topk_w
+        if self.top_k == 1 and self.topk1_ste:
+            topk_w = (topk_w / topk_w.detach().clamp(min=1e-6)).to(x.dtype)
+        else:
+            topk_w = (topk_w / (topk_w.sum(dim=-1, keepdim=True) + 1e-6)).to(x.dtype)
+        keep_mask = (raw_prob >= self.skip_expert_tau) if self.skip_expert_tau > 0.0 else None
+        if keep_mask is not None:
+            topk_w = topk_w * keep_mask.to(topk_w.dtype)
+        if self.training and not self.freeze_parent_router:
+            with torch.no_grad():
+                counts = F.one_hot(parent_idx.reshape(-1), num_classes=self.n_parent).sum(dim=0).float()
+                self._pending_counts[p_idx].add_(counts)
+        if self.n_extra > 0:
+            centered = logits - logits.mean(dim=-1, keepdim=True)
+            p_flat = parent_idx.squeeze(-1)
+            ids = p_flat
+            for r in range(self.n_extra):
+                p_id = self.split_parent[p_idx, r]
+                axis = self.split_axis[p_idx, r]
+                cut = self.split_cut[p_idx, r]
+                child = self.split_child[p_idx, r]
+                ids = torch.where((p_flat == p_id) & (centered[:, axis] > cut), child, ids)
+            topk_idx = ids.unsqueeze(-1)
+        else:
+            topk_idx = parent_idx
+        out = torch.zeros_like(flat)
+        if self.grouped_moe and self.top_k == 1 and flat.is_cuda and hasattr(F, "grouped_mm") and torch.cuda.get_device_capability(flat.device) >= (9, 0):
+            ids = topk_idx.squeeze(-1)
+            order = torch.argsort(ids)
+            inv_order = torch.argsort(order)
+            x_sorted = flat[order].bfloat16()
+            counts = torch.bincount(ids, minlength=self.n_experts)
+            offs = counts.cumsum(0).to(torch.int32)
+            h1 = F.grouped_mm(x_sorted, self.experts.w1.bfloat16(), offs=offs)
+            h3 = F.grouped_mm(x_sorted, self.experts.w3.bfloat16(), offs=offs)
+            h_e = self._swiglu(h1, h3)
+            o_sorted = F.grouped_mm(h_e, self.experts.w2.bfloat16(), offs=offs)
+            out = (o_sorted[inv_order] * topk_w.squeeze(-1).unsqueeze(-1)).to(flat.dtype)
+        else:
+            for ei in range(self.n_experts):
+                mask = (topk_idx == ei) & keep_mask if keep_mask is not None else (topk_idx == ei)
+                if not mask.any():
+                    continue
+                tok_idx, k_pos = torch.where(mask)
+                xi = flat[tok_idx]
+                if self.use_fp8 and xi.is_cuda and xi.shape[0] >= 16 and torch.cuda.get_device_capability(xi.device) >= (8, 9):
+                    m_orig = xi.shape[0]
+                    m_pad = ((m_orig + 15) // 16) * 16
+                    xi_p = F.pad(xi, (0, 0, 0, m_pad - m_orig)) if m_pad != m_orig else xi
+                    h1 = _FP8LinearFn.apply(xi_p, self.experts.w1[ei].t(), None)
+                    h3 = _FP8LinearFn.apply(xi_p, self.experts.w3[ei].t(), None)
+                    h_e = self._swiglu(h1, h3)
+                    o_e = _FP8LinearFn.apply(h_e, self.experts.w2[ei].t(), None)[:m_orig]
+                    out.index_add_(0, tok_idx, o_e * topk_w[tok_idx, k_pos].unsqueeze(-1))
+                else:
+                    h_e = self._swiglu(xi @ self.experts.w1[ei], xi @ self.experts.w3[ei])
+                    out.index_add_(0, tok_idx, (h_e @ self.experts.w2[ei]) * topk_w[tok_idx, k_pos].unsqueeze(-1))
+        if self.shared_expert:
+            sh = self.sw2(self._swiglu(self.sw1(flat), self.sw3(flat)))
+            if self.sh_gate is not None:
+                sh = sh * (2.0 * torch.sigmoid(self.sh_gate(flat)))
+            out = out + sh
+        return out.view(B, T, D)
+
+    def _swiglu(self, h1: torch.Tensor, h3: torch.Tensor) -> torch.Tensor:
+        if self.swiglu_clamp > 0.0:
+            return F.silu(h1.clamp(max=self.swiglu_clamp)) * h3.clamp(-self.swiglu_clamp, self.swiglu_clamp)
+        return F.silu(h1) * h3
+
+    def update_router_bias(self, lr: float = 1e-3):
+        with torch.no_grad():
+            if getattr(self, "freeze_parent_router", False):
+                self._pending_counts.zero_()
+                return
+            for p_idx in range(self.n_passes):
+                tot = float(self._pending_counts[p_idx].sum().item())
+                if tot > 0:
+                    load = self._pending_counts[p_idx] / tot
+                    self.router_bias[p_idx].add_(lr * torch.sign((1.0 / self.n_parent) - load))
+                    self._pending_counts[p_idx].zero_()
+
+
+class xHCSinkhorn(nn.Module):
+    def __init__(self, n_streams: int = 4, break_sym: bool = False):
+        super().__init__()
+        self.h_pre = nn.Parameter(torch.tensor([1.0] + [0.0] * (n_streams - 1)))
+        self.h_post = nn.Parameter(torch.tensor([1.0] + [0.0] * (n_streams - 1)))
+        init_log = torch.full((n_streams, n_streams), -6.0)
+        init_log.fill_diagonal_(5.0)
+        if break_sym and n_streams >= 4:
+            with torch.no_grad():
+                self.h_pre[2] = 1e-3
+                self.h_pre[3] = -1e-3
+                self.h_post[2] = 1e-3
+                self.h_post[3] = -1e-3
+            init_log[2, 3] = -5.5
+            init_log[3, 2] = -6.5
+        self.log_h = nn.Parameter(init_log)
+
+    def read(self, streams):
+        return torch.einsum("n,btnd->btd", self.h_pre.to(streams.dtype), streams)
+
+    def write(self, streams, delta):
+        M = self.log_h.float()
+        for _ in range(3):
+            M = M - torch.logsumexp(M, dim=-1, keepdim=True)
+            M = M - torch.logsumexp(M, dim=-2, keepdim=True)
+        return torch.einsum("ij,btjd->btid", torch.exp(M).to(streams.dtype), streams) + torch.einsum("n,btd->btnd", self.h_post.to(streams.dtype), delta)
+
+
+def _rms_scale(h: torch.Tensor) -> torch.Tensor:
+    return h.float().pow(2).mean(dim=-1, keepdim=True).sqrt().clamp_min(1e-6).detach().to(h.dtype)
+
+
+class AureliusZeroBlock(nn.Module):
+    def __init__(self, cfg: ModelConfig, is_attn: bool, shared_experts=None, n_passes: int = 1):
+        super().__init__()
+        self.n1, self.n2 = RMSNorm(cfg.d), RMSNorm(cfg.d)
+        self.mix = CausalSelfAttn(cfg) if is_attn else ChunkGDN(cfg)
+        self.moe = AuxFreeSparseMoE(cfg, shared_experts=shared_experts, n_passes=n_passes)
+        self.is_attn = is_attn
+        self.n_passes = n_passes
+        self.use_xhc = cfg.use_xhc
+        self.cp_dves = bool(cfg.cp_dves and n_passes > 1)
+        self.sage_clr = bool(cfg.sage_clr and n_passes > 1)
+        self.rms_vis_scale = cfg.rms_vis_scale
+        if cfg.use_xhc:
+            self.xhc1, self.xhc2 = xHCSinkhorn(4, break_sym=cfg.xhc_break_sym), xHCSinkhorn(4, break_sym=cfg.xhc_break_sym)
+        if n_passes > 1:
+            self.pass_emb = nn.Embedding(n_passes, cfg.d)
+            self.pass_gate = nn.Parameter(torch.zeros(1))
+        if self.cp_dves:
+            if is_attn:
+                self.beta_v = nn.Parameter(torch.zeros(1))
+                self.alpha_diff = nn.Parameter(torch.zeros(1))
+                self.u_proj = nn.Linear(cfg.d, cfg.d, bias=False)
+            else:
+                self.kappa_surp = nn.Parameter(torch.zeros(1))
+        if self.sage_clr:
+            self.psi_esc = nn.Parameter(torch.zeros(1))
+
+    def forward(self, x, pass_idx: int = 0, pos_ids=None, attn_mask=None, cu_seqlens=None, doc_ids=None):
+        if self.use_xhc:
+            # x is [B, T, 4, D]
+            if self.n_passes > 1:
+                p_idx = min(pass_idx, self.n_passes - 1)
+                x = x.clone()
+                x[:, :, 0, :] = x[:, :, 0, :] + self.pass_gate.to(x.dtype) * self.pass_emb.weight[p_idx].to(x.dtype)
+            xin = self.xhc1.read(x)
+            if self.is_attn:
+                my, aux = self.mix(self.n1(xin), pos_ids=pos_ids, attn_mask=attn_mask), x.new_zeros((), dtype=torch.float32)
+            else:
+                my, aux = self.mix(self.n1(xin), cu_seqlens=cu_seqlens, doc_ids=doc_ids)
+            if self.cp_dves and pass_idx > 0:
+                if self.is_attn:
+                    u_dir = self.u_proj(my)
+                    d_dir = my - xin
+                    if self.rms_vis_scale:
+                        u_dir = u_dir / _rms_scale(u_dir) * _rms_scale(xin)
+                        d_dir = d_dir / _rms_scale(d_dir) * _rms_scale(xin)
+                    delta_mix = self.beta_v.to(my.dtype) * u_dir - self.alpha_diff.to(my.dtype) * d_dir
+                else:
+                    s_dir = (my - xin).detach()
+                    if self.rms_vis_scale:
+                        s_dir = s_dir / _rms_scale(s_dir) * _rms_scale(xin)
+                    delta_mix = self.kappa_surp.to(my.dtype) * s_dir
+                my = my + delta_mix
+            x = self.xhc1.write(x, my)
+            xin_moe = self.xhc2.read(x)
+            moe_out = self.moe(self.n2(xin_moe), pass_idx=pass_idx)
+            if self.sage_clr and pass_idx > 0:
+                drift = (moe_out - xin_moe).norm(dim=-1, keepdim=True)
+                k_esc = max(1, moe_out.shape[1] // 4)
+                thresh = torch.topk(drift, k_esc, dim=1).values[:, -1:, :]
+                esc_mask = (drift >= thresh).to(moe_out.dtype)
+                m_dir = esc_mask * moe_out
+                if self.rms_vis_scale:
+                    m_dir = m_dir / _rms_scale(m_dir) * _rms_scale(xin_moe)
+                moe_out = moe_out + self.psi_esc.to(moe_out.dtype) * m_dir
+            x = self.xhc2.write(x, moe_out)
+            return x, aux
+        if self.n_passes > 1:
+            p_idx = min(pass_idx, self.n_passes - 1)
+            x = x + self.pass_gate.to(x.dtype) * self.pass_emb.weight[p_idx].to(x.dtype)
+        if self.is_attn:
+            my = self.mix(self.n1(x), pos_ids=pos_ids, attn_mask=attn_mask)
+            aux = x.new_zeros((), dtype=torch.float32)
+        else:
+            my, aux = self.mix(self.n1(x), cu_seqlens=cu_seqlens, doc_ids=doc_ids)
+        if self.cp_dves and pass_idx > 0:
+            if self.is_attn:
+                my = my + self.beta_v.to(my.dtype) * self.u_proj(my) - self.alpha_diff.to(my.dtype) * (my - x)
+            else:
+                my = my + self.kappa_surp.to(my.dtype) * (my - x).detach()
+        x = x + my
+        moe_out = self.moe(self.n2(x), pass_idx=pass_idx)
+        if self.sage_clr and pass_idx > 0:
+            drift = (moe_out - x).norm(dim=-1, keepdim=True)
+            k_esc = max(1, moe_out.shape[1] // 4)
+            thresh = torch.topk(drift, k_esc, dim=1).values[:, -1:, :]
+            esc_mask = (drift >= thresh).to(moe_out.dtype)
+            moe_out = moe_out + self.psi_esc.to(moe_out.dtype) * esc_mask * moe_out
+        x = x + moe_out
+        return x, aux
+
+
+class EngramMemory(nn.Module):
+    """O(1) hashed bigram/trigram conditional memory (arXiv:2601.07372) with zero-init output."""
+    def __init__(self, n_slots: int, engram_dim: int, d: int):
+        super().__init__()
+        self.n_slots = int(n_slots)
+        self.engram_table = nn.Embedding(self.n_slots, engram_dim)
+        nn.init.normal_(self.engram_table.weight, 0.0, 0.02)
+        self.engram_gate = nn.Linear(d, 1, bias=True)
+        nn.init.zeros_(self.engram_gate.weight)
+        nn.init.zeros_(self.engram_gate.bias)
+        self.engram_out = nn.Linear(engram_dim, d, bias=False)
+        nn.init.zeros_(self.engram_out.weight)
+
+    def forward(self, idx: torch.Tensor, h: torch.Tensor) -> torch.Tensor:
+        idx64 = idx.to(torch.int64)
+        p1 = F.pad(idx64[:, :-1], (1, 0), value=0)
+        p2 = F.pad(idx64[:, :-2], (2, 0), value=0)
+        h2 = (((idx64 * 1315423911) ^ (p1 * 2654435761)) & 0x7FFFFFFF) % self.n_slots
+        h3 = (((idx64 * 2246822519) ^ (p1 * 3266489917) ^ (p2 * 668265263)) & 0x7FFFFFFF) % self.n_slots
+        e = (self.engram_table(h2) + self.engram_table(h3)).to(h.dtype)
+        gate = torch.sigmoid(self.engram_gate(h))
+        return gate * self.engram_out(e)
+
+
+class AureliusZeroLM(nn.Module):
+    def __init__(self, cfg: ModelConfig, act_ckpt: bool = False):
+        super().__init__()
+        self.cfg = cfg
+        self.act_ckpt = act_ckpt
+        self.emb = nn.Embedding(cfg.vocab_size, cfg.d)
+        self.blocks = nn.ModuleList()
+        shared = None
+        for i in range(cfg.n_layers):
+            is_attn = (i + 1) % 4 == 0
+            in_core = cfg.loop_core > 0 and cfg.loop_prelude <= i < (cfg.loop_prelude + cfg.loop_core)
+            n_p = cfg.loop_passes if in_core else 1
+            if cfg.tied_g2:
+                if i % 2 == 0:
+                    shared = BatchedExperts(cfg.n_experts, cfg.d, cfg.h_exp)
+                self.blocks.append(AureliusZeroBlock(cfg, is_attn, shared_experts=shared, n_passes=n_p))
+            else:
+                self.blocks.append(AureliusZeroBlock(cfg, is_attn, shared_experts=None, n_passes=n_p))
+        self.norm = RMSNorm(cfg.d)
+        self.head = nn.Linear(cfg.d, cfg.vocab_size, bias=False)
+        self.head.weight = self.emb.weight
+        if cfg.cp_dves or cfg.stream_attnres_only:
+            self.w_attnres = nn.Parameter(torch.zeros(cfg.d))
+            self.eta_attnres = nn.Parameter(torch.zeros(1))
+        if cfg.sage_clr:
+            self.alpha_lat = nn.Parameter(torch.zeros(1))
+            self.halt_head = nn.Linear(cfg.d, 1, bias=False)
+            nn.init.zeros_(self.halt_head.weight)
+        if cfg.mtp_weight > 0.0:
+            self.mtp_proj = nn.Linear(cfg.d, cfg.d, bias=False)
+            self.mtp_norm = RMSNorm(cfg.d)
+        self.engram = EngramMemory(cfg.engram_slots, cfg.engram_dim, cfg.d) if cfg.engram_slots > 0 else None
+        eff_layers = cfg.n_layers if cfg.loop_core == 0 else (cfg.n_layers - cfg.loop_core + cfg.loop_core * cfg.loop_passes)
+        res_std = 0.02 / math.sqrt(2 * eff_layers)
+        for name, m in self.named_modules():
+            if isinstance(m, nn.Embedding):
+                nn.init.normal_(m.weight, 0.0, 0.02)
+            elif isinstance(m, nn.Linear) and not name.endswith(("w_up", "q_up", "halt_head", "o_gate", "sh_gate", "gdn2_erase", "gdn2_write", "engram_gate", "engram_out")):
+                nn.init.normal_(m.weight, 0.0, res_std if name.endswith(("o", "o_proj", "sw2")) else 0.02)
+            elif isinstance(m, BatchedExperts):
+                nn.init.normal_(m.w1, 0.0, 0.02); nn.init.normal_(m.w3, 0.0, 0.02); nn.init.normal_(m.w2, 0.0, res_std)
+
+    def forward_loss(self, idx, targets, chunk_tokens: int = 512, eval_passes: int | None = None):
+        pos_ids, attn_mask, cu_seqlens, doc_ids = (
+            _build_doc_metadata(idx, self.cfg.eos_id) if self.cfg.doc_mask else (None, None, None, None)
+        )
+        h = self.emb(idx)
+        if self.cfg.use_xhc:
+            B, T, D = h.shape
+            streams = h.new_zeros((B, T, 4, D))
+            streams[:, :, 0, :] = h
+            h = streams
+        aux_tot = h.new_zeros((), dtype=torch.float32)
+        if self.cfg.loop_core > 0:
+            p_end = self.cfg.loop_prelude
+            c_end = p_end + self.cfg.loop_core
+            if eval_passes is not None:
+                n_passes = eval_passes
+            elif self.training and self.cfg.loop_passes_min > 0 and self.cfg.loop_passes_min < self.cfg.loop_passes:
+                n_passes = int(torch.randint(self.cfg.loop_passes_min, self.cfg.loop_passes + 1, (1,)).item())
+            else:
+                n_passes = self.cfg.loop_passes
+            exec_plan = [(i, 0) for i in range(p_end)]
+            for k in range(n_passes):
+                exec_plan.extend((i, k) for i in range(p_end, c_end))
+            exec_plan.extend((i, 0) for i in range(c_end, self.cfg.n_layers))
+            p1_end_step = p_end + self.cfg.loop_core - 1
+        else:
+            n_passes = 1
+            exec_plan = [(i, 0) for i in range(self.cfg.n_layers)]
+            p1_end_step = -1
+
+        use_attnres = bool(self.cfg.cp_dves or self.cfg.stream_attnres_only)
+        h_hist = [h[:, :, 0, :] if self.cfg.use_xhc else h] if use_attnres else None
+        p1_h = None
+        anchor_rms = None
+        ckpt_every = max(1, int(self.cfg.act_ckpt_every))
+        engram_bi = max(0, (self.cfg.loop_prelude // 2) - 1) if self.cfg.loop_prelude > 0 else 0
+        for step_bi, (bi, p_idx) in enumerate(exec_plan):
+            blk = self.blocks[bi]
+            if self.act_ckpt and self.training and (step_bi % ckpt_every == 0):
+                h, aux = checkpoint(blk, h, p_idx, pos_ids, attn_mask, cu_seqlens, doc_ids, use_reentrant=False)
+            else:
+                h, aux = blk(h, pass_idx=p_idx, pos_ids=pos_ids, attn_mask=attn_mask, cu_seqlens=cu_seqlens, doc_ids=doc_ids)
+            aux_tot = aux_tot + aux
+            if self.engram is not None and bi == engram_bi and p_idx == 0:
+                if self.cfg.use_xhc:
+                    s0 = h[:, :, 0:1, :] + self.engram(idx, h[:, :, 0, :]).unsqueeze(2)
+                    h = torch.cat([s0, h[:, :, 1:, :]], dim=2)
+                else:
+                    h = h + self.engram(idx, h)
+            if self.cfg.loop_core > 0 and bi == (self.cfg.loop_prelude - 1):
+                s0_pre = h[:, :, 0, :] if self.cfg.use_xhc else h
+                anchor_rms = _rms_scale(s0_pre)
+            if self.cfg.loop_norm_anchor and self.cfg.loop_core > 0 and bi == (self.cfg.loop_prelude + self.cfg.loop_core - 1) and anchor_rms is not None:
+                if self.cfg.use_xhc:
+                    s0_c = h[:, :, 0:1, :]
+                    cur_rms = _rms_scale(s0_c.squeeze(2)).unsqueeze(2)
+                    h = torch.cat([s0_c * (anchor_rms.unsqueeze(2) / cur_rms), h[:, :, 1:, :]], dim=2)
+                else:
+                    h = h * (anchor_rms / _rms_scale(h))
+            if h_hist is not None and (bi == (self.cfg.loop_prelude - 1) or (self.cfg.loop_core > 0 and bi == (self.cfg.loop_prelude + self.cfg.loop_core - 1))):
+                h_hist.append(h[:, :, 0, :] if self.cfg.use_xhc else h)
+            if step_bi == p1_end_step:
+                p1_h = h[:, :, 0, :] if self.cfg.use_xhc else h
+        if self.cfg.use_xhc:
+            h = h[:, :, 0, :]
+        if use_attnres and h_hist:
+            H_stack = torch.stack(h_hist, dim=2)
+            attn_w = torch.softmax(torch.einsum("d,btsd->bts", self.w_attnres.to(h.dtype), H_stack), dim=-1)
+            ctx_res = torch.einsum("bts,btsd->btd", attn_w, H_stack)
+            if self.cfg.rms_vis_scale:
+                ctx_res = ctx_res / _rms_scale(ctx_res) * _rms_scale(h)
+            h = h + self.eta_attnres.to(h.dtype) * ctx_res
+        if self.cfg.sage_clr:
+            n_lat = 1 if self.training else 2
+            for _ in range(n_lat):
+                halt_p = torch.sigmoid(self.halt_head(h))
+                lat_upd = halt_p * (h / _rms_scale(h) * _rms_scale(h) if self.cfg.rms_vis_scale else h)
+                h = h + self.alpha_lat.to(h.dtype) * lat_upd
+        h_pre_norm = h
+        h = self.norm(h)
+        if self.cfg.doc_mask:
+            targets_eff = targets.clone()
+            targets_eff[idx == self.cfg.eos_id] = -100
+        else:
+            targets_eff = targets
+        flat_h, flat_t = h.reshape(-1, self.cfg.d), targets_eff.reshape(-1)
+        total = flat_h.shape[0]
+        valid = int((flat_t != -100).sum().item()) if self.cfg.doc_mask else total
+        ce_sum = flat_h.new_zeros((), dtype=torch.float32)
+        for s in range(0, total, chunk_tokens):
+            e = min(total, s + chunk_tokens)
+            ce_sum = ce_sum + F.cross_entropy(self.head(flat_h[s:e]).float(), flat_t[s:e], ignore_index=-100, reduction="sum")
+        loss = ce_sum / max(1, valid) + aux_tot
+
+        if self.training and self.cfg.mtp_weight > 0.0 and h_pre_norm.shape[1] > 1:
+            mtp_h = self.mtp_norm(self.mtp_proj(h_pre_norm[:, :-1])).reshape(-1, self.cfg.d)
+            mtp_t_2d = targets_eff[:, 1:].clone()
+            if self.cfg.doc_mask:
+                mtp_t_2d[(idx[:, :-1] == self.cfg.eos_id) | (idx[:, 1:] == self.cfg.eos_id)] = -100
+            mtp_t = mtp_t_2d.reshape(-1)
+            mtp_valid = int((mtp_t != -100).sum().item()) if self.cfg.doc_mask else mtp_t.numel()
+            mtp_sum = mtp_h.new_zeros((), dtype=torch.float32)
+            for s in range(0, mtp_h.shape[0], chunk_tokens):
+                e = min(mtp_h.shape[0], s + chunk_tokens)
+                mtp_sum = mtp_sum + F.cross_entropy(self.head(mtp_h[s:e]).float(), mtp_t[s:e], ignore_index=-100, reduction="sum")
+            loss = loss + self.cfg.mtp_weight * (mtp_sum / max(1, mtp_valid))
+
+        if self.training and (self.cfg.aux_ce_weight > 0.0 or self.cfg.self_kd_weight > 0.0) and p1_h is not None and n_passes >= 2:
+            p1_flat = self.norm(p1_h).reshape(-1, self.cfg.d)
+            aux_sum = p1_flat.new_zeros((), dtype=torch.float32)
+            kd_sum = p1_flat.new_zeros((), dtype=torch.float32)
+            for s in range(0, total, chunk_tokens):
+                e = min(total, s + chunk_tokens)
+                l_p1 = self.head(p1_flat[s:e]).float()
+                if self.cfg.aux_ce_weight > 0.0:
+                    aux_sum = aux_sum + F.cross_entropy(l_p1, flat_t[s:e], ignore_index=-100, reduction="sum")
+                if self.cfg.self_kd_weight > 0.0:
+                    l_fin = self.head(flat_h[s:e]).float().detach()
+                    mask = (flat_t[s:e] != -100).float()
+                    kl_tok = F.kl_div(F.log_softmax(l_p1, dim=-1), F.softmax(l_fin, dim=-1), reduction="none").sum(dim=-1)
+                    kd_sum = kd_sum + (kl_tok * mask).sum()
+            if self.cfg.aux_ce_weight > 0.0:
+                loss = loss + self.cfg.aux_ce_weight * (aux_sum / max(1, valid))
+            if self.cfg.self_kd_weight > 0.0:
+                loss = loss + self.cfg.self_kd_weight * (kd_sum / max(1, valid))
+
+        return loss
+
+    def update_router_biases(self, lr: float = 1e-3):
+        for blk in self.blocks:
+            blk.moe.update_router_bias(lr=lr)
+
+
+def newton_schulz_5(G, steps=5):
+    a, b, c = (3.4445, -4.7750, 2.0315)
+    is_2d = G.ndim == 2
+    X = G.unsqueeze(0) if is_2d else G
+    X = X.bfloat16()
+    transposed = X.shape[-2] > X.shape[-1]
+    if transposed:
+        X = X.transpose(-1, -2)
+    X = X / (X.norm(dim=(-2, -1), keepdim=True) + 1e-7)
+    for _ in range(steps):
+        A = torch.bmm(X, X.transpose(-1, -2))
+        X = a * X + torch.bmm(b * A + c * torch.bmm(A, A), X)
+    if transposed:
+        X = X.transpose(-1, -2)
+    return X.squeeze(0) if is_2d else X
+
+
+def polar_express_5(G, steps=5):
+    coeffs = [
+        (8.2051, -22.9019, 16.4607),
+        (4.0664, -2.8612, 0.5184),
+        (3.9096, -2.8234, 0.5250),
+        (3.2856, -2.4153, 0.4853),
+        (2.2779, -1.6198, 0.3985),
+    ]
+    is_2d = G.ndim == 2
+    X = (G.unsqueeze(0) if is_2d else G).bfloat16()
+    tr = X.shape[-2] > X.shape[-1]
+    if tr:
+        X = X.transpose(-1, -2)
+    X = X / (X.norm(dim=(-2, -1), keepdim=True) + 1e-7)
+    for a, b, c in coeffs[:steps]:
+        A = torch.bmm(X, X.transpose(-1, -2))
+        X = a * X + torch.bmm(b * A + c * torch.bmm(A, A), X)
+    if tr:
+        X = X.transpose(-1, -2)
+    return X.squeeze(0) if is_2d else X
+
+
+class HybridMuonAdamW:
+    def __init__(self, model: nn.Module, muon_lr=0.02, adam_lr=3e-4, momentum=0.95, adam_beta1: float = 0.9, adam_beta2=0.95, muon_wd: float = 0.0, adam_wd: float = 0.1, cpu_offload: bool = False, ns_steps: int = 5, fp8_muon_state: bool = False, adam_master: str = "off", muon_rms_scale: bool = False, polar_express: bool = False, cautious: bool = False, gate_lr_mult: float = 1.0, include_frozen_routers: bool = False, parent_router_lr_mult: float = 0.2, manifold_muon_core_cap: float = 0.0, manifold_muon_retract_rate: float = 0.05, manifold_power_iters: int = 3, core_block_range: tuple[int, int] = (4, 16)):
+        self.muon_params, adam_params, self.adam_vis_params, seen = [], [], [], set()
+        gate_params, router_params = [], []
+        self._model_param_specs, self.muon_names, self.adam_names = [], [], []
+        if adam_master not in ("off", "norm", "norm-xhc", "all"):
+            raise ValueError(f"Unknown Adam master policy {adam_master}")
+        self.adam_master = adam_master
+        self._masters = {}
+        norm_ids = {id(m.w) for m in model.modules() if isinstance(m, RMSNorm)}
+        xhc_ids = {id(p) for m in model.modules() if isinstance(m, xHCSinkhorn) for p in m.parameters()}
+        for name, p in model.named_parameters():
+            canon = name.replace("._orig_mod.", ".")
+            is_frozen_router = include_frozen_routers and ("routers." in canon)
+            if (not p.requires_grad and not is_frozen_router) or id(p) in seen:
+                continue
+            seen.add(id(p))
+            self._model_param_specs.append((canon, p.ndim, tuple(p.shape)))
+            if p.ndim in (2, 3) and not any(k in name for k in ("emb", "head", "router", "pass_", "xhc", "log_h", "h_pre", "h_post", "o_gate", "sh_gate", "gdn2_erase", "gdn2_write", "engram", "a_proj", "b_proj", "conv_q", "conv_k", "conv_v")):
+                self.muon_params.append(p)
+                self.muon_names.append(canon)
+            else:
+                keep = (adam_master == "all" or
+                        (adam_master in ("norm", "norm-xhc") and id(p) in norm_ids) or
+                        (adam_master == "norm-xhc" and id(p) in xhc_ids))
+                if keep and p.dtype in (torch.bfloat16, torch.float16):
+                    master = nn.Parameter(p.detach().float())
+                    self._masters[canon] = (p, master)
+                    target_p = master
+                    self.adam_vis_params.append(p)
+                else:
+                    target_p = p
+                    self.adam_vis_params.append(p)
+                if include_frozen_routers and ("routers." in canon):
+                    router_params.append(target_p)
+                elif gate_lr_mult != 1.0 and ("o_gate" in canon or "sh_gate" in canon):
+                    gate_params.append(target_p)
+                else:
+                    adam_params.append(target_p)
+                self.adam_names.append(canon)
+        self.muon_lr, self.momentum, self.muon_wd, self.cpu_offload, self.ns_steps, self.fp8_muon_state = muon_lr, momentum, float(muon_wd), cpu_offload, ns_steps, fp8_muon_state
+        self.muon_rms_scale, self.polar_express, self.cautious = bool(muon_rms_scale), bool(polar_express), bool(cautious)
+        self.manifold_muon_core_cap = float(manifold_muon_core_cap)
+        self.manifold_muon_retract_rate = float(manifold_muon_retract_rate)
+        self.manifold_power_iters = int(manifold_power_iters)
+        c_start, c_end = int(core_block_range[0]), int(core_block_range[1])
+        self._is_core_2d = []
+        for canon, p in zip(self.muon_names, self.muon_params):
+            is_c = False
+            if p.ndim == 2 and c_end > c_start and canon.startswith("blocks."):
+                try:
+                    b_idx = int(canon.split(".")[1])
+                    is_c = (c_start <= b_idx < c_end)
+                except (IndexError, ValueError):
+                    is_c = False
+            self._is_core_2d.append(is_c)
+        self._core_power_v = {}
+        buf_dtype = torch.int8 if fp8_muon_state else torch.bfloat16
+        self.muon_bufs = [torch.zeros(p.shape, dtype=buf_dtype, device=("cpu" if cpu_offload else p.device)) for p in self.muon_params]
+        self.muon_scales = [1.0 for _ in self.muon_params]
+        if gate_params or router_params:
+            groups = [{"params": adam_params, "lr": adam_lr, "lr_mult": 1.0, "group_name": "adam_base"}]
+            if gate_params:
+                groups.append({"params": gate_params, "lr": adam_lr * float(gate_lr_mult), "lr_mult": float(gate_lr_mult), "group_name": "gate"})
+            if router_params:
+                groups.append({"params": router_params, "lr": adam_lr * float(parent_router_lr_mult), "lr_mult": float(parent_router_lr_mult), "group_name": "parent_router"})
+            self.adam = torch.optim.AdamW(groups, lr=adam_lr, betas=(adam_beta1, adam_beta2), weight_decay=adam_wd)
+        else:
+            self.adam = torch.optim.AdamW(adam_params, lr=adam_lr, betas=(adam_beta1, adam_beta2), weight_decay=adam_wd)
+
+    def zero_grad(self):
+        self.adam.zero_grad(set_to_none=True)
+        for p, _ in self._masters.values():
+            p.grad = None
+        for p in self.muon_params:
+            p.grad = None
+
+    def step(self, lr_scale: float = 1.0, ns_steps: int | None = None):
+        steps = self.ns_steps if ns_steps is None else int(ns_steps)
+        with torch.no_grad():
+            for i, (p, buf) in enumerate(zip(self.muon_params, self.muon_bufs)):
+                if p.grad is None or not torch.isfinite(p.grad).all():
+                    continue
+                g = p.grad.bfloat16()
+                orth_fn = polar_express_5 if self.polar_express else newton_schulz_5
+                if self.fp8_muon_state:
+                    b = buf.to(device=p.device, dtype=torch.bfloat16) * self.muon_scales[i]
+                    b.mul_(self.momentum).add_(g)
+                    upd = orth_fn(g + self.momentum * b, steps=steps)
+                    amax = max(float(b.abs().max().item()), 1e-8)
+                    new_s = amax / 127.0
+                    buf.copy_((b / new_s).round().clamp(-127, 127).to(torch.int8).to(buf.device))
+                    self.muon_scales[i] = new_s
+                    del b
+                elif self.cpu_offload:
+                    b = buf.to(p.device)
+                    b.mul_(self.momentum).add_(g)
+                    upd = orth_fn(g + self.momentum * b, steps=steps)
+                    buf.copy_(b.cpu())
+                    del b
+                else:
+                    buf.mul_(self.momentum).add_(g)
+                    upd = orth_fn(g + self.momentum * buf, steps=steps)
+                if self.muon_wd > 0.0:
+                    p.mul_(1.0 - self.muon_lr * lr_scale * self.muon_wd)
+                if self.cautious:
+                    mask = (upd.float() * g.float() > 0).to(upd.dtype)
+                    mask = mask / mask.mean().clamp(min=1e-3)
+                    upd = upd * mask
+                scale = (0.2 * math.sqrt(max(p.shape[-2], p.shape[-1]))) if self.muon_rms_scale else (max(1.0, p.shape[-2] / p.shape[-1]) ** 0.5)
+                p.add_(upd.to(p.dtype), alpha=-self.muon_lr * lr_scale * scale)
+                if self.manifold_muon_core_cap > 0.0 and self._is_core_2d[i]:
+                    pf = p.float()
+                    v = self._core_power_v.get(i)
+                    if v is None or v.device != pf.device:
+                        v = torch.randn(pf.shape[1], 1, device=pf.device, dtype=torch.float32)
+                        v = v / (v.norm() + 1e-12)
+                    for _ in range(self.manifold_power_iters):
+                        u_pow = pf @ v
+                        u_pow = u_pow / (u_pow.norm() + 1e-12)
+                        v = pf.T @ u_pow
+                        v = v / (v.norm() + 1e-12)
+                    self._core_power_v[i] = v
+                    sn = float((pf @ v).norm().item())
+                    if sn > self.manifold_muon_core_cap:
+                        target_scale = 1.0 - self.manifold_muon_retract_rate * (1.0 - self.manifold_muon_core_cap / sn)
+                        p.mul_(target_scale)
+        # Copy only after caller-side accumulation and clipping of visible gradients.
+        for p, master in self._masters.values():
+            master.grad = None if p.grad is None else p.grad.detach().float()
+        cautious_snaps = []
+        if self.cautious:
+            for pg in self.adam.param_groups:
+                lr_g, wd_g = float(pg["lr"]), float(pg["weight_decay"])
+                for p in pg["params"]:
+                    if p.grad is not None:
+                        cautious_snaps.append((p, p.detach().clone(), p.grad.detach().clone(), lr_g, wd_g))
+        self.adam.step()
+        if self.cautious and cautious_snaps:
+            with torch.no_grad():
+                for p, pre_w, g_snap, lr_g, wd_g in cautious_snaps:
+                    pre_decayed = pre_w * (1.0 - lr_g * wd_g)
+                    adam_step = pre_decayed - p
+                    mask = (adam_step.float() * g_snap.float() > 0).to(p.dtype)
+                    mask = mask / mask.mean().clamp(min=1e-3)
+                    p.copy_(pre_decayed - adam_step * mask)
+        with torch.no_grad():
+            for p, master in self._masters.values():
+                if master.grad is not None:
+                    p.copy_(master)
+                master.grad = None
+
+    def state_dict(self):
+        result = {"muon_bufs": [b.cpu() for b in self.muon_bufs], "muon_scales": list(self.muon_scales), "adam": self.adam.state_dict()}
+        if self._masters:
+            result["master_policy"] = self.adam_master
+            result["adam_masters"] = {k: m.detach().cpu().clone() for k, (_, m) in self._masters.items()}
+        return result
+
+    def load_state_dict(self, sd):
+        saved = sd.get("adam_masters")
+        if saved is not None or "master_policy" in sd:
+            if (saved is None or sd.get("master_policy") != self.adam_master
+                    or set(saved) != set(self._masters)):
+                raise ValueError("Resume requires the original --adam-master policy and parameter set")
+        with torch.no_grad():
+            for k, (p, master) in self._masters.items():
+                # load_ckpt restores visible model weights first. Old checkpoints
+                # cannot recover precision discarded by their previous optimizer.
+                if saved is None:
+                    master.copy_(p)
+                else:
+                    v = saved[k]
+                    if v.dtype != torch.float32 or v.shape != p.shape or not torch.equal(v.to(p), p):
+                        raise ValueError(f"Master and visible weights disagree at {k}")
+                    master.copy_(v)
+        exact_match = (
+            len(sd["muon_bufs"]) == len(self.muon_bufs)
+            and all(b.shape == sb.shape for b, sb in zip(self.muon_bufs, sd["muon_bufs"]))
+        )
+        if exact_match:
+            for b, sb in zip(self.muon_bufs, sd["muon_bufs"]):
+                b.copy_(sb.to(b.device))
+            if "muon_scales" in sd:
+                self.muon_scales = [float(s) for s in sd["muon_scales"]]
+            self.adam.load_state_dict(sd["adam"])
+            return
+
+        # Legacy migration: checkpoints saved before a_proj/b_proj/conv_* were excluded from Muon.
+        legacy_excl = ("emb", "head", "router", "pass_", "xhc", "log_h", "h_pre", "h_post", "o_gate", "sh_gate", "gdn2_erase", "gdn2_write", "engram")
+        legacy_muon, legacy_adam = [], []
+        for canon, ndim, shape in self._model_param_specs:
+            if ndim in (2, 3) and not any(k in canon for k in legacy_excl):
+                legacy_muon.append((canon, shape))
+            else:
+                legacy_adam.append((canon, shape))
+
+        adam_pgs = sd["adam"].get("param_groups", [])
+        if (
+            len(legacy_muon) != len(sd["muon_bufs"])
+            or not all(sh == tuple(sb.shape) for (_, sh), sb in zip(legacy_muon, sd["muon_bufs"]))
+            or len(adam_pgs) != 1
+            or len(legacy_adam) != len(adam_pgs[0]["params"])
+            or not set(self.muon_names).issubset({n for n, _ in legacy_muon})
+        ):
+            raise RuntimeError(
+                f"Optimizer state mismatch: current muon={len(self.muon_bufs)} adam={len(self.adam_names)}, "
+                f"saved muon={len(sd['muon_bufs'])} adam={sum(len(pg['params']) for pg in adam_pgs)}, "
+                f"legacy_expected muon={len(legacy_muon)} adam={len(legacy_adam)}"
+            )
+
+        legacy_muon_idx = {n: i for i, (n, _) in enumerate(legacy_muon)}
+        for i, name in enumerate(self.muon_names):
+            li = legacy_muon_idx[name]
+            self.muon_bufs[i].copy_(sd["muon_bufs"][li].to(self.muon_bufs[i].device))
+            if "muon_scales" in sd:
+                self.muon_scales[i] = float(sd["muon_scales"][li])
+
+        legacy_adam_idx = {n: i for i, (n, _) in enumerate(legacy_adam)}
+        old_state = sd["adam"]["state"]
+        new_state = {}
+        for new_i, name in enumerate(self.adam_names):
+            if name in legacy_adam_idx and legacy_adam_idx[name] in old_state:
+                new_state[new_i] = old_state[legacy_adam_idx[name]]
+        new_pg = dict(adam_pgs[0])
+        new_pg["params"] = list(range(len(self.adam_names)))
+        self.adam.load_state_dict({"state": new_state, "param_groups": [new_pg]})
+        print(
+            f"[resume] migrated legacy optimizer state: moved {len(legacy_muon) - len(self.muon_names)} params "
+            f"from Muon ({len(legacy_muon)}->{len(self.muon_names)}) to Adam ({len(legacy_adam)}->{len(self.adam_names)}); "
+            f"preserved {len(self.muon_names)} Muon + {len(new_state)} Adam states",
+            flush=True,
+        )
+
+
+def _restore_fp32_router_buffers(model: nn.Module):
+    for mod in model.modules():
+        if isinstance(mod, AuxFreeSparseMoE):
+            mod.router_bias.data = mod.router_bias.data.float()
+            mod._pending_counts.data = mod._pending_counts.data.float()
+            if hasattr(mod, "split_cut"):
+                mod.split_cut.data = mod.split_cut.data.float()
+
+
+def _set_parent_routers_frozen(model: nn.Module, frozen: bool):
+    for mod in model.modules():
+        if isinstance(mod, AuxFreeSparseMoE):
+            mod.freeze_parent_router = frozen
+            mod.routers.requires_grad_(not frozen)
+
+
+def save_ckpt(ckpt_dir: Path, model: AureliusZeroLM, opt: HybridMuonAdamW, step: int, shard_idx: int, tok_off: int, weights_only: bool = False, data_meta: dict | None = None):
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
+    sd = {
+        k: ((v.float() if k.endswith(("router_bias", "split_cut")) else v.bfloat16()).contiguous() if v.is_floating_point() else v.contiguous())
+        for k, v in model.state_dict().items()
+        if k != "head.weight"
+    }
+    st_save_file(sd, str(ckpt_dir / "model.safetensors"))
+    (ckpt_dir / "meta.json").write_text(json.dumps({"step": step, "shard_idx": shard_idx, "tok_off": tok_off, **(data_meta or {})}))
+    if not weights_only:
+        torch.save({"step": step, "shard_idx": shard_idx, "tok_off": tok_off, "opt": opt.state_dict(), "data_meta": data_meta or {}}, ckpt_dir / "trainer_state.pt")
+
+
+_OPTIN_KEY_TOKENS = (
+    "w_attnres", "eta_attnres", "beta_v", "alpha_diff", "u_proj", "kappa_surp",
+    "psi_esc", "alpha_lat", "halt_head", "mtp_proj", "mtp_norm",
+    "engram", "gdn2_erase", "gdn2_write", "o_gate", "sh_gate", "w_down", "w_up", "q_down", "q_up", "conv_q", "conv_k", "conv_v", "sinks",
+)
+
+
+def _remap_state_dict(sd: dict, model: nn.Module, allow_missing_optin: bool = False) -> dict:
+    canon = {k.replace("._orig_mod.", "."): v for k, v in sd.items()}
+    remapped = {}
+    missing = []
+    for tk in model.state_dict().keys():
+        if tk == "head.weight" or tk.endswith(("._cos", "._sin")):
+            continue
+        ck = tk.replace("._orig_mod.", ".")
+        if ck in canon:
+            remapped[tk] = canon[ck]
+        else:
+            missing.append(tk)
+    if allow_missing_optin and missing:
+        hard_missing = [k for k in missing if not any(tok in k for tok in _OPTIN_KEY_TOKENS)]
+        assert not hard_missing, f"Missing non-opt-in keys when loading state_dict: {hard_missing[:5]} (total {len(hard_missing)})"
+        print(f"[init-from-safetensors] initialized {len(missing)} zero-init opt-in keys fresh", flush=True)
+    else:
+        assert not missing, f"Missing keys when loading state_dict: {missing[:5]} (total {len(missing)})"
+    return remapped
+
+
+def _select_resume_ckpt(out_dir: Path) -> Path | None:
+    cands = [p for p in out_dir.glob("ckpt_step_*") if (p / "trainer_state.pt").exists()]
+    latest = out_dir / "ckpt_latest"
+    if (latest / "trainer_state.pt").exists():
+        cands.append(latest)
+    if not cands:
+        return None
+
+    def _ckpt_step(p: Path) -> int:
+        mp = p / "meta.json"
+        if mp.exists():
+            try:
+                return int(json.loads(mp.read_text()).get("step", -1))
+            except Exception:
+                pass
+        if p.name.startswith("ckpt_step_"):
+            try:
+                return int(p.name.split("_")[-1])
+            except Exception:
+                pass
+        st = torch.load(p / "trainer_state.pt", map_location="cpu", weights_only=False)
+        return int(st.get("step", -1))
+
+    return max(cands, key=_ckpt_step)
+
+
+def load_ckpt(ckpt_dir: Path, model: AureliusZeroLM, opt: HybridMuonAdamW, expected_data_meta: dict | None = None):
+    sd = st_load_file(str(ckpt_dir / "model.safetensors"))
+    model.load_state_dict(_remap_state_dict(sd, model), strict=False)
+    model.head.weight = model.emb.weight
+    _restore_fp32_router_buffers(model)
+    st = torch.load(ckpt_dir / "trainer_state.pt", map_location="cpu", weights_only=False)
+    saved_meta = st.get("data_meta") or {}
+    if expected_data_meta and saved_meta.get("train_shards_sha256"):
+        if saved_meta["train_shards_sha256"] != expected_data_meta.get("train_shards_sha256"):
+            raise RuntimeError(
+                f"Shard manifest mismatch on resume! saved={saved_meta['train_shards_sha256'][:12]} vs current={str(expected_data_meta.get('train_shards_sha256'))[:12]}"
+            )
+    opt.load_state_dict(st["opt"])
+    return int(st["step"]), int(st["shard_idx"]), int(st["tok_off"])
+
+
+def run_test_resume():
+    import tempfile
+
+    torch.manual_seed(42)
+    cfg = PRESETS["tiny-smoke"]
+    data = torch.randint(0, cfg.vocab_size, (6, cfg.seq_len + 1))
+
+    torch.manual_seed(123)
+    m1 = AureliusZeroLM(cfg)
+    o1 = HybridMuonAdamW(m1)
+    for s in range(3):
+        o1.zero_grad()
+        l1 = m1.forward_loss(data[s : s + 2, :-1], data[s : s + 2, 1:])
+        l1.backward()
+        o1.step()
+
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        torch.manual_seed(123)
+        m2 = AureliusZeroLM(cfg)
+        o2 = HybridMuonAdamW(m2)
+        for s in range(2):
+            o2.zero_grad()
+            l2 = m2.forward_loss(data[s : s + 2, :-1], data[s : s + 2, 1:])
+            l2.backward()
+            o2.step()
+        save_ckpt(td_p, m2, o2, step=2, shard_idx=0, tok_off=0)
+
+        m3 = AureliusZeroLM(cfg)
+        o3 = HybridMuonAdamW(m3)
+        load_ckpt(td_p, m3, o3)
+        o3.zero_grad()
+        l3 = m3.forward_loss(data[2:4, :-1], data[2:4, 1:])
+        l3.backward()
+        o3.step()
+
+        # Verify safetensors reload parity
+        m3.eval(); m1.eval()
+        with torch.no_grad():
+            d_loss = abs(float(l1.item()) - float(l3.item()))
+            p_diff = max(float((a - b).abs().max().item()) for a, b in zip(m1.parameters(), m3.parameters()))
+    assert d_loss < 1e-4 and p_diff < 5e-3, f"Resume mismatch: d_loss={d_loss}, p_diff={p_diff}"
+
+    # Also test looped Prelude -> Core x K -> Coda + xHC N=4 + act_ckpt=True + eval_passes=1,2,3
+    loop_cfg = ModelConfig(d=64, n_layers=4, n_heads=4, n_kv=2, n_experts=4, top_k=2, h_exp=32, vocab_size=256, seq_len=64, chunk_size=16, use_xhc=True, loop_prelude=1, loop_core=2, loop_passes=2)
+    torch.manual_seed(123)
+    ml = AureliusZeroLM(loop_cfg, act_ckpt=True)
+    ol = HybridMuonAdamW(ml)
+    for s in range(2):
+        ol.zero_grad()
+        ll = ml.forward_loss(data[s : s + 2, :-1], data[s : s + 2, 1:])
+        ll.backward()
+        ml.update_router_biases()
+        ol.step()
+    ml.eval()
+    with torch.no_grad():
+        for kp in (1, 2, 3):
+            lk = ml.forward_loss(data[2:4, :-1], data[2:4, 1:], eval_passes=kp)
+            assert torch.isfinite(lk), f"Non-finite looped loss at K={kp}"
+
+    # Verify FP8Linear CPU fallback & --init-from-safetensors round-trip
+    with tempfile.TemporaryDirectory() as td2:
+        p_st = Path(td2) / "init.safetensors"
+        enable_fp8_linears(ml)
+        l_fp8 = ml.forward_loss(data[0:2, :-1], data[0:2, 1:])
+        assert torch.isfinite(l_fp8), "Non-finite FP8 fallback loss"
+        sd_bf16 = {k: (v.bfloat16().contiguous() if v.is_floating_point() else v.contiguous()) for k, v in ml.state_dict().items() if k != "head.weight"}
+        st_save_file(sd_bf16, str(p_st))
+        ml2 = AureliusZeroLM(loop_cfg)
+        ml2.load_state_dict(st_load_file(str(p_st)), strict=False)
+        ml2.head.weight = ml2.emb.weight
+
+    # Verify cpu_offload=True parity & weights_only=True save_ckpt
+    torch.manual_seed(99)
+    ma = AureliusZeroLM(cfg)
+    oa = HybridMuonAdamW(ma, cpu_offload=False)
+    torch.manual_seed(99)
+    mb = AureliusZeroLM(cfg)
+    ob = HybridMuonAdamW(mb, cpu_offload=True)
+    for s in range(2):
+        oa.zero_grad(); ob.zero_grad()
+        la = ma.forward_loss(data[s : s + 2, :-1], data[s : s + 2, 1:])
+        lb = mb.forward_loss(data[s : s + 2, :-1], data[s : s + 2, 1:])
+        la.backward(); lb.backward()
+        oa.step(); ob.step()
+    offload_max_diff = max(float((a - b).abs().max().item()) for a, b in zip(ma.parameters(), mb.parameters()))
+    assert offload_max_diff < 1e-6, f"cpu_offload mismatch: {offload_max_diff}"
+    with tempfile.TemporaryDirectory() as td3:
+        wo_dir = Path(td3) / "wo"
+        save_ckpt(wo_dir, mb, ob, step=2, shard_idx=0, tok_off=0, weights_only=True)
+        assert (wo_dir / "model.safetensors").exists() and not (wo_dir / "trainer_state.pt").exists()
+    # Verify ns_steps=3 runs cleanly & fp8_muon_state=True parity
+    ons = HybridMuonAdamW(mb, cpu_offload=False, ns_steps=3)
+    ons.zero_grad()
+    lns = mb.forward_loss(data[0:2, :-1], data[0:2, 1:])
+    lns.backward()
+    ons.step()
+    assert torch.isfinite(lns)
+
+    torch.manual_seed(77)
+    m_bf = AureliusZeroLM(cfg)
+    o_bf = HybridMuonAdamW(m_bf, fp8_muon_state=False)
+    torch.manual_seed(77)
+    m_q8 = AureliusZeroLM(cfg)
+    o_q8 = HybridMuonAdamW(m_q8, fp8_muon_state=True)
+    for s in range(2):
+        o_bf.zero_grad(); o_q8.zero_grad()
+        l_bf = m_bf.forward_loss(data[s : s + 2, :-1], data[s : s + 2, 1:])
+        l_q8 = m_q8.forward_loss(data[s : s + 2, :-1], data[s : s + 2, 1:])
+        l_bf.backward(); l_q8.backward()
+        o_bf.step(); o_q8.step()
+    fp8_muon_diff = max(float((a - b).abs().max().item()) for a, b in zip(m_bf.parameters(), m_q8.parameters()))
+    assert fp8_muon_diff < 5e-3, f"fp8_muon_state mismatch: {fp8_muon_diff}"
+
+    # Verify _orig_mod. remapping loads all block weights into uncompiled model
+    with tempfile.TemporaryDirectory() as td4:
+        p_om = Path(td4) / "orig_mod.safetensors"
+        sd_om = {(k.replace("blocks.", "blocks._orig_mod.", 1) if k.startswith("blocks.") else k): v.bfloat16().contiguous() for k, v in m_bf.state_dict().items() if k != "head.weight"}
+        # Proper blocks.<i>._orig_mod. format
+        sd_om = {}
+        for k, v in m_bf.state_dict().items():
+            if k == "head.weight":
+                continue
+            parts = k.split(".", 2)
+            nk = f"{parts[0]}.{parts[1]}._orig_mod.{parts[2]}" if len(parts) == 3 and parts[0] == "blocks" else k
+            sd_om[nk] = v.bfloat16().contiguous() if v.is_floating_point() else v.contiguous()
+        st_save_file(sd_om, str(p_om))
+        m_uncomp = AureliusZeroLM(cfg)
+        m_uncomp.load_state_dict(_remap_state_dict(st_load_file(str(p_om)), m_uncomp), strict=False)
+        m_uncomp.head.weight = m_uncomp.emb.weight
+        om_diff = max(float((a.bfloat16() - b.bfloat16()).abs().max().item()) for a, b in zip(m_bf.parameters(), m_uncomp.parameters()))
+        assert om_diff == 0.0, f"_orig_mod. remap mismatch: {om_diff}"
+    # Verify topk1_ste=True restores router gradient without forward loss shock
+    cfg_tk_off = ModelConfig(d=64, n_layers=4, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32, vocab_size=256, seq_len=32, chunk_size=16, topk1_ste=False)
+    cfg_tk_on = ModelConfig(d=64, n_layers=4, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32, vocab_size=256, seq_len=32, chunk_size=16, topk1_ste=True)
+    torch.manual_seed(7)
+    m_tk_off = AureliusZeroLM(cfg_tk_off)
+    m_tk_on = AureliusZeroLM(cfg_tk_on)
+    m_tk_on.load_state_dict(m_tk_off.state_dict())
+    xtk = torch.randint(0, 256, (2, 32))
+    ytk = torch.randint(0, 256, (2, 32))
+    l_off = m_tk_off.forward_loss(xtk, ytk)
+    l_off.backward()
+    l_on = m_tk_on.forward_loss(xtk, ytk)
+    l_on.backward()
+    assert abs(float(l_off.item()) - float(l_on.item())) < 1e-4, "topk1_ste forward loss mismatch"
+    gn_off = sum(float(p.grad.norm().item()) for n, p in m_tk_off.named_parameters() if "router" in n and p.grad is not None)
+    gn_on = sum(float(p.grad.norm().item()) for n, p in m_tk_on.named_parameters() if "router" in n and p.grad is not None)
+    topk1_ratio = gn_on / max(1e-12, gn_off)
+    assert topk1_ratio > 10.0, f"topk1_ste_grad_ratio too small: {topk1_ratio}"
+
+    # Verify manifest pinning, rolling ckpt_latest resume selection, and FP32 router_bias
+    with tempfile.TemporaryDirectory() as td_m:
+        td_mp = Path(td_m)
+        m_fp = AureliusZeroLM(cfg).to(dtype=torch.bfloat16)
+        _restore_fp32_router_buffers(m_fp)
+        o_fp = HybridMuonAdamW(m_fp)
+        dm_a = {"manifest_sha256": "aaa", "train_shards_sha256": "111"}
+        dm_b = {"manifest_sha256": "bbb", "train_shards_sha256": "222"}
+        save_ckpt(td_mp / "ckpt_step_000001", m_fp, o_fp, 1, 0, 10, data_meta=dm_a)
+        save_ckpt(td_mp / "ckpt_latest", m_fp, o_fp, 5, 0, 50, data_meta=dm_a)
+        sel = _select_resume_ckpt(td_mp)
+        assert sel is not None and sel.name == "ckpt_latest", f"Expected ckpt_latest, got {sel}"
+        try:
+            load_ckpt(sel, m_fp, o_fp, expected_data_meta=dm_b)
+            raise AssertionError("Expected RuntimeError on shard manifest mismatch")
+        except RuntimeError:
+            pass
+        load_ckpt(sel, m_fp, o_fp, expected_data_meta=dm_a)
+        for mod in m_fp.modules():
+            if isinstance(mod, AuxFreeSparseMoE):
+                assert mod.router_bias.dtype == torch.float32, f"Expected float32 router_bias, got {mod.router_bias.dtype}"
+
+    # Verify zero-shock GDN-2, EngramMemory, Cautious Muon+AdamW, and opt-in init remapping
+    cfg_base = ModelConfig(d=64, n_layers=4, n_heads=4, n_kv=2, n_experts=4, top_k=2, h_exp=32, vocab_size=256, seq_len=32, chunk_size=16)
+    cfg_upg = ModelConfig(d=64, n_layers=4, n_heads=4, n_kv=2, n_experts=4, top_k=2, h_exp=32, vocab_size=256, seq_len=32, chunk_size=16, gdn2_decoupled=True, engram_slots=256, engram_dim=32, cp_dves=True, mtp_weight=0.15)
+    torch.manual_seed(11)
+    m_base = AureliusZeroLM(cfg_base)
+    m_upg = AureliusZeroLM(cfg_upg)
+    m_upg.load_state_dict(_remap_state_dict(m_base.state_dict(), m_upg, allow_missing_optin=True), strict=False)
+    m_upg.head.weight = m_upg.emb.weight
+    xz = torch.randint(0, 256, (2, 32))
+    yz = torch.randint(0, 256, (2, 32))
+    m_base.eval(); m_upg.eval()
+    with torch.no_grad():
+        l_z0 = float(m_base.forward_loss(xz, yz).item())
+        l_z1 = float(m_upg.forward_loss(xz, yz).item())
+    zero_shock = abs(l_z0 - l_z1)
+    assert zero_shock < 1e-6, f"Expected zero-shock on GDN2+Engram+CP_DVES init, got {zero_shock}"
+    # Verify gdn_conv zero-shock, a_proj/b_proj excluded from Muon, cp_dves gated in Prelude/Coda, and loop_norm_anchor
+    cfg_conv = ModelConfig(d=64, n_layers=4, n_heads=4, n_kv=2, n_experts=4, top_k=2, h_exp=32, vocab_size=256, seq_len=32, chunk_size=16, gdn_conv=True, loop_prelude=1, loop_core=2, loop_passes=2, cp_dves=True, loop_norm_anchor=True)
+    m_conv = AureliusZeroLM(cfg_conv)
+    assert not hasattr(m_conv.blocks[0], "u_proj") and not hasattr(m_conv.blocks[0], "kappa_surp"), "Prelude must not have cp_dves params"
+    assert not hasattr(m_conv.blocks[3], "u_proj") and not hasattr(m_conv.blocks[3], "kappa_surp"), "Coda must not have cp_dves params"
+    o_conv = HybridMuonAdamW(m_conv, cautious=True)
+    muon_ids = {id(p) for p in o_conv.muon_params}
+    for n, p in m_conv.named_parameters():
+        if "a_proj" in n or "b_proj" in n or "conv_" in n:
+            assert id(p) not in muon_ids, f"{n} must not be in Muon params"
+    m_conv.eval()
+    with torch.no_grad():
+        for kp in (1, 2, 3, 4):
+            assert torch.isfinite(m_conv.forward_loss(xz, yz, eval_passes=kp)), f"Non-finite norm-anchored loss at K={kp}"
+    m_conv.train()
+    m_upg.train()
+    o_caut = HybridMuonAdamW(m_upg, cautious=True)
+    for _ in range(2):
+        o_caut.zero_grad()
+        lc = m_upg.forward_loss(xz, yz)
+        lc.backward()
+        o_caut.step()
+        assert torch.isfinite(lc), "Non-finite cautious loss"
+
+    # Verify zero-shock --attn-sink (SDPAWithSink) + --swiglu-clamp + doc_mask=True + sinks.grad
+    for dm_flag in (False, True):
+        cfg_sink = ModelConfig(d=64, n_layers=4, n_heads=4, n_kv=2, n_experts=4, top_k=2, h_exp=32, vocab_size=256, seq_len=32, chunk_size=16, attn_sink=True, swiglu_clamp=7.0, doc_mask=dm_flag)
+        m_sink = AureliusZeroLM(cfg_sink)
+        m_sink.load_state_dict(_remap_state_dict(m_base.state_dict(), m_sink, allow_missing_optin=True), strict=False)
+        m_sink.head.weight = m_sink.emb.weight
+        m_sink.eval()
+        with torch.no_grad():
+            l_sink = float(m_sink.forward_loss(xz, yz).item())
+        assert abs(l_sink - l_z0) < 1e-4, f"Expected zero-shock on attn_sink+swiglu_clamp (doc_mask={dm_flag}), got {abs(l_sink - l_z0)}"
+        m_sink.train()
+        o_sink = HybridMuonAdamW(m_sink)
+        sink_muon_ids = {id(p) for p in o_sink.muon_params}
+        for n, p in m_sink.named_parameters():
+            if "sinks" in n:
+                assert id(p) not in sink_muon_ids, f"{n} must not be in Muon params"
+        o_sink.zero_grad()
+        ls = m_sink.forward_loss(xz, yz)
+        ls.backward()
+        sink_mods = [mod for mod in m_sink.modules() if isinstance(mod, CausalSelfAttn)]
+        assert sink_mods and all(mod.sinks.grad is not None and torch.isfinite(mod.sinks.grad).all() for mod in sink_mods)
+
+    print(json.dumps({"RESUME_TEST_PASS": True, "d_loss": d_loss, "param_max_diff": p_diff, "loop_eval_K123": "PASS", "fp8_fallback_and_init_st": "PASS", "cpu_offload_max_diff": offload_max_diff, "ns_steps_3": "PASS", "fp8_muon_state_max_diff": fp8_muon_diff, "orig_mod_remap": "PASS", "topk1_ste_grad_ratio": round(topk1_ratio, 1), "manifest_pinning": "PASS", "rolling_resume_select": "PASS", "router_bias_fp32": "PASS", "gdn2_engram_zero_shock": round(zero_shock, 8), "cautious_opt_step": "PASS"}, indent=2))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--preset", choices=list(PRESETS.keys()), default="zero-4b-a1b-untied")
+    ap.add_argument("--shards-dir", default="/media/aurelien033/T7 Shield/aurelius_zero_shards")
+    ap.add_argument("--out-dir", default="<WORKSPACE>/aurelius_zero/runs/default")
+    ap.add_argument("--steps", type=int, default=100)
+    ap.add_argument("--grad-accum", type=int, default=8)
+    ap.add_argument("--micro-bs", type=int, default=1)
+    ap.add_argument("--act-ckpt", action="store_true")
+    ap.add_argument("--compile", action="store_true")
+    ap.add_argument("--test-resume", action="store_true")
+    ap.add_argument("--loop-passes", type=int, default=None)
+    ap.add_argument("--eval-passes", type=int, default=None)
+    ap.add_argument("--vocab-size", type=int, default=None)
+    ap.add_argument("--n-experts", type=int, default=None)
+    ap.add_argument("--top-k", type=int, default=None)
+    ap.add_argument("--h-exp", type=int, default=None)
+    ap.add_argument("--shared-expert", action="store_true")
+    ap.add_argument("--lr-muon", type=float, default=0.02)
+    ap.add_argument("--lr-adam", type=float, default=3e-4)
+    ap.add_argument("--adam-master", choices=("off", "norm", "norm-xhc", "all"), default="off",
+                    help="Optional FP32 AdamW master copies and moments. Muon and inference weights are unchanged in dtype.")
+    ap.add_argument("--muon-momentum", type=float, default=0.95)
+    ap.add_argument("--adam-beta1", type=float, default=0.9)
+    ap.add_argument("--adam-beta2", type=float, default=0.95)
+    ap.add_argument("--muon-wd", type=float, default=0.0)
+    ap.add_argument("--adam-wd", type=float, default=0.1)
+    ap.add_argument("--warmup-steps", type=int, default=100)
+    ap.add_argument("--lr-schedule", choices=("wsd", "cosine"), default="wsd")
+    ap.add_argument("--total-steps", type=int, default=30518)
+    ap.add_argument("--val-every", type=int, default=100)
+    ap.add_argument("--ckpt-every", type=int, default=100)
+    ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--fp8", action="store_true")
+    ap.add_argument("--init-from-safetensors", default=None)
+    ap.add_argument("--shard-start", type=int, default=0)
+    ap.add_argument("--shard-end", type=int, default=None)
+    ap.add_argument("--cpu-opt-offload", action="store_true")
+    ap.add_argument("--weights-only-ckpt", action="store_true")
+    ap.add_argument("--ns-steps", type=int, default=5)
+    ap.add_argument("--rolling-ckpt", action="store_true")
+    ap.add_argument("--fp8-muon-state", action="store_true")
+    ap.add_argument("--topk1-ste", action="store_true")
+    ap.add_argument("--attn-head-gate", action="store_true")
+    ap.add_argument("--shared-token-gate", action="store_true")
+    ap.add_argument("--parent-experts", type=int, default=0)
+    ap.add_argument("--freeze-parent-router", action="store_true")
+    ap.add_argument("--doc-mask", action="store_true")
+    ap.add_argument("--grouped-moe", action="store_true")
+    ap.add_argument("--decoupled-clip", action="store_true")
+    ap.add_argument("--muon-rms-scale", action="store_true")
+    ap.add_argument("--polar-express", action="store_true")
+    ap.add_argument("--qk-clip", type=float, default=0.0)
+    ap.add_argument("--act-ckpt-every", type=int, default=1)
+    ap.add_argument("--wsd-decay-frac", type=float, default=0.15)
+    ap.add_argument("--cp-dves", action="store_true")
+    ap.add_argument("--sage-clr", action="store_true")
+    ap.add_argument("--mtp-weight", type=float, default=0.0)
+    ap.add_argument("--aux-ce", type=float, default=0.0)
+    ap.add_argument("--self-kd", type=float, default=0.0)
+    ap.add_argument("--loop-passes-min", type=int, default=0)
+    ap.add_argument("--rms-vis-scale", action="store_true")
+    ap.add_argument("--xhc-break-sym", action="store_true")
+    ap.add_argument("--gdn2-decoupled", action="store_true")
+    ap.add_argument("--gdn-conv", action="store_true")
+    ap.add_argument("--loop-norm-anchor", action="store_true")
+    ap.add_argument("--engram-slots", type=int, default=0)
+    ap.add_argument("--engram-dim", type=int, default=128)
+    ap.add_argument("--cautious", action="store_true")
+    ap.add_argument("--attn-sink", action="store_true")
+    ap.add_argument("--swiglu-clamp", type=float, default=0.0)
+    ap.add_argument("--stream-attnres-only", action="store_true")
+    ap.add_argument("--skip-expert-tau", type=float, default=0.0)
+    ap.add_argument("--ns-steps-cooldown", type=int, default=0)
+    ap.add_argument("--gate-lr-mult", type=float, default=1.0)
+    ap.add_argument("--unfreeze-parent-router-step", type=int, default=0)
+    ap.add_argument("--parent-router-lr-mult", type=float, default=0.2)
+    ap.add_argument("--gdn-long-memory-init", action="store_true")
+    ap.add_argument("--gqa-log-scaling-alpha", type=float, default=0.0)
+    ap.add_argument("--gqa-log-scaling-n-floor", type=int, default=8192)
+    ap.add_argument("--use-value-norm-no-gamma", action="store_true")
+    ap.add_argument("--qk-l2-clip-threshold", type=float, default=0.0)
+    ap.add_argument("--manifold-muon-core-cap", type=float, default=0.0)
+    ap.add_argument("--manifold-muon-retract-rate", type=float, default=0.05)
+    args = ap.parse_args()
+
+    if args.test_resume:
+        run_test_resume()
+        return
+
+    cfg = PRESETS[args.preset]
+    if args.topk1_ste:
+        cfg.topk1_ste = True
+    if args.attn_head_gate:
+        cfg.attn_head_gate = True
+    if args.shared_token_gate:
+        cfg.shared_token_gate = True
+    if args.parent_experts > 0:
+        cfg.parent_experts = args.parent_experts
+    if args.freeze_parent_router:
+        cfg.freeze_parent_router = True
+    if args.doc_mask:
+        cfg.doc_mask = True
+    if args.grouped_moe:
+        cfg.grouped_moe = True
+    if args.qk_clip > 0.0:
+        cfg.qk_clip_tau = float(args.qk_clip)
+    if args.gqa_log_scaling_alpha > 0.0:
+        cfg.gqa_log_scaling_alpha = float(args.gqa_log_scaling_alpha)
+    cfg.gqa_log_scaling_n_floor = int(args.gqa_log_scaling_n_floor)
+    if args.use_value_norm_no_gamma:
+        cfg.use_value_norm_no_gamma = True
+    if args.qk_l2_clip_threshold > 0.0:
+        cfg.qk_l2_clip_threshold = float(args.qk_l2_clip_threshold)
+    if args.act_ckpt_every > 1:
+        cfg.act_ckpt_every = int(args.act_ckpt_every)
+    if args.vocab_size is not None:
+        cfg.vocab_size = args.vocab_size
+    if args.n_experts is not None:
+        cfg.n_experts = args.n_experts
+    if args.top_k is not None:
+        cfg.top_k = args.top_k
+    if args.h_exp is not None:
+        cfg.h_exp = args.h_exp
+    if args.shared_expert:
+        cfg.shared_expert = True
+    if args.loop_passes is not None:
+        cfg.loop_passes = args.loop_passes
+    if args.cp_dves:
+        cfg.cp_dves = True
+    if args.stream_attnres_only:
+        cfg.stream_attnres_only = True
+    if args.skip_expert_tau > 0.0:
+        cfg.skip_expert_tau = float(args.skip_expert_tau)
+    if args.unfreeze_parent_router_step > 0:
+        cfg.unfreeze_parent_router_step = int(args.unfreeze_parent_router_step)
+    if args.gdn_long_memory_init:
+        cfg.gdn_long_memory_init = True
+    if args.sage_clr:
+        cfg.sage_clr = True
+    if args.mtp_weight > 0.0:
+        cfg.mtp_weight = float(args.mtp_weight)
+    if args.aux_ce > 0.0:
+        cfg.aux_ce_weight = float(args.aux_ce)
+    if args.self_kd > 0.0:
+        cfg.self_kd_weight = float(args.self_kd)
+    if args.loop_passes_min > 0:
+        cfg.loop_passes_min = int(args.loop_passes_min)
+    if args.rms_vis_scale:
+        cfg.rms_vis_scale = True
+    if args.xhc_break_sym:
+        cfg.xhc_break_sym = True
+    if args.gdn2_decoupled:
+        cfg.gdn2_decoupled = True
+    if args.gdn_conv:
+        cfg.gdn_conv = True
+    if args.loop_norm_anchor:
+        cfg.loop_norm_anchor = True
+    if args.engram_slots > 0:
+        cfg.engram_slots = int(args.engram_slots)
+    if args.engram_dim > 0:
+        cfg.engram_dim = int(args.engram_dim)
+    if args.attn_sink:
+        cfg.attn_sink = True
+    if args.swiglu_clamp > 0.0:
+        cfg.swiglu_clamp = float(args.swiglu_clamp)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    manifest_bytes = (Path(args.shards_dir) / "manifest.json").read_bytes()
+    manifest = json.loads(manifest_bytes)
+    train_shards = [s["file"] for s in manifest["shards"] if s["file"].startswith("train_")][args.shard_start : args.shard_end]
+    val_shards = [s["file"] for s in manifest["shards"] if s["file"].startswith("val_")]
+    data_meta = {
+        "manifest_sha256": hashlib.sha256(manifest_bytes).hexdigest(),
+        "train_shards_sha256": hashlib.sha256(json.dumps(train_shards).encode()).hexdigest(),
+    }
+    m = AureliusZeroLM(cfg, act_ckpt=args.act_ckpt).to(device=device, dtype=torch.bfloat16)
+    _restore_fp32_router_buffers(m)
+    if args.init_from_safetensors:
+        sd_init = st_load_file(args.init_from_safetensors)
+        m.load_state_dict(_remap_state_dict(sd_init, m, allow_missing_optin=True), strict=False)
+        m.head.weight = m.emb.weight
+    if args.fp8:
+        enable_fp8_linears(m)
+    if args.compile:
+        for i in range(len(m.blocks)):
+            m.blocks[i] = torch.compile(m.blocks[i])
+    include_frozen_routers = bool(args.freeze_parent_router and args.unfreeze_parent_router_step > 0)
+    core_range = (cfg.loop_prelude, cfg.loop_prelude + cfg.loop_core) if cfg.loop_core > 0 else (0, 0)
+    opt = HybridMuonAdamW(m, muon_lr=args.lr_muon, adam_lr=args.lr_adam, momentum=args.muon_momentum, adam_beta1=args.adam_beta1, adam_beta2=args.adam_beta2, muon_wd=args.muon_wd, adam_wd=args.adam_wd, cpu_offload=args.cpu_opt_offload, ns_steps=args.ns_steps, fp8_muon_state=args.fp8_muon_state, adam_master=args.adam_master, muon_rms_scale=args.muon_rms_scale, polar_express=args.polar_express, cautious=args.cautious, gate_lr_mult=args.gate_lr_mult, include_frozen_routers=include_frozen_routers, parent_router_lr_mult=args.parent_router_lr_mult, manifold_muon_core_cap=args.manifold_muon_core_cap, manifold_muon_retract_rate=args.manifold_muon_retract_rate, core_block_range=core_range)
+
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    start_step, shard_idx, tok_off = 0, 0, 0
+    if args.resume:
+        rc = _select_resume_ckpt(out_dir)
+        if rc is not None:
+            start_step, shard_idx, tok_off = load_ckpt(rc, m, opt, expected_data_meta=data_meta)
+            for pg in opt.adam.param_groups:
+                pg["betas"] = (args.adam_beta1, args.adam_beta2)
+                pg["weight_decay"] = args.adam_wd
+
+    arr = np.memmap(Path(args.shards_dir) / train_shards[shard_idx], dtype=np.uint16, mode="r")
+    log_f = open(out_dir / "train_metrics.jsonl", "a")
+    routers_unfrozen = False
+
+    for step in range(start_step, args.steps):
+        if args.freeze_parent_router and args.unfreeze_parent_router_step > 0 and not routers_unfrozen and step >= args.unfreeze_parent_router_step:
+            _set_parent_routers_frozen(m, False)
+            routers_unfrozen = True
+            print(f"[stage2] Unfroze parent routers at step {step} with lr_mult={args.parent_router_lr_mult}", flush=True)
+        t0 = time.perf_counter()
+        cur_ns_steps = args.ns_steps
+        if args.lr_schedule == "wsd":
+            decay_start = int((1.0 - args.wsd_decay_frac) * args.total_steps)
+            if step < args.warmup_steps:
+                lr_scale = (step + 1) / max(1, args.warmup_steps)
+            elif step < decay_start:
+                lr_scale = 1.0
+            else:
+                lr_scale = max(0.05, 1.0 - 0.95 * (step - decay_start) / max(1, args.total_steps - decay_start))
+                if args.ns_steps_cooldown > 0:
+                    cur_ns_steps = args.ns_steps_cooldown
+        else:
+            lr_scale = (step + 1) / max(1, args.warmup_steps) if step < args.warmup_steps else 0.1 + 0.9 * 0.5 * (
+                1.0 + math.cos(math.pi * (step - args.warmup_steps) / max(1, args.steps - args.warmup_steps))
+            )
+        for pg in opt.adam.param_groups:
+            pg["lr"] = args.lr_adam * pg.get("lr_mult", 1.0) * lr_scale
+        opt.zero_grad()
+        loss_acc = 0.0
+        for _ in range(args.grad_accum):
+            need = args.micro_bs * (cfg.seq_len + 1)
+            if tok_off + need > len(arr):
+                shard_idx = (shard_idx + 1) % len(train_shards)
+                tok_off = 0
+                arr = np.memmap(Path(args.shards_dir) / train_shards[shard_idx], dtype=np.uint16, mode="r")
+            chunk = torch.from_numpy(np.array(arr[tok_off : tok_off + need], dtype=np.int64)).view(args.micro_bs, cfg.seq_len + 1).to(device)
+            tok_off += need
+            loss = m.forward_loss(chunk[:, :-1], chunk[:, 1:]) / args.grad_accum
+            loss.backward()
+            loss_acc += float(loss.item())
+        if args.decoupled_clip:
+            gn = float(torch.nn.utils.clip_grad_norm_(opt.adam_vis_params, 1.0).item())
+            if opt.muon_params:
+                torch.nn.utils.clip_grad_norm_(opt.muon_params, 5.0)
+        else:
+            gn = float(torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0).item())
+        m.update_router_biases()
+        opt.step(lr_scale=lr_scale, ns_steps=cur_ns_steps)
+        if args.qk_clip > 0.0:
+            with torch.no_grad():
+                for mod in m.modules():
+                    if isinstance(mod, CausalSelfAttn) and mod._last_smax is not None:
+                        over = mod._last_smax > args.qk_clip
+                        if over.any():
+                            gamma = torch.clamp(args.qk_clip / mod._last_smax.clamp(min=1e-6), max=1.0).sqrt()
+                            qw = mod.q.weight.view(mod.nh, mod.hd, -1)
+                            qw.mul_(gamma.view(mod.nh, 1, 1).to(qw.dtype))
+                            g_kv = gamma.view(mod.nkv, mod.nh // mod.nkv).amax(dim=1)
+                            kw = mod.k.weight.view(mod.nkv, mod.hd, -1)
+                            kw.mul_(g_kv.view(mod.nkv, 1, 1).to(kw.dtype))
+        dt = time.perf_counter() - t0
+        toks_step = args.micro_bs * cfg.seq_len * args.grad_accum
+        rec = {
+            "step": step + 1,
+            "tokens_seen": (step + 1) * toks_step,
+            "loss": round(loss_acc, 4),
+            "grad_norm": round(gn, 3),
+            "lr_scale": round(lr_scale, 4),
+            "dt_s": round(dt, 3),
+            "tok_per_s": round(toks_step / max(1e-6, dt), 1),
+            "peak_gib": round(torch.cuda.max_memory_allocated(device) / (1024**3), 3) if torch.cuda.is_available() else 0.0,
+        }
+        if args.val_every > 0 and (step + 1) % args.val_every == 0 and val_shards:
+            m.eval()
+            val_arr = np.memmap(Path(args.shards_dir) / val_shards[0], dtype=np.uint16, mode="r")
+            v_tot, v_n = 0.0, 0
+            with torch.no_grad():
+                for vi in range(0, min(len(val_arr) - (cfg.seq_len + 1), 16 * (cfg.seq_len + 1)), cfg.seq_len + 1):
+                    vc = torch.from_numpy(np.array(val_arr[vi : vi + cfg.seq_len + 1], dtype=np.int64)).unsqueeze(0).to(device)
+                    v_tot += float(m.forward_loss(vc[:, :-1], vc[:, 1:]).item())
+                    v_n += 1
+            rec["val_loss"] = round(v_tot / max(1, v_n), 4)
+            m.train()
+        log_f.write(json.dumps(rec) + "\n")
+        log_f.flush()
+        if args.ckpt_every > 0 and (step + 1) % args.ckpt_every == 0:
+            if args.rolling_ckpt:
+                import shutil
+                tmp_c = out_dir / "ckpt_latest_tmp"
+                if tmp_c.exists():
+                    shutil.rmtree(tmp_c)
+                save_ckpt(tmp_c, m, opt, step + 1, shard_idx, tok_off, weights_only=args.weights_only_ckpt, data_meta=data_meta)
+                tgt_c = out_dir / "ckpt_latest"
+                if tgt_c.exists():
+                    shutil.rmtree(tgt_c)
+                tmp_c.rename(tgt_c)
+            else:
+                save_ckpt(out_dir / f"ckpt_step_{step + 1:06d}", m, opt, step + 1, shard_idx, tok_off, weights_only=args.weights_only_ckpt, data_meta=data_meta)
+    save_ckpt(out_dir / "ckpt_final", m, opt, args.steps, shard_idx, tok_off, weights_only=args.weights_only_ckpt, data_meta=data_meta)
+
+
+if __name__ == "__main__":
+    main()
