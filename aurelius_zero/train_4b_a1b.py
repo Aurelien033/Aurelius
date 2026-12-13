@@ -85,6 +85,8 @@ class ModelConfig:
     gqa_log_scaling_n_floor: int = 8192
     use_value_norm_no_gamma: bool = False
     qk_l2_clip_threshold: float = 0.0
+    liger_ce: bool = False
+    rho1_keep_frac: float = 1.0
 
 
 PRESETS = {
@@ -533,18 +535,33 @@ class AuxFreeSparseMoE(nn.Module):
         else:
             topk_idx = parent_idx
         out = torch.zeros_like(flat)
-        if self.grouped_moe and self.top_k == 1 and flat.is_cuda and hasattr(F, "grouped_mm") and torch.cuda.get_device_capability(flat.device) >= (9, 0):
-            ids = topk_idx.squeeze(-1)
-            order = torch.argsort(ids)
-            inv_order = torch.argsort(order)
-            x_sorted = flat[order].bfloat16()
-            counts = torch.bincount(ids, minlength=self.n_experts)
-            offs = counts.cumsum(0).to(torch.int32)
-            h1 = F.grouped_mm(x_sorted, self.experts.w1.bfloat16(), offs=offs)
-            h3 = F.grouped_mm(x_sorted, self.experts.w3.bfloat16(), offs=offs)
-            h_e = self._swiglu(h1, h3)
-            o_sorted = F.grouped_mm(h_e, self.experts.w2.bfloat16(), offs=offs)
-            out = (o_sorted[inv_order] * topk_w.squeeze(-1).unsqueeze(-1)).to(flat.dtype)
+        if self.grouped_moe and flat.is_cuda and hasattr(F, "grouped_mm") and torch.cuda.get_device_capability(flat.device) >= (9, 0):
+            if self.top_k == 1:
+                ids = topk_idx.squeeze(-1)
+                order = torch.argsort(ids)
+                inv_order = torch.argsort(order)
+                x_sorted = flat[order].bfloat16()
+                counts = torch.bincount(ids, minlength=self.n_experts)
+                offs = counts.cumsum(0).to(torch.int32)
+                h1 = F.grouped_mm(x_sorted, self.experts.w1.bfloat16(), offs=offs)
+                h3 = F.grouped_mm(x_sorted, self.experts.w3.bfloat16(), offs=offs)
+                h_e = self._swiglu(h1, h3)
+                o_sorted = F.grouped_mm(h_e, self.experts.w2.bfloat16(), offs=offs)
+                out = (o_sorted[inv_order] * topk_w.squeeze(-1).unsqueeze(-1)).to(flat.dtype)
+            else:
+                ids = topk_idx.reshape(-1)
+                w_flat = topk_w.reshape(-1, 1)
+                flat_rep = flat.repeat_interleave(self.top_k, dim=0)
+                order = torch.argsort(ids)
+                inv_order = torch.argsort(order)
+                x_sorted = flat_rep[order].bfloat16()
+                counts = torch.bincount(ids, minlength=self.n_experts)
+                offs = counts.cumsum(0).to(torch.int32)
+                h1 = F.grouped_mm(x_sorted, self.experts.w1.bfloat16(), offs=offs)
+                h3 = F.grouped_mm(x_sorted, self.experts.w3.bfloat16(), offs=offs)
+                h_e = self._swiglu(h1, h3)
+                o_sorted = F.grouped_mm(h_e, self.experts.w2.bfloat16(), offs=offs)
+                out = (o_sorted[inv_order] * w_flat).view(flat.shape[0], self.top_k, D).sum(dim=1).to(flat.dtype)
         else:
             for ei in range(self.n_experts):
                 mask = (topk_idx == ei) & keep_mask if keep_mask is not None else (topk_idx == ei)
@@ -866,12 +883,36 @@ class AureliusZeroLM(nn.Module):
             targets_eff = targets
         flat_h, flat_t = h.reshape(-1, self.cfg.d), targets_eff.reshape(-1)
         total = flat_h.shape[0]
-        valid = int((flat_t != -100).sum().item()) if self.cfg.doc_mask else total
-        ce_sum = flat_h.new_zeros((), dtype=torch.float32)
-        for s in range(0, total, chunk_tokens):
-            e = min(total, s + chunk_tokens)
-            ce_sum = ce_sum + F.cross_entropy(self.head(flat_h[s:e]).float(), flat_t[s:e], ignore_index=-100, reduction="sum")
-        loss = ce_sum / max(1, valid) + aux_tot
+        valid = (flat_t != -100).sum().to(torch.float32).clamp(min=1.0) if self.cfg.doc_mask else float(total)
+        rho1_k = float(self.cfg.rho1_keep_frac)
+        use_liger = bool(self.cfg.liger_ce) and (rho1_k >= 1.0)
+        if use_liger:
+            try:
+                from liger_kernel.transformers import LigerFusedLinearCrossEntropyLoss
+                ce_loss = LigerFusedLinearCrossEntropyLoss(ignore_index=-100)(self.head.weight, flat_h, flat_t)
+            except Exception:
+                use_liger = False
+        if not use_liger:
+            if self.training and 0.0 < rho1_k < 1.0:
+                tok_losses = []
+                for s in range(0, total, chunk_tokens):
+                    e = min(total, s + chunk_tokens)
+                    tok_losses.append(F.cross_entropy(self.head(flat_h[s:e]).float(), flat_t[s:e], ignore_index=-100, reduction="none"))
+                all_l = torch.cat(tok_losses, dim=0)
+                v_mask = (flat_t != -100)
+                v_losses = all_l[v_mask] if self.cfg.doc_mask else all_l
+                k_keep = max(1, int(v_losses.numel() * rho1_k))
+                top_l, _ = torch.topk(v_losses.detach(), k=k_keep, sorted=False)
+                thresh = top_l.min()
+                keep_w = (v_losses.detach() >= thresh).to(v_losses.dtype)
+                ce_loss = (v_losses * keep_w).sum() / keep_w.sum().clamp(min=1.0)
+            else:
+                ce_sum = flat_h.new_zeros((), dtype=torch.float32)
+                for s in range(0, total, chunk_tokens):
+                    e = min(total, s + chunk_tokens)
+                    ce_sum = ce_sum + F.cross_entropy(self.head(flat_h[s:e]).float(), flat_t[s:e], ignore_index=-100, reduction="sum")
+                ce_loss = ce_sum / valid
+        loss = ce_loss + aux_tot
 
         if self.training and self.cfg.mtp_weight > 0.0 and h_pre_norm.shape[1] > 1:
             mtp_h = self.mtp_norm(self.mtp_proj(h_pre_norm[:, :-1])).reshape(-1, self.cfg.d)
@@ -879,12 +920,12 @@ class AureliusZeroLM(nn.Module):
             if self.cfg.doc_mask:
                 mtp_t_2d[(idx[:, :-1] == self.cfg.eos_id) | (idx[:, 1:] == self.cfg.eos_id)] = -100
             mtp_t = mtp_t_2d.reshape(-1)
-            mtp_valid = int((mtp_t != -100).sum().item()) if self.cfg.doc_mask else mtp_t.numel()
+            mtp_valid = (mtp_t != -100).sum().to(torch.float32).clamp(min=1.0) if self.cfg.doc_mask else float(mtp_t.numel())
             mtp_sum = mtp_h.new_zeros((), dtype=torch.float32)
             for s in range(0, mtp_h.shape[0], chunk_tokens):
                 e = min(mtp_h.shape[0], s + chunk_tokens)
                 mtp_sum = mtp_sum + F.cross_entropy(self.head(mtp_h[s:e]).float(), mtp_t[s:e], ignore_index=-100, reduction="sum")
-            loss = loss + self.cfg.mtp_weight * (mtp_sum / max(1, mtp_valid))
+            loss = loss + self.cfg.mtp_weight * (mtp_sum / mtp_valid)
 
         if self.training and (self.cfg.aux_ce_weight > 0.0 or self.cfg.self_kd_weight > 0.0) and p1_h is not None and n_passes >= 2:
             p1_flat = self.norm(p1_h).reshape(-1, self.cfg.d)
@@ -901,9 +942,9 @@ class AureliusZeroLM(nn.Module):
                     kl_tok = F.kl_div(F.log_softmax(l_p1, dim=-1), F.softmax(l_fin, dim=-1), reduction="none").sum(dim=-1)
                     kd_sum = kd_sum + (kl_tok * mask).sum()
             if self.cfg.aux_ce_weight > 0.0:
-                loss = loss + self.cfg.aux_ce_weight * (aux_sum / max(1, valid))
+                loss = loss + self.cfg.aux_ce_weight * (aux_sum / valid)
             if self.cfg.self_kd_weight > 0.0:
-                loss = loss + self.cfg.self_kd_weight * (kd_sum / max(1, valid))
+                loss = loss + self.cfg.self_kd_weight * (kd_sum / valid)
 
         return loss
 
@@ -1607,6 +1648,8 @@ def main():
     ap.add_argument("--qk-l2-clip-threshold", type=float, default=0.0)
     ap.add_argument("--manifold-muon-core-cap", type=float, default=0.0)
     ap.add_argument("--manifold-muon-retract-rate", type=float, default=0.05)
+    ap.add_argument("--liger-ce", action="store_true")
+    ap.add_argument("--rho1-keep-frac", type=float, default=1.0)
     args = ap.parse_args()
 
     if args.test_resume:
@@ -1637,6 +1680,10 @@ def main():
         cfg.use_value_norm_no_gamma = True
     if args.qk_l2_clip_threshold > 0.0:
         cfg.qk_l2_clip_threshold = float(args.qk_l2_clip_threshold)
+    if args.liger_ce:
+        cfg.liger_ce = True
+    if args.rho1_keep_frac < 1.0:
+        cfg.rho1_keep_frac = float(args.rho1_keep_frac)
     if args.act_ckpt_every > 1:
         cfg.act_ckpt_every = int(args.act_ckpt_every)
     if args.vocab_size is not None:

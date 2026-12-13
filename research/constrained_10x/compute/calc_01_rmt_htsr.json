@@ -1,0 +1,156 @@
+{
+  "elapsed_s": 157.11,
+  "n_matrices_audited": 60,
+  "htsr_alpha_summary": {
+    "mean": 2.889,
+    "min": 1.72,
+    "max": 3.261,
+    "healthy_2_to_4_frac": 0.967
+  },
+  "sample_layers": [
+    {
+      "block": 0,
+      "proj": "o_proj",
+      "shape": [
+        2048,
+        2048
+      ],
+      "spec_norm": 42.251,
+      "stable_rank": 62.0,
+      "htsr_alpha": 2.923,
+      "mp_spike_frac": 0.001
+    },
+    {
+      "block": 0,
+      "proj": "q_proj",
+      "shape": [
+        2048,
+        2048
+      ],
+      "spec_norm": 23.418,
+      "stable_rank": 214.4,
+      "htsr_alpha": 3.052,
+      "mp_spike_frac": 0.0
+    },
+    {
+      "block": 0,
+      "proj": "k_proj",
+      "shape": [
+        2048,
+        2048
+      ],
+      "spec_norm": 19.445,
+      "stable_rank": 316.4,
+      "htsr_alpha": 3.05,
+      "mp_spike_frac": 0.0
+    },
+    {
+      "block": 0,
+      "proj": "v_proj",
+      "shape": [
+        2048,
+        2048
+      ],
+      "spec_norm": 27.175,
+      "stable_rank": 198.9,
+      "htsr_alpha": 3.174,
+      "mp_spike_frac": 0.0
+    },
+    {
+      "block": 1,
+      "proj": "o_proj",
+      "shape": [
+        2048,
+        2048
+      ],
+      "spec_norm": 31.247,
+      "stable_rank": 38.4,
+      "htsr_alpha": 1.72,
+      "mp_spike_frac": 0.1
+    },
+    {
+      "block": 1,
+      "proj": "q_proj",
+      "shape": [
+        2048,
+        2048
+      ],
+      "spec_norm": 22.279,
+      "stable_rank": 115.8,
+      "htsr_alpha": 2.014,
+      "mp_spike_frac": 0.05
+    },
+    {
+      "block": 1,
+      "proj": "k_proj",
+      "shape": [
+        2048,
+        2048
+      ],
+      "spec_norm": 21.214,
+      "stable_rank": 133.8,
+      "htsr_alpha": 1.974,
+      "mp_spike_frac": 0.059
+    },
+    {
+      "block": 1,
+      "proj": "v_proj",
+      "shape": [
+        2048,
+        2048
+      ],
+      "spec_norm": 20.263,
+      "stable_rank": 116.6,
+      "htsr_alpha": 2.058,
+      "mp_spike_frac": 0.04
+    },
+    {
+      "block": 2,
+      "proj": "o_proj",
+      "shape": [
+        2048,
+        2048
+      ],
+      "spec_norm": 14.793,
+      "stable_rank": 182.2,
+      "htsr_alpha": 2.384,
+      "mp_spike_frac": 0.015
+    },
+    {
+      "block": 2,
+      "proj": "q_proj",
+      "shape": [
+        2048,
+        2048
+      ],
+      "spec_norm": 16.782,
+      "stable_rank": 99.2,
+      "htsr_alpha": 2.568,
+      "mp_spike_frac": 0.011
+    },
+    {
+      "block": 2,
+      "proj": "k_proj",
+      "shape": [
+        2048,
+        2048
+      ],
+      "spec_norm": 15.492,
+      "stable_rank": 111.0,
+      "htsr_alpha": 2.637,
+      "mp_spike_frac": 0.01
+    },
+    {
+      "block": 2,
+      "proj": "v_proj",
+      "shape": [
+        2048,
+        2048
+      ],
+      "spec_norm": 15.952,
+      "stable_rank": 119.2,
+      "htsr_alpha": 2.516,
+      "mp_spike_frac": 0.016
+    }
+  ]
+}

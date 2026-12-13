@@ -1,0 +1,10 @@
+{
+  "elapsed_s": 315.1,
+  "isolated_flag_nll_on_ckpt_018000": {
+    "baseline_ckpt_018000": 2.3745,
+    "plus_loop_norm_anchor_only": 2.3745,
+    "plus_swiglu_clamp_7_only": 3.1223,
+    "plus_both_loop_norm_and_swiglu7": 3.1223,
+    "plus_gqa_log_scaling_0_1_only": 2.3745
+  }
+}

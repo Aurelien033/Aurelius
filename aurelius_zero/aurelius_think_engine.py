@@ -318,15 +318,16 @@ def apply_codex_value_readout(token_id: int, logits_1d: torch.Tensor, values_pre
 
 
 def select_best_of_n(candidates: list[dict]) -> dict:
-    """Select the best candidate by stability-weighted consensus + verification bonus."""
+    """Select the best candidate via strict Filter-then-Vote (verified candidates strictly dominate)."""
+    verified_pool = [c for c in candidates if c.get("verified", False)]
+    pool = verified_pool if verified_pool else candidates
     clusters: dict[str, float] = defaultdict(float)
     scored: list[tuple[float, dict]] = []
-    for c in candidates:
+    for c in pool:
         ans = extract_final_answer(c.get("text", ""))
         stability = 1.0 / (1.0 + max(0.0, float(c.get("mean_kl", 0.0))))
         fmt_bonus = 1.15 if "</think>" in c.get("text", "") else 1.0
-        ver_bonus = 1.5 if c.get("verified", False) else 1.0
-        w = stability * fmt_bonus * ver_bonus
+        w = stability * fmt_bonus
         clusters[ans] += w
         scored.append((w, c))
     best_ans = max(clusters.keys(), key=lambda k: clusters[k])
@@ -479,6 +480,13 @@ def run_smoke() -> None:
     assert esc_hi is True
     par = tinker_decoupled_parity_check(torch.zeros(2, 4), torch.zeros(2, 4))
     assert par["within_gspo_tol"] is True
+    # Filter-then-Vote adversarial test: 2 identical unverified wrong vs 1 verified right
+    win = select_best_of_n([
+        {"text": "\\boxed{99}", "verified": False, "mean_kl": 0.0},
+        {"text": "\\boxed{99}", "verified": False, "mean_kl": 0.0},
+        {"text": "\\boxed{42}", "verified": True, "mean_kl": 0.5},
+    ])
+    assert extract_final_answer(win["text"]) == "42", "Verified candidate must beat unverified majority"
 
     print(json.dumps({
         "THINK_ENGINE_SMOKE": "PASS",

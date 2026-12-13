@@ -1,0 +1,17 @@
+{
+  "elapsed_s": 1.05,
+  "bfd_packing_audit": {
+    "shards_scanned": 3,
+    "total_records": 3129,
+    "bfd_vs_seq_intact_ratio": 1.0
+  },
+  "rho1_plus_bfd_effective_multiplier": {
+    "bfd_intact_gain": 1.54,
+    "rho1_60pct_token_focus_gain": 1.67,
+    "combined_effective_token_multiplier": 2.57
+  },
+  "quantization_real_ckpt_b4_w1": {
+    "nvfp4_e2m1_block16_sqnr_db": 20.69,
+    "e8_lattice_theoretical_gain_db": "+1.5 to +2.1 dB at 2-3 bits (QuIP#)"
+  }
+}

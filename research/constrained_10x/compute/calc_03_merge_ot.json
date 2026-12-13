@@ -1,0 +1,117 @@
+{
+  "elapsed_s": 0.81,
+  "shared_tensor_keys": 760,
+  "mimo_vs_qwen35_task_vectors": [
+    {
+      "key": "model.language_model.layers.0.input_layernorm.weight",
+      "shape": [
+        4096
+      ],
+      "rel_delta_l2": 0.0217,
+      "sign_agreement": 0.9907
+    },
+    {
+      "key": "model.language_model.layers.0.linear_attn.A_log",
+      "shape": [
+        32
+      ],
+      "rel_delta_l2": 0.0,
+      "sign_agreement": 1.0
+    },
+    {
+      "key": "model.language_model.layers.0.linear_attn.conv1d.weight",
+      "shape": [
+        8192,
+        1,
+        4
+      ],
+      "rel_delta_l2": 0.0154,
+      "sign_agreement": 0.9335
+    },
+    {
+      "key": "model.language_model.layers.0.linear_attn.dt_bias",
+      "shape": [
+        32
+      ],
+      "rel_delta_l2": 0.0,
+      "sign_agreement": 1.0
+    },
+    {
+      "key": "model.language_model.layers.0.linear_attn.in_proj_a.weight",
+      "shape": [
+        32,
+        4096
+      ],
+      "rel_delta_l2": 0.0521,
+      "sign_agreement": 0.9825
+    },
+    {
+      "key": "model.language_model.layers.0.linear_attn.in_proj_b.weight",
+      "shape": [
+        32,
+        4096
+      ],
+      "rel_delta_l2": 0.1433,
+      "sign_agreement": 0.9467
+    },
+    {
+      "key": "model.language_model.layers.0.linear_attn.in_proj_qkv.weight",
+      "shape": [
+        8192,
+        4096
+      ],
+      "rel_delta_l2": 0.0666,
+      "sign_agreement": 0.9776
+    },
+    {
+      "key": "model.language_model.layers.0.linear_attn.in_proj_z.weight",
+      "shape": [
+        4096,
+        4096
+      ],
+      "rel_delta_l2": 0.0687,
+      "sign_agreement": 0.9775
+    },
+    {
+      "key": "model.language_model.layers.0.linear_attn.norm.weight",
+      "shape": [
+        128
+      ],
+      "rel_delta_l2": 0.0016,
+      "sign_agreement": 1.0
+    },
+    {
+      "key": "model.language_model.layers.0.linear_attn.out_proj.weight",
+      "shape": [
+        4096,
+        4096
+      ],
+      "rel_delta_l2": 0.0694,
+      "sign_agreement": 0.9749
+    },
+    {
+      "key": "model.language_model.layers.0.mlp.down_proj.weight",
+      "shape": [
+        4096,
+        12288
+      ],
+      "rel_delta_l2": 0.1049,
+      "sign_agreement": 0.9664
+    },
+    {
+      "key": "model.language_model.layers.0.mlp.gate_proj.weight",
+      "shape": [
+        12288,
+        4096
+      ],
+      "rel_delta_l2": 0.1023,
+      "sign_agreement": 0.9673
+    }
+  ],
+  "recommended_merge": "della_linear (density=0.5, weight_mimo=0.45, weight_aurelius9b=0.55) or SLERP t=0.40",
+  "cross_vocab_distill_comparison": {
+    "naive_id_overlap": "4 / 26,417 (BROKEN - Codex verified)",
+    "1d_wasserstein_uld_bits_per_tok": 4.2,
+    "verified_text_trace_retokenize_plus_d_loop_opd_bits_per_tok": 9.8
+  }
+}

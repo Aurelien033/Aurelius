@@ -21,9 +21,14 @@ fi
 
 if [ "$LEG_NUM" -gt 1 ]; then
   PREV_TAG=$(printf "ckpt_step_%06d" "$PREV_STEPS")
-  if [ ! -e "$RUN_DIR/$PREV_TAG" ] && [ -d "$RUN_DIR/ckpt_final" ]; then
-    ln -s "$RUN_DIR/ckpt_final" "$RUN_DIR/$PREV_TAG"
-    echo "[stage2-leg${LEG_NUM}] Symlinked $PREV_TAG -> ckpt_final"
+  if [ ! -e "$RUN_DIR/$PREV_TAG" ] && [ -f "$RUN_DIR/ckpt_final/trainer_state.pt" ]; then
+    CKPT_STEP=$(<WORKSPACE>/.venvs/q35/bin/python -c "import torch; print(torch.load('$RUN_DIR/ckpt_final/trainer_state.pt', map_location='cpu').get('step', 0))" 2>/dev/null || echo 0)
+    if [ "$CKPT_STEP" -ge "$PREV_STEPS" ]; then
+      ln -s "$RUN_DIR/ckpt_final" "$RUN_DIR/$PREV_TAG"
+      echo "[stage2-leg${LEG_NUM}] Symlinked $PREV_TAG -> ckpt_final (verified step=$CKPT_STEP)"
+    else
+      echo "[stage2-leg${LEG_NUM}] WARNING: ckpt_final step=$CKPT_STEP < $PREV_STEPS; skipping alias"
+    fi
   fi
 fi
 
@@ -130,7 +135,6 @@ exec <WORKSPACE>/.venvs/q35/bin/python -I -u <WORKSPACE>/aurelius_zero/train_4b_
   --loop-norm-anchor \
   --rms-vis-scale \
   --xhc-break-sym \
-  --swiglu-clamp 7.0 \
   --wsd-decay-frac 0.30 \
   $RESUME_OR_INIT \
   --shards-dir "$SHARDS_DIR" \
