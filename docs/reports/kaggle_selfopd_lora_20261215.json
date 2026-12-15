@@ -1,0 +1,37 @@
+{
+  "experiment": "selfopd_lora_pilot",
+  "kernel": "aurelius32/aurelius-pilot-tm-selfopd-lora-20261215",
+  "date": "2026-12-15",
+  "arms": [
+    {
+      "arm": "base_300",
+      "val_loss_p1": 1.3156,
+      "val_loss_p2": 1.204,
+      "val_loss_p3": 1.1902
+    },
+    {
+      "arm": "lora_attn_only_r16",
+      "val_loss_p1": 1.2771,
+      "val_loss_p2": 1.1592,
+      "val_loss_p3": 1.1412
+    },
+    {
+      "arm": "lora_all_linear_r16",
+      "val_loss_p1": 1.2739,
+      "val_loss_p2": 1.1558,
+      "val_loss_p3": 1.1376
+    },
+    {
+      "arm": "self_opd_all_r16",
+      "val_loss_p1": 1.1665,
+      "val_loss_p2": 1.1712,
+      "val_loss_p3": 1.2084
+    },
+    {
+      "arm": "self_opd_all_r1",
+      "val_loss_p1": 1.1751,
+      "val_loss_p2": 1.177,
+      "val_loss_p3": 1.2158
+    }
+  ]
+}

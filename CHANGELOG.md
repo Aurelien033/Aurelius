@@ -12,6 +12,8 @@ All notable changes to Aurelius are documented in this file.
 - **Thinking Machines Synthesis & Wave-1 Equations (`CO-CPAR`, `SSBR`, `EED-WD`)**:
   - Added [THINKING_MACHINES_SYNTHESIS_AND_NOVEL_IMPLS_20261215.md](docs/reports/THINKING_MACHINES_SYNTHESIS_AND_NOVEL_IMPLS_20261215.md) with `ckpt_step_022000` NVFP4/RHT/SR/spectral audits and Wave-2 roadmap.
   - Implemented opt-in zero-shock **CO-CPAR** (`--co-cpar --co-cpar-rank 64`), **SSBR** (`--ssbr-eta 2e-3 --ssbr-every 10`), and **EED-WD** (`--expert-equinorm-wd 0.05`) in `aurelius_zero/train_4b_a1b.py` and `aurelius_zero/run_stage2_1b_leg.sh`.
+- **Master Progress Report & Kaggle Self-OPD/LoRA Pilot**:
+  - Added [PROGRESS-2026-12-15.md](docs/reports/PROGRESS-2026-12-15.md) and [kaggle_selfopd_lora_20261215.json](docs/reports/kaggle_selfopd_lora_20261215.json) (`self_opd_all_r16` `p1: 1.3156→1.1665`, `r=1: 1.1751`), and recorded Stage-1 Leg 1E→1F transition (`val_loss=2.1655`, `2,386.3 tok/s`).
 
 ## 2026-12-13
 
