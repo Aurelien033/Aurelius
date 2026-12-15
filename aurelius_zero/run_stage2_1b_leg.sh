@@ -2,72 +2,50 @@
 set -euo pipefail
 
 LEG_NUM="${1:?Usage: run_stage2_1b_leg.sh <1..8>}"
+[[ "$LEG_NUM" =~ ^[1-8]$ ]] || { echo "Expected leg 1..8" >&2; exit 2; }
 TARGET_STEPS=$(( LEG_NUM * 15259 ))
+STAGE2_SEQ_LEN=2048
+STAGE2_MBS=8
+if [ "$LEG_NUM" -ge 5 ] && [ "$LEG_NUM" -le 6 ]; then
+  STAGE2_SEQ_LEN=4096
+  STAGE2_MBS=4
+elif [ "$LEG_NUM" -ge 7 ]; then
+  STAGE2_SEQ_LEN=8192
+  STAGE2_MBS=2
+fi
+V2_FLAGS=""
+if [ "${STAGE2_V2_UPCYCLE:-1}" = "1" ]; then
+  V2_FLAGS="--kda-channel-decay --kda-neg-eigval --xhc-dynamic-mhc --moe-dynamic-top-p 0.45 --moe-target-avg-k 1.15 --loop-stochastic-k --loop-max-passes 3 --loop-mmla-rho2 1576.0 --gdn-horizon-reg 1e-4 --gdn-multi-horizon-reg 1e-3 --loop-h0-anchor --workspace-slots 8 --moe-thought-router --gdn-swa-window 256 --mlp-pass-adapter --loop-token-recycle-gate --polar-express --use-value-norm-no-gamma --normuon --ouro-halt-weight 0.02 --loop-mono-weight 0.05 --ws-surprisal-gate --xhc-orth-weight 1e-3 --router-z-loss 1e-3"
+fi
+
 PREV_STEPS=$(( (LEG_NUM - 1) * 15259 ))
 TOTAL_STEPS=122072
 
-RECEIPT="<WORKSPACE>/aurelius_zero/gb10_prelaunch_gate_receipt.json"
-RUN_DIR="<WORKSPACE>/aurelius_zero/runs/stage2_v2_10b_loop2_xhc"
-if [ -f "<WORKSPACE>/aurelius_zero/runs/stage1_merged_3b/model.safetensors" ]; then
-  INIT_ST="<WORKSPACE>/aurelius_zero/runs/stage1_merged_3b/model.safetensors"
+RECEIPT="/home/aurelien033/aurelius_zero/gb10_prelaunch_gate_receipt.json"
+RUN_DIR="/home/aurelien033/aurelius_zero/runs/stage2_v2_10b_loop2_xhc"
+if [ -f "/home/aurelien033/aurelius_zero/runs/stage1_merged_3b/model.safetensors" ]; then
+  INIT_ST="/home/aurelien033/aurelius_zero/runs/stage1_merged_3b/model.safetensors"
 else
-  INIT_ST="<WORKSPACE>/aurelius_zero/runs/stage1_option_a_loop2_xhc/ckpt_final/model.safetensors"
+  INIT_ST="/home/aurelien033/aurelius_zero/runs/stage1_option_a_loop2_xhc/ckpt_final/model.safetensors"
 fi
-if [ -f "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_stable/manifest.json" ]; then
+STAGE2_GDN_HMAX=0.995
+if [ "$LEG_NUM" -ge 5 ]; then
+  STAGE2_GDN_HMAX=0.999
+fi
+SHARD_SWITCH_FLAG=""
+if [ "$LEG_NUM" -ge 7 ] && [ -f "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_anneal/manifest.json" ] && [ "$(ls "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_anneal"/train_*.bin 2>/dev/null | wc -l)" -ge 40 ]; then
+  SHARDS_DIR="/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_anneal"
+  SHARD_SWITCH_FLAG="--allow-shard-switch --rho1-keep-frac 0.65"
+elif [ -f "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_stable/manifest.json" ] && [ "$(ls "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_stable"/train_*.bin 2>/dev/null | wc -l)" -ge 100 ]; then
   SHARDS_DIR="/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_stable"
 else
   SHARDS_DIR="/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v2"
 fi
 
-if [ "$LEG_NUM" -gt 1 ]; then
-  PREV_TAG=$(printf "ckpt_step_%06d" "$PREV_STEPS")
-  if [ ! -e "$RUN_DIR/$PREV_TAG" ] && [ -f "$RUN_DIR/ckpt_final/trainer_state.pt" ]; then
-    CKPT_STEP=$(<WORKSPACE>/.venvs/q35/bin/python -c "import torch; print(torch.load('$RUN_DIR/ckpt_final/trainer_state.pt', map_location='cpu').get('step', 0))" 2>/dev/null || echo 0)
-    if [ "$CKPT_STEP" -ge "$PREV_STEPS" ]; then
-      ln -s "$RUN_DIR/ckpt_final" "$RUN_DIR/$PREV_TAG"
-      echo "[stage2-leg${LEG_NUM}] Symlinked $PREV_TAG -> ckpt_final (verified step=$CKPT_STEP)"
-    else
-      echo "[stage2-leg${LEG_NUM}] WARNING: ckpt_final step=$CKPT_STEP < $PREV_STEPS; skipping alias"
-    fi
-  fi
-fi
-
 KEEP_CKPTS="${KEEP_CKPTS:-2}"
-if [ -d "$RUN_DIR" ]; then
-  <WORKSPACE>/.venvs/q35/bin/python - "$RUN_DIR" "$KEEP_CKPTS" <<'PY'
-import os, shutil, sys
-from pathlib import Path
+[[ "$KEEP_CKPTS" =~ ^[0-9]+$ ]] || { echo "Expected nonnegative KEEP_CKPTS" >&2; exit 2; }
 
-run_dir = Path(sys.argv[1]).resolve()
-keep_n = max(1, int(sys.argv[2]))
-protected = set()
-for name in ("ckpt_final", "ckpt_latest", "stage1_upcycled_4b_28exp"):
-    p = run_dir / name
-    if p.exists() or p.is_symlink():
-        protected.add(p.resolve())
-for p in run_dir.iterdir():
-    if p.is_symlink():
-        protected.add(p.resolve())
-
-ckpts = []
-for p in run_dir.iterdir():
-    if p.is_dir() and not p.is_symlink() and p.name.startswith("ckpt_step_"):
-        if (p / "model.safetensors").exists() and (p / "trainer_state.pt").exists():
-            try:
-                step = int(p.name.split("_")[-1])
-                ckpts.append((step, p))
-            except ValueError:
-                pass
-ckpts.sort(key=lambda x: x[0])
-to_keep = {p.resolve() for _, p in ckpts[-keep_n:]} | protected
-for step, p in ckpts:
-    if p.resolve() not in to_keep:
-        print(f"[stage2-prune] Removing old checkpoint {p.name} (keeping latest {keep_n})", flush=True)
-        shutil.rmtree(p)
-PY
-fi
-
-FLAGS=$(<WORKSPACE>/.venvs/q35/bin/python -c "
+FLAGS=$(/home/aurelien033/.venvs/q35/bin/python -c "
 import json
 from pathlib import Path
 p = Path('$RECEIPT')
@@ -79,15 +57,25 @@ if p.exists():
 print('--preset zero-4b-a1b-loop2 --n-experts 23 --top-k 1 --h-exp 1024 --shared-expert --micro-bs 16 --grad-accum 2 --act-ckpt --compile')
 ")
 
-FP8_FLAG=$(<WORKSPACE>/.venvs/q35/bin/python -c "import json; from pathlib import Path; p=Path('<WORKSPACE>/aurelius_zero/gb10_fp8_gate_receipt.json'); print('--fp8' if p.exists() and json.loads(p.read_text()).get('enable_fp8') else '')")
+FP8_FLAG=$(/home/aurelien033/.venvs/q35/bin/python -c "import json; from pathlib import Path; p=Path('/home/aurelien033/aurelius_zero/gb10_fp8_gate_receipt.json'); print('--fp8' if p.exists() and json.loads(p.read_text()).get('enable_fp8') else '')")
 FLAGS="$FLAGS $FP8_FLAG"
 
 RESUME_OR_INIT="--resume"
-if ! ls "$RUN_DIR"/ckpt_step_* >/dev/null 2>&1; then
+if [[ "$LEG_NUM" == 1 && ! -e "$RUN_DIR/train_metrics.jsonl" ]] && ! compgen -G "$RUN_DIR/ckpt_*" >/dev/null; then
+  if [[ "$INIT_ST" == */ckpt_final/model.safetensors ]]; then
+    /home/aurelien033/.venvs/q35/bin/python -I - "$INIT_ST" <<'PY_CHECK'
+import sys, torch
+from pathlib import Path
+p = Path(sys.argv[1])
+st = torch.load(p.parent / "trainer_state.pt", map_location="cpu", weights_only=True, mmap=True)
+if not p.is_file() or st.get("step") != 30518:
+    raise SystemExit("Expected completed Stage 1 at step 30518")
+PY_CHECK
+  fi
   UPCYCLED_ST="$RUN_DIR/stage1_upcycled_4b_28exp/model.safetensors"
   if [ ! -f "$UPCYCLED_ST" ]; then
     echo "[stage2-leg${LEG_NUM}] Upcycling Stage-1 (23 exp, 3.457B) -> 28 experts (4.086B) via hierarchical split + zero-shock gates..."
-    CUDA_VISIBLE_DEVICES="" <WORKSPACE>/.venvs/q35/bin/python -u <WORKSPACE>/aurelius_zero/upcycle_zero_to_4b.py \
+    CUDA_VISIBLE_DEVICES="" /home/aurelien033/.venvs/q35/bin/python -u /home/aurelien033/aurelius_zero/upcycle_zero_to_4b.py \
       --mode hierarchical \
       --calib-shards-dir "$SHARDS_DIR" \
       --calib-windows 8 \
@@ -101,8 +89,18 @@ if ! ls "$RUN_DIR"/ckpt_step_* >/dev/null 2>&1; then
 fi
 
 echo "[stage2-leg${LEG_NUM}] Target=${TARGET_STEPS}/${TOTAL_STEPS} flags: $FLAGS $RESUME_OR_INIT"
-exec <WORKSPACE>/.venvs/q35/bin/python -I -u <WORKSPACE>/aurelius_zero/train_4b_a1b.py \
+if [ "${STAGE2_DRY_RUN_MEM_GATE:-0}" = "1" ] || [[ " $* " == *" --dry-run-mem-gate "* ]]; then
+  echo "[stage2-dry-run] SHARDS_DIR=$SHARDS_DIR"
+  echo "[stage2-dry-run] FLAGS=$FLAGS --micro-bs 8 --grad-accum 4 --adam-master selective"
+  /home/aurelien033/.venvs/q35/bin/python -c "import fla; print('[stage2-dry-run] fla=', fla.__version__)"
+  exit 0
+fi
+exec /home/aurelien033/.venvs/q35/bin/python -I -u /home/aurelien033/aurelius_zero/train_4b_a1b.py \
   $FLAGS \
+  --seq-len "$STAGE2_SEQ_LEN" \
+  --micro-bs "$STAGE2_MBS" \
+  --grad-accum 4 \
+  $V2_FLAGS \
   --n-experts 28 \
   --parent-experts 23 \
   --freeze-parent-router \
@@ -111,12 +109,12 @@ exec <WORKSPACE>/.venvs/q35/bin/python -I -u <WORKSPACE>/aurelius_zero/train_4b_
   --topk1-ste \
   --grouped-moe \
   --skip-expert-tau 0.005 \
-  --adam-master all \
+  --adam-master selective \
   --doc-mask \
   --decoupled-clip \
-  --qk-clip 100.0 \
+  --qk-l2-clip-threshold 23.7 \
   --gqa-log-scaling-alpha 0.1 \
-  --gqa-log-scaling-n-floor 8192 \
+  --gqa-log-scaling-n-floor 2048 \
   --manifold-muon-core-cap 12.0 \
   --manifold-muon-retract-rate 0.05 \
   --act-ckpt-every 1 \
@@ -132,11 +130,12 @@ exec <WORKSPACE>/.venvs/q35/bin/python -I -u <WORKSPACE>/aurelius_zero/train_4b_
   --engram-slots 262144 \
   --engram-dim 128 \
   --cautious \
-  --loop-norm-anchor \
   --rms-vis-scale \
   --xhc-break-sym \
   --wsd-decay-frac 0.30 \
-  $RESUME_OR_INIT \
+  --resume-floor "$PREV_STEPS" --keep-ckpts "$KEEP_CKPTS" \
+  $RESUME_OR_INIT $SHARD_SWITCH_FLAG \
+  --gdn-horizon-max "$STAGE2_GDN_HMAX" \
   --shards-dir "$SHARDS_DIR" \
   --out-dir "$RUN_DIR" \
   --steps "$TARGET_STEPS" \
@@ -152,4 +151,5 @@ exec <WORKSPACE>/.venvs/q35/bin/python -I -u <WORKSPACE>/aurelius_zero/train_4b_
   --lr-schedule wsd \
   --warmup-steps 500 \
   --val-every 250 \
-  --ckpt-every 2000
+  --ckpt-every 2000 \
+  --router-bias-lr 2e-4

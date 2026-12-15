@@ -1,0 +1,49 @@
+{
+  "complete": true,
+  "device": "cpu",
+  "params": {
+    "total_unique_params": 3456637484
+  },
+  "tokenizer": {
+    "vocab_size": 32768,
+    "eos_id": 1,
+    "tokenizer_sha256": "a7aa11985c7df7267dc4045ca8338fc4314577e155fc452a8d4ecfddd69a21e6",
+    "parity": "PASS"
+  },
+  "val": {
+    "n_seqs": 4,
+    "val_loss_p1": 4.231,
+    "val_ppl_p1": 68.78,
+    "val_loss_p2": 3.7205,
+    "val_ppl_p2": 41.28,
+    "draft_agree_p1_p2": 0.6367
+  },
+  "readout": null,
+  "probes": [
+    {
+      "probe": "exact_recall",
+      "prompt": "Recall key: ALPHA-9472-OMEGA. Repeat the exact recall key:",
+      "completion": " ALPHA-9472-OMEGA.\n\nSo the key is the sequence of the four characters",
+      "gen_tokens": 24
+    },
+    {
+      "probe": "arithmetic",
+      "prompt": "Compute 37 * 24 + 19 step by step:",
+      "completion": "\n\n37 *24 = 1824\n\n19 *24 = 576 \u2192 total so far 1824+5",
+      "gen_tokens": 24
+    },
+    {
+      "probe": "python_code",
+      "prompt": "def binary_search(arr, target):\n    lo, hi = 0, len(arr) - 1\n",
+      "completion": "\nwhile lo <= hi:\n    mid = (lo + hi) // 2\n    if arr[mid] == target",
+      "gen_tokens": 24
+    },
+    {
+      "probe": "prose",
+      "prompt": "The primary advantage of looped transformer architectures is",
+      "completion": " that it can be used to create a more efficient and more efficient solution.\nThe primary advantage of looped transformer architect",
+      "gen_tokens": 24
+    }
+  ],
+  "elapsed_s": 223.79
+}
