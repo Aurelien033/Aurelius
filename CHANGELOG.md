@@ -9,6 +9,9 @@ All notable changes to Aurelius are documented in this file.
   - Enabled Tier 0/1 flags in `run_stage2_1b_leg.sh` (`--polar-express --use-value-norm-no-gamma --normuon --ouro-halt-weight 0.02 --loop-mono-weight 0.05 --ws-surprisal-gate --xhc-orth-weight 1e-3 --router-z-loss 1e-3`, plus `--rho1-keep-frac 0.65` for Legs 7–8).
 - **Stage-2 v3 Shards & CPU Baseline Eval**:
   - Added [AURELIUS_ZERO_NEXT_EQUATIONS_20261215.md](docs/reports/AURELIUS_ZERO_NEXT_EQUATIONS_20261215.md) and [eval_ckpt_022000.json](docs/reports/eval_ckpt_022000.json) (`ckpt_step_022000` CPU baseline: `val_loss_p1=4.231`, `val_loss_p2=3.7205`, `draft_agree_p1_p2=0.6367`).
+- **Thinking Machines Synthesis & Wave-1 Equations (`CO-CPAR`, `SSBR`, `EED-WD`)**:
+  - Added [THINKING_MACHINES_SYNTHESIS_AND_NOVEL_IMPLS_20261215.md](docs/reports/THINKING_MACHINES_SYNTHESIS_AND_NOVEL_IMPLS_20261215.md) with `ckpt_step_022000` NVFP4/RHT/SR/spectral audits and Wave-2 roadmap.
+  - Implemented opt-in zero-shock **CO-CPAR** (`--co-cpar --co-cpar-rank 64`), **SSBR** (`--ssbr-eta 2e-3 --ssbr-every 10`), and **EED-WD** (`--expert-equinorm-wd 0.05`) in `aurelius_zero/train_4b_a1b.py` and `aurelius_zero/run_stage2_1b_leg.sh`.
 
 ## 2026-12-13
 

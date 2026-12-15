@@ -127,6 +127,8 @@ class ModelConfig:
     ws_surprisal_gate: bool = False
     xhc_orth_weight: float = 0.0
     router_z_loss: float = 0.0
+    co_cpar: bool = False
+    co_cpar_rank: int = 64
 
 
 PRESETS = {
@@ -1027,6 +1029,30 @@ class EngramMemory(nn.Module):
         return gate * self.engram_out(e)
 
 
+class CrossPassAttnResCtrl(nn.Module):
+    """Zero-shock rank-r gated cross-pass AttnRes controller (CO-CPAR)."""
+    def __init__(self, d: int, rank: int = 64):
+        super().__init__()
+        self.q_ar = nn.Parameter(torch.zeros(d))
+        self.w_h = nn.Linear(d, rank, bias=False)
+        self.w_m = nn.Linear(d, rank, bias=False)
+        self.co_cpar_out = nn.Linear(rank, d, bias=False)
+        nn.init.zeros_(self.co_cpar_out.weight)
+
+    def forward(self, hs: torch.Tensor, prev_states: list[torch.Tensor]) -> torch.Tensor:
+        m = None
+        if _fla_fused_attnres is not None and hs.is_cuda:
+            try:
+                m = _fla_fused_attnres(self.q_ar.to(hs.dtype), prev_states, torch.ones_like(self.q_ar, dtype=hs.dtype))
+            except Exception:
+                m = None
+        if m is None:
+            H_stack = torch.stack(prev_states, dim=2)
+            aw = torch.softmax(torch.einsum("d,btsd->bts", self.q_ar.to(hs.dtype), H_stack).float(), dim=-1).to(hs.dtype)
+            m = torch.einsum("bts,btsd->btd", aw, H_stack)
+        return self.co_cpar_out(F.silu(self.w_h(hs)) * self.w_m(m))
+
+
 class AureliusZeroLM(nn.Module):
     def __init__(self, cfg: ModelConfig, act_ckpt: bool = False):
         super().__init__()
@@ -1072,6 +1098,9 @@ class AureliusZeroLM(nn.Module):
             self.ouro_halt_head = nn.Linear(cfg.d, 1, bias=True)
             nn.init.zeros_(self.ouro_halt_head.weight)
             nn.init.constant_(self.ouro_halt_head.bias, -1.0)
+        if cfg.co_cpar and cfg.loop_core > 0:
+            self.co_cpar_origin_gate = nn.Parameter(torch.zeros(1))
+            self.co_cpar_ctrls = nn.ModuleList([CrossPassAttnResCtrl(cfg.d, cfg.co_cpar_rank) for _ in range(cfg.loop_core)])
         if cfg.cp_dves or cfg.stream_attnres_only:
             self.w_attnres = nn.Parameter(torch.zeros(cfg.d))
             self.eta_attnres = nn.Parameter(torch.zeros(1))
@@ -1088,7 +1117,7 @@ class AureliusZeroLM(nn.Module):
         for name, m in self.named_modules():
             if isinstance(m, nn.Embedding):
                 nn.init.normal_(m.weight, 0.0, 0.02)
-            elif isinstance(m, nn.Linear) and not name.endswith(("w_up", "q_up", "halt_head", "o_gate", "sh_gate", "gdn2_erase", "gdn2_write", "engram_gate", "engram_out", "g_kda_up", "mhc_pre", "mhc_post", "mhc_log_h", "thought_proj", "ws_out", "ws_surp_proj", "dyn_k2_gate")):
+            elif isinstance(m, nn.Linear) and not name.endswith(("w_up", "q_up", "halt_head", "o_gate", "sh_gate", "gdn2_erase", "gdn2_write", "engram_gate", "engram_out", "g_kda_up", "mhc_pre", "mhc_post", "mhc_log_h", "thought_proj", "ws_out", "ws_surp_proj", "co_cpar_out", "dyn_k2_gate")):
                 nn.init.normal_(m.weight, 0.0, res_std if name.endswith(("o", "o_proj", "sw2")) else 0.02)
             elif isinstance(m, BatchedExperts):
                 nn.init.normal_(m.w1, 0.0, 0.02); nn.init.normal_(m.w3, 0.0, 0.02); nn.init.normal_(m.w2, 0.0, res_std)
@@ -1145,8 +1174,23 @@ class AureliusZeroLM(nn.Module):
         h_before_core = h
         p_last_h = None
         pass_h_list = []
+        h_prelude_out = None
+        prev_core_states = None
+        cur_core_states = []
         ws_state = self.ws_init.expand(h.shape[0], -1, -1).to(h.dtype) if self.cfg.workspace_slots > 0 else None
         for step_bi, (bi, p_idx) in enumerate(exec_plan):
+            if self.cfg.co_cpar and self.cfg.loop_core > 0 and p_idx >= 1:
+                if bi == self.cfg.loop_prelude and h_prelude_out is not None:
+                    h = h + torch.tanh(self.co_cpar_origin_gate).to(h.dtype) * (h_prelude_out - h)
+                if self.cfg.loop_prelude <= bi < self.cfg.loop_prelude + self.cfg.loop_core and prev_core_states:
+                    ci = bi - self.cfg.loop_prelude
+                    hs_cpar = h[:, :, 0, :] if self.cfg.use_xhc else h
+                    cpar_delta = self.co_cpar_ctrls[ci](hs_cpar, prev_core_states)
+                    if self.cfg.use_xhc:
+                        h = h.clone()
+                        h[:, :, 0, :] = h[:, :, 0, :] + cpar_delta
+                    else:
+                        h = h + cpar_delta
             if self.cfg.loop_h0_anchor and p_idx >= 1 and bi == self.cfg.loop_prelude:
                 h = h + torch.tanh(self.h0_anchor_gate).to(h.dtype) * h0_anchor
             if (self.cfg.loop_token_recycle_gate or self.cfg.ws_surprisal_gate) and bi == self.cfg.loop_prelude:
@@ -1197,6 +1241,7 @@ class AureliusZeroLM(nn.Module):
                 else:
                     h = h + self.engram(idx, h, pos_ids)
             if self.cfg.loop_core > 0 and bi == (self.cfg.loop_prelude - 1):
+                h_prelude_out = h
                 s0_pre = h[:, :, 0, :] if self.cfg.use_xhc else h
                 anchor_rms = _rms_scale(s0_pre)
             if self.cfg.loop_norm_anchor and self.cfg.loop_core > 0 and bi == (self.cfg.loop_prelude + self.cfg.loop_core - 1) and anchor_rms is not None:
@@ -1212,6 +1257,11 @@ class AureliusZeroLM(nn.Module):
                 p1_h = h[:, :, 0, :] if self.cfg.use_xhc else h
             if self.cfg.loop_core > 0 and bi == (self.cfg.loop_prelude + self.cfg.loop_core - 1):
                 pass_h_list.append(h[:, :, 0, :] if self.cfg.use_xhc else h)
+            if self.cfg.co_cpar and self.cfg.loop_core > 0 and self.cfg.loop_prelude <= bi < self.cfg.loop_prelude + self.cfg.loop_core:
+                cur_core_states.append(h[:, :, 0, :] if self.cfg.use_xhc else h)
+                if bi == self.cfg.loop_prelude + self.cfg.loop_core - 1:
+                    prev_core_states = cur_core_states
+                    cur_core_states = []
             if self.cfg.loop_core > 0 and p_idx == (n_passes - 1) and bi == (self.cfg.loop_prelude + self.cfg.loop_core - 1):
                 p_last_h = h[:, :, 0, :] if self.cfg.use_xhc else h
         if self.training and self.cfg.use_xhc and self.cfg.xhc_orth_weight > 0.0 and h.shape[2] > 1:
@@ -1405,7 +1455,7 @@ def polar_express_5(G, steps=5):
 
 
 class HybridMuonAdamW:
-    def __init__(self, model: nn.Module, muon_lr=0.02, adam_lr=3e-4, momentum=0.95, adam_beta1: float = 0.9, adam_beta2=0.95, muon_wd: float = 0.0, adam_wd: float = 0.1, cpu_offload: bool = False, ns_steps: int = 5, fp8_muon_state: bool = False, adam_master: str = "off", muon_rms_scale: bool = False, polar_express: bool = False, normuon: bool = False, normuon_beta2: float = 0.95, cautious: bool = False, gate_lr_mult: float = 1.0, include_frozen_routers: bool = False, parent_router_lr_mult: float = 0.2, manifold_muon_core_cap: float = 0.0, manifold_muon_retract_rate: float = 0.05, manifold_power_iters: int = 3, core_block_range: tuple[int, int] = (4, 16)):
+    def __init__(self, model: nn.Module, muon_lr=0.02, adam_lr=3e-4, momentum=0.95, adam_beta1: float = 0.9, adam_beta2=0.95, muon_wd: float = 0.0, adam_wd: float = 0.1, cpu_offload: bool = False, ns_steps: int = 5, fp8_muon_state: bool = False, adam_master: str = "off", muon_rms_scale: bool = False, polar_express: bool = False, normuon: bool = False, normuon_beta2: float = 0.95, cautious: bool = False, gate_lr_mult: float = 1.0, include_frozen_routers: bool = False, parent_router_lr_mult: float = 0.2, manifold_muon_core_cap: float = 0.0, manifold_muon_retract_rate: float = 0.05, manifold_power_iters: int = 3, core_block_range: tuple[int, int] = (4, 16), ssbr_eta: float = 0.0, ssbr_every: int = 10, expert_equinorm_wd: float = 0.0):
         self.muon_params, adam_params, self.adam_vis_params, seen = [], [], [], set()
         gate_params, router_params = [], []
         self._model_param_specs, self.muon_names, self.adam_names = [], [], []
@@ -1448,6 +1498,10 @@ class HybridMuonAdamW:
         self.muon_lr, self.momentum, self.muon_wd, self.cpu_offload, self.ns_steps, self.fp8_muon_state = muon_lr, momentum, float(muon_wd), cpu_offload, ns_steps, fp8_muon_state
         self.muon_rms_scale, self.polar_express, self.cautious = bool(muon_rms_scale), bool(polar_express), bool(cautious)
         self.manifold_muon_core_cap = float(manifold_muon_core_cap)
+        self.ssbr_eta = float(ssbr_eta)
+        self.ssbr_every = max(1, int(ssbr_every))
+        self.expert_equinorm_wd = float(expert_equinorm_wd)
+        self._step_count = 0
         self.manifold_muon_retract_rate = float(manifold_muon_retract_rate)
         self.manifold_power_iters = int(manifold_power_iters)
         c_start, c_end = int(core_block_range[0]), int(core_block_range[1])
@@ -1486,6 +1540,7 @@ class HybridMuonAdamW:
             p.grad = None
 
     def step(self, lr_scale: float = 1.0, ns_steps: int | None = None):
+        self._step_count += 1
         steps = self.ns_steps if ns_steps is None else int(ns_steps)
         with torch.no_grad():
             for i, (p, buf) in enumerate(zip(self.muon_params, self.muon_bufs)):
@@ -1529,6 +1584,19 @@ class HybridMuonAdamW:
                     upd = upd * mask
                 scale = (0.2 * math.sqrt(max(p.shape[-2], p.shape[-1]))) if self.muon_rms_scale else (max(1.0, p.shape[-2] / p.shape[-1]) ** 0.5)
                 p.add_(upd.to(p.dtype), alpha=-self.muon_lr * lr_scale * scale)
+                if self.expert_equinorm_wd > 0.0 and p.ndim == 3 and p.shape[0] > 1:
+                    en = p.float().flatten(1).norm(dim=1)
+                    en_mean = en.mean().clamp(min=1e-6)
+                    ratio = (en / en_mean).pow(2) - 1.0
+                    decay = (self.muon_lr * lr_scale * self.expert_equinorm_wd * ratio).clamp(-0.02, 0.02)
+                    p.mul_((1.0 - decay).view(-1, 1, 1).to(p.dtype))
+                if self.ssbr_eta > 0.0 and self._is_core_2d[i] and (self._step_count % self.ssbr_every == 0):
+                    pf = p.float()
+                    rms_p = pf.pow(2).mean().sqrt().clamp(min=1e-8)
+                    P = polar_express_5(p.bfloat16(), steps=5).float()
+                    rms_P = P.pow(2).mean().sqrt().clamp(min=1e-8)
+                    P = P * (rms_p / rms_P)
+                    p.mul_(1.0 - self.ssbr_eta).add_(P.to(p.dtype), alpha=self.ssbr_eta)
                 if self.manifold_muon_core_cap > 0.0 and self._is_core_2d[i]:
                     pf = p.float()
                     v = self._core_power_v.get(i)
@@ -1727,7 +1795,7 @@ _OPTIN_KEY_TOKENS = (
     "w_attnres", "eta_attnres", "beta_v", "alpha_diff", "u_proj", "kappa_surp",
     "psi_esc", "alpha_lat", "halt_head", "mtp_proj", "mtp_norm",
     "engram", "gdn2_erase", "gdn2_write", "o_gate", "sh_gate", "w_down", "w_up", "q_down", "q_up", "conv_q", "conv_k", "conv_v", "sinks",
-    "g_kda_", "mhc_", "dyn_k2_gate", "swa_", "pass_mlp_gain", "h0_anchor_gate", "recycle_", "ws_", "thought_proj", "kda_neg_gate", "dyn_p_thresh",
+    "g_kda_", "mhc_", "dyn_k2_gate", "swa_", "pass_mlp_gain", "h0_anchor_gate", "recycle_", "ws_", "thought_proj", "co_cpar", "kda_neg_gate", "dyn_p_thresh",
 )
 
 
@@ -2160,6 +2228,11 @@ def main():
     ap.add_argument("--ws-surprisal-gate", action="store_true")
     ap.add_argument("--xhc-orth-weight", type=float, default=0.0)
     ap.add_argument("--router-z-loss", type=float, default=0.0)
+    ap.add_argument("--co-cpar", action="store_true")
+    ap.add_argument("--co-cpar-rank", type=int, default=64)
+    ap.add_argument("--ssbr-eta", type=float, default=0.0)
+    ap.add_argument("--ssbr-every", type=int, default=10)
+    ap.add_argument("--expert-equinorm-wd", type=float, default=0.0)
     ap.add_argument("--qk-clip", type=float, default=0.0)
     ap.add_argument("--act-ckpt-every", type=int, default=1)
     ap.add_argument("--wsd-decay-frac", type=float, default=0.15)
@@ -2350,6 +2423,8 @@ def main():
     cfg.ws_surprisal_gate = bool(args.ws_surprisal_gate)
     cfg.xhc_orth_weight = float(args.xhc_orth_weight)
     cfg.router_z_loss = float(args.router_z_loss)
+    cfg.co_cpar = bool(args.co_cpar)
+    cfg.co_cpar_rank = int(args.co_cpar_rank)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     manifest_bytes = (Path(args.shards_dir) / "manifest.json").read_bytes()
     manifest = json.loads(manifest_bytes)
@@ -2383,7 +2458,7 @@ def main():
             m.blocks[i] = torch.compile(m.blocks[i])
     include_frozen_routers = bool(args.freeze_parent_router and args.unfreeze_parent_router_step > 0)
     core_range = (cfg.loop_prelude, cfg.loop_prelude + cfg.loop_core) if cfg.loop_core > 0 else (0, 0)
-    opt = HybridMuonAdamW(m, muon_lr=args.lr_muon, adam_lr=args.lr_adam, momentum=args.muon_momentum, adam_beta1=args.adam_beta1, adam_beta2=args.adam_beta2, muon_wd=args.muon_wd, adam_wd=args.adam_wd, cpu_offload=args.cpu_opt_offload, ns_steps=args.ns_steps, fp8_muon_state=args.fp8_muon_state, adam_master=args.adam_master, muon_rms_scale=args.muon_rms_scale, polar_express=args.polar_express, normuon=args.normuon, cautious=args.cautious, gate_lr_mult=args.gate_lr_mult, include_frozen_routers=include_frozen_routers, parent_router_lr_mult=args.parent_router_lr_mult, manifold_muon_core_cap=args.manifold_muon_core_cap, manifold_muon_retract_rate=args.manifold_muon_retract_rate, core_block_range=core_range)
+    opt = HybridMuonAdamW(m, muon_lr=args.lr_muon, adam_lr=args.lr_adam, momentum=args.muon_momentum, adam_beta1=args.adam_beta1, adam_beta2=args.adam_beta2, muon_wd=args.muon_wd, adam_wd=args.adam_wd, cpu_offload=args.cpu_opt_offload, ns_steps=args.ns_steps, fp8_muon_state=args.fp8_muon_state, adam_master=args.adam_master, muon_rms_scale=args.muon_rms_scale, polar_express=args.polar_express, normuon=args.normuon, cautious=args.cautious, gate_lr_mult=args.gate_lr_mult, include_frozen_routers=include_frozen_routers, parent_router_lr_mult=args.parent_router_lr_mult, manifold_muon_core_cap=args.manifold_muon_core_cap, manifold_muon_retract_rate=args.manifold_muon_retract_rate, core_block_range=core_range, ssbr_eta=args.ssbr_eta, ssbr_every=args.ssbr_every, expert_equinorm_wd=args.expert_equinorm_wd)
 
     start_step, shard_idx, tok_off = 0, 0, 0
     if rc is not None:

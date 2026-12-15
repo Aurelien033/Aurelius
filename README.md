@@ -205,6 +205,7 @@ is shown by the badges above and in the [Actions tab](https://github.com/Aurelie
 |---|---|
 | [CHANGELOG.md](CHANGELOG.md) | Release history |
 | [docs/reports/AURELIUS_ZERO_NEXT_EQUATIONS_20261215.md](docs/reports/AURELIUS_ZERO_NEXT_EQUATIONS_20261215.md) | Tier 0–3 frontier equations & empirical bottlenecks (2026-12-15) |
+| [docs/reports/THINKING_MACHINES_SYNTHESIS_AND_NOVEL_IMPLS_20261215.md](docs/reports/THINKING_MACHINES_SYNTHESIS_AND_NOVEL_IMPLS_20261215.md) | Thinking Machines synthesis, `ckpt_022000` audits & Wave-1/2 roadmap (2026-12-15) |
 | [docs/reports/eval_ckpt_022000.json](docs/reports/eval_ckpt_022000.json) | CPU baseline evaluation on `ckpt_step_022000` (2026-12-15) |
 | [docs/reports/REVOLUTIONARY-10X-DOSSIER-2026-12-13.md](docs/reports/REVOLUTIONARY-10X-DOSSIER-2026-12-13.md) | 10× Frontier Dossier, real-checkpoint audits & overnight pilots (2026-12-13) |
 | [docs/reports/PROGRESS-2026-12-12.md](docs/reports/PROGRESS-2026-12-12.md) | Aurelius-Zero >1.04B tokens, systems audits, 112B readout, `TRACE_PLAN` falsification |
