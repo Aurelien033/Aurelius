@@ -57,21 +57,26 @@ prototypes into reproducible artifacts, and expand agentic tool-use evaluation.
 
 ## Current Status
 
-*Snapshot: 2026-12-13. Full detail is in the [Dec 13 10× dossier](docs/reports/REVOLUTIONARY-10X-DOSSIER-2026-12-13.md) and [Dec 12 progress report](docs/reports/PROGRESS-2026-12-12.md).*
+*Snapshot: 2026-12-15. Full detail is in the [Dec 15 frontier equations report](docs/reports/AURELIUS_ZERO_NEXT_EQUATIONS_20261215.md), [Dec 13 10× dossier](docs/reports/REVOLUTIONARY-10X-DOSSIER-2026-12-13.md), and [Dec 12 progress report](docs/reports/PROGRESS-2026-12-12.md).*
 Anchor links in this section are stable across status-date updates.
 
 ### In flight
 
 - **Aurelius-Zero-4B-A1B (primary campaign, from-scratch pretraining)** —
   Stage-1 Leg 1D completed at **1,000,013,824 tokens** (step `15,259`, median
-  `2,219.1 tok/s`), and Leg 1E is active past **step `18,000`** (**`1,179,648,000` tokens**,
-  best `val_loss=2.2136` at step `17,900`, `40.91 GiB` peak) after resuming cleanly from
+  `2,219.1 tok/s`), and Leg 1E is active past **step `22,395`** (**`1,467,678,720` tokens**,
+  best `val_loss=2.1732` at step `22,300`, `40.91 GiB` peak) after resuming cleanly from
   `ckpt_step_016500` with lossless `a_proj`/`b_proj` Muon→AdamW migration.
   The looped hybrid MoE checkpoint has **3.457B trainable weights**, with
   approximately **1.06B active parameter uses per token** across both passes.
-  Stage-2 v3 data (`stable` 7B + `anneal` 3B) and opt-in zero-shock reasoning
-  flags are CPU-verified and staged; see the
-  [18-pilot synthesis & pre-merge dossier](docs/reports/PILOT-SYNTHESIS-AND-MERGE-PLAN-2026-12-12.md).
+  Stage-2 v3 shards (`stable` **7.000B tokens** + `anneal` **3.000B tokens** + `val_0000.bin`)
+  are 100% built and staged. Tier 0 + Tier 1 frontier equations (NorMuon, Polar Express,
+  ValueNorm no-gamma, Ouro halting + pass-monotonicity loss, surprisal-gated workspace write,
+  xHC orthogonality reg, router Z-loss, Rho-1 anneal token selection, fused AttnRes CUDA fast path)
+  are implemented in `aurelius_zero/train_4b_a1b.py`, wired in `aurelius_zero/run_stage2_1b_leg.sh`,
+  and CPU-verified (`--test-resume`, `upcycle_zero_to_4b.py --self-test`, zero-init checks).
+  CPU baseline eval on `ckpt_step_022000` ([eval_ckpt_022000.json](docs/reports/eval_ckpt_022000.json)):
+  `val_loss_p1=4.231` → `val_loss_p2=3.7205` (`draft_agree_p1_p2=0.6367`).
   Downstream evaluations are pending.
 - **Aurelius-9B public state** — the merged BF16 checkpoint remains public and
   non-gated on Hugging Face under Apache-2.0. The published evidence covers
@@ -88,6 +93,7 @@ Anchor links in this section are stable across status-date updates.
 
 | Result | Finding |
 |---|---|
+| Tier 0/1 equations & `ckpt_step_022000` CPU eval (2026-12-15) | Implemented opt-in NorMuon, Ouro halting + pass-monotonicity loss, surprisal-gated workspace write, xHC orthogonality reg, router Z-loss, and fused AttnRes fast path; wired Stage-2 v3 flags (`--polar-express`, `--use-value-norm-no-gamma`, `--rho1-keep-frac 0.65` in Legs 7–8). CPU-only `--test-resume` and `upcycle_zero_to_4b.py --self-test` passed. `ckpt_step_022000` CPU baseline (`eval_ckpt_022000.json`, 4 val seqs): `val_loss_p1=4.231` (`ppl=68.78`) → `val_loss_p2=3.7205` (`ppl=41.28`), `draft_agree_p1_p2=0.6367`. |
 | 10× Dossier, real-ckpt audits & overnight pilots (2026-12-13) | Real `ckpt_step_017500` audits (`calc_02`/`calc_03`): Muon keeps MoE kurtosis at `2.438` (`19.606 dB` MXFP4, Hadamard *hurts* `-0.701 dB`); `K=1→2` improves NLL `4.8723→4.3845` while `K=3,4` drift without `PAR`. Overnight `combo_xhc2_selfkd_streamvar` won (`val_fm_full=4.7359` vs `4.7614`); `stage2_decon_audit` passed `0` dups / `0` GSM8K 13-gram hits across `900` docs. |
 | 18-pilot sweep, 5-branch DiLoCo pre-merge & data audit (2026-12-12) | 18 Dec 12 Kaggle pilots/audits completed (`ns4_then_ns10_cooldown`, `wd_003`, `gate_lr_10x`, `arm4_omega_gptoss_full` won; `loop2-depth-dropout`, `sage_clr`, `crosspass_r16` rejected; `OpenThoughts-114k` flagged at `dup_frac=0.998`). 5-branch DiLoCo pre-merge verified `538` keys / `0` non-finite deltas (`recommended_max_outer_lr=0.0728`, real-ckpt MXFP4 SQNR **`19.41 dB`**). |
 | Aurelius-Zero systems & precision audit (2026-12-12) | All `87,168` RMSNorm weights were frozen at `1.0` in BF16 across steps `14,000–15,500` (remediated via FP32 `--adam-master`); `xHC` lanes 2/3 collapsed bitwise (`7,104/7,104` outputs); block-15 exit `RMS ≈ 1,341` required `stopgrad(RMS(h))` scaling for BF16 visibility; hierarchical 23→28 upcycle passed `201.3M` BF16 logits with `0` flips; `ChunkGDN` remainder parity verified (`T=44`, `1.9e-6`). |
@@ -117,6 +123,7 @@ summaries live in [docs/reports/](docs/reports/).
 | Layer | Location | Role |
 |---|---|---|
 | Python core | `src/`, `agent/`, `gateway/`, `aurelius_cli/`, `server/` | Model, training, inference, alignment, serving, CLI |
+| Aurelius-Zero | `aurelius_zero/` | Aurelius-Zero-4B-A1B looped hybrid MoE pretraining, Stage-2 orchestration, upcycling, and eval scripts |
 | Rust engine | `crates/`, `rust_memory/` | Tokenization, search, vector similarity, sessions, data engine |
 | Node BFF | `middle/` | Auth, rate limiting, WebSocket, SSE, cron |
 | Frontend | `frontend/` | Mission Control dashboard (React 19 + TypeScript) |
@@ -133,6 +140,7 @@ bulkhead, retry, rate limiting).
 
 ```text
 Aurelius/
+├── aurelius_zero/  # Aurelius-Zero-4B-A1B pretraining, Stage-2 legs, upcycling, evals
 ├── src/            # Model + training + inference (Python core)
 ├── agent/          # ReAct agent loop, sandboxed tool execution
 ├── gateway/        # OpenAI-compatible API, WebSocket, metrics
@@ -196,6 +204,9 @@ is shown by the badges above and in the [Actions tab](https://github.com/Aurelie
 | Document | Description |
 |---|---|
 | [CHANGELOG.md](CHANGELOG.md) | Release history |
+| [docs/reports/AURELIUS_ZERO_NEXT_EQUATIONS_20261215.md](docs/reports/AURELIUS_ZERO_NEXT_EQUATIONS_20261215.md) | Tier 0–3 frontier equations & empirical bottlenecks (2026-12-15) |
+| [docs/reports/eval_ckpt_022000.json](docs/reports/eval_ckpt_022000.json) | CPU baseline evaluation on `ckpt_step_022000` (2026-12-15) |
+| [docs/reports/REVOLUTIONARY-10X-DOSSIER-2026-12-13.md](docs/reports/REVOLUTIONARY-10X-DOSSIER-2026-12-13.md) | 10× Frontier Dossier, real-checkpoint audits & overnight pilots (2026-12-13) |
 | [docs/reports/PROGRESS-2026-12-12.md](docs/reports/PROGRESS-2026-12-12.md) | Aurelius-Zero >1.04B tokens, systems audits, 112B readout, `TRACE_PLAN` falsification |
 | [docs/reports/PROGRESS-2026-12-09.md](docs/reports/PROGRESS-2026-12-09.md) | Zero Stage 1, proxy results, Stage-2 data, and DiLoCo validation |
 | [docs/reports/PROGRESS-2026-12-02.md](docs/reports/PROGRESS-2026-12-02.md) | Public-safe progress since 2026-11-17 |
