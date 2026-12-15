@@ -15,6 +15,9 @@ All notable changes to Aurelius are documented in this file.
 - **Master Progress Report & Kaggle Self-OPD/LoRA Pilot**:
   - Added [PROGRESS-2026-12-15.md](docs/reports/PROGRESS-2026-12-15.md) and [kaggle_selfopd_lora_20261215.json](docs/reports/kaggle_selfopd_lora_20261215.json) (`self_opd_all_r16` `p1: 1.3156→1.1665`, `r=1: 1.1751`), and recorded Stage-1 Leg 1E→1F transition (`val_loss=2.1655`, `2,386.3 tok/s`).
   - Recorded Kaggle `acct1` `CO-CPAR`/`SSBR` falsification ([kaggle_cocpar_taps_20261215.json](docs/reports/kaggle_cocpar_taps_20261215.json)): `SSBR` cut `core_mean_cond` `9.5×` (`2,555.51→268.76`); unnormalized `CO-CPAR` overflowed at `p4`, so `--co-cpar` was gated off in `run_stage2_1b_leg.sh` and `CrossPassAttnResCtrl` patched with RMSNorm.
+- **Deep Audits, Readiness Gate & Security Fixes**:
+  - Removed non-zero-shock `--use-value-norm-no-gamma` from `run_stage2_1b_leg.sh`, patched `stage2_v3_anneal/manifest.json` (`vocab_size=32768`, `eos_id=1`), and added `aurelius_zero/audit_stage2_readiness.py` (`STAGE2_READINESS_AUDIT: PASS`, `zero_shock_diff=0.0`) + `aurelius_zero/eval_ladder.py`.
+  - Upgraded `serde_json` `1.0.151→1.0.157` in `Cargo.lock` (closed `RUSTSEC-2026-0659` & `RUSTSEC-2026-0650`; `cargo audit` exit `0`).
 
 ## 2026-12-13
 

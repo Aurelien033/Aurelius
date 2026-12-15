@@ -31,6 +31,8 @@ Always isolate CPU checks from live GB10 training:
 ```bash
 CUDA_VISIBLE_DEVICES="" python3 aurelius_zero/train_4b_a1b.py --test-resume
 CUDA_VISIBLE_DEVICES="" python3 aurelius_zero/upcycle_zero_to_4b.py --self-test
+CUDA_VISIBLE_DEVICES="" python3 aurelius_zero/audit_stage2_readiness.py
+CUDA_VISIBLE_DEVICES="" python3 aurelius_zero/eval_ladder.py --smoke
 bash -n aurelius_zero/run_stage2_1b_leg.sh
 ```
 

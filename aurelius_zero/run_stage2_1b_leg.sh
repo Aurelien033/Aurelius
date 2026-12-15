@@ -15,7 +15,7 @@ elif [ "$LEG_NUM" -ge 7 ]; then
 fi
 V2_FLAGS=""
 if [ "${STAGE2_V2_UPCYCLE:-1}" = "1" ]; then
-  V2_FLAGS="--kda-channel-decay --kda-neg-eigval --xhc-dynamic-mhc --moe-dynamic-top-p 0.45 --moe-target-avg-k 1.15 --loop-stochastic-k --loop-max-passes 3 --loop-mmla-rho2 1576.0 --gdn-horizon-reg 1e-4 --gdn-multi-horizon-reg 1e-3 --loop-h0-anchor --workspace-slots 8 --moe-thought-router --gdn-swa-window 256 --mlp-pass-adapter --loop-token-recycle-gate --polar-express --use-value-norm-no-gamma --normuon --ouro-halt-weight 0.02 --loop-mono-weight 0.05 --ws-surprisal-gate --xhc-orth-weight 1e-3 --router-z-loss 1e-3 --ssbr-eta 2e-3 --ssbr-every 10 --expert-equinorm-wd 0.05"
+  V2_FLAGS="--kda-channel-decay --kda-neg-eigval --xhc-dynamic-mhc --moe-dynamic-top-p 0.45 --moe-target-avg-k 1.15 --loop-stochastic-k --loop-max-passes 3 --loop-mmla-rho2 1576.0 --gdn-horizon-reg 1e-4 --gdn-multi-horizon-reg 1e-3 --loop-h0-anchor --workspace-slots 8 --moe-thought-router --gdn-swa-window 256 --mlp-pass-adapter --loop-token-recycle-gate --polar-express --normuon --ouro-halt-weight 0.02 --loop-mono-weight 0.05 --ws-surprisal-gate --xhc-orth-weight 1e-3 --router-z-loss 1e-3 --ssbr-eta 2e-3 --ssbr-every 10 --expert-equinorm-wd 0.05"
 fi
 
 PREV_STEPS=$(( (LEG_NUM - 1) * 15259 ))
