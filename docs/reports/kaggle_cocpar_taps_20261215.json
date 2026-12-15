@@ -1,0 +1,39 @@
+{
+  "experiment": "cocpar_taps_pilot",
+  "kernel": "christienantonio/aurelius-pilot-tm-cocpar-taps-20261215",
+  "date": "2026-12-15",
+  "arms": [
+    {
+      "arm": "seq_loop_base",
+      "val_loss_p1": 6.9873,
+      "val_loss_p2": 6.9378,
+      "val_loss_p3": 6.9433,
+      "val_loss_p4": 6.9599,
+      "drift_p4_minus_p2": 0.0221,
+      "core_mean_cond": 2555.51,
+      "elapsed_s": 1683.97
+    },
+    {
+      "arm": "co_cpar_only",
+      "val_loss_p1": 6.9971,
+      "val_loss_p2": 6.9674,
+      "val_loss_p3": 7.0524,
+      "val_loss_p4": null,
+      "drift_p4_minus_p2": null,
+      "core_mean_cond": 1373.08,
+      "elapsed_s": 1697.94,
+      "note": "val_loss_p4=NaN due to unnormalized quadratic silu(w_h(hs))*w_m(m) BF16 overflow; fixed with RMSNorm and gated off in run_stage2_1b_leg.sh"
+    },
+    {
+      "arm": "co_cpar_ssbr_mono",
+      "val_loss_p1": 7.0256,
+      "val_loss_p2": 7.0043,
+      "val_loss_p3": 7.0807,
+      "val_loss_p4": null,
+      "drift_p4_minus_p2": null,
+      "core_mean_cond": 268.76,
+      "elapsed_s": 1708.69,
+      "note": "SSBR cut core_mean_cond 9.5x (2555.51 -> 268.76); val_loss_p4=NaN from unnormalized CO-CPAR"
+    }
+  ]
+}

@@ -1040,17 +1040,24 @@ class CrossPassAttnResCtrl(nn.Module):
         nn.init.zeros_(self.co_cpar_out.weight)
 
     def forward(self, hs: torch.Tensor, prev_states: list[torch.Tensor]) -> torch.Tensor:
+        def _rn(t: torch.Tensor) -> torch.Tensor:
+            tf = t.float()
+            return (tf * torch.rsqrt(tf.pow(2).mean(dim=-1, keepdim=True) + 1e-6)).to(t.dtype)
+
+        prev_norm = [_rn(s) for s in prev_states]
         m = None
         if _fla_fused_attnres is not None and hs.is_cuda:
             try:
-                m = _fla_fused_attnres(self.q_ar.to(hs.dtype), prev_states, torch.ones_like(self.q_ar, dtype=hs.dtype))
+                m = _fla_fused_attnres(self.q_ar.to(hs.dtype), prev_norm, torch.ones_like(self.q_ar, dtype=hs.dtype))
             except Exception:
                 m = None
         if m is None:
-            H_stack = torch.stack(prev_states, dim=2)
+            H_stack = torch.stack(prev_norm, dim=2)
             aw = torch.softmax(torch.einsum("d,btsd->bts", self.q_ar.to(hs.dtype), H_stack).float(), dim=-1).to(hs.dtype)
             m = torch.einsum("bts,btsd->btd", aw, H_stack)
-        return self.co_cpar_out(F.silu(self.w_h(hs)) * self.w_m(m))
+        hs_n = _rn(hs)
+        m_n = _rn(m)
+        return self.co_cpar_out(F.silu(self.w_h(hs_n)) * self.w_m(m_n))
 
 
 class AureliusZeroLM(nn.Module):

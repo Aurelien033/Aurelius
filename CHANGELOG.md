@@ -14,6 +14,7 @@ All notable changes to Aurelius are documented in this file.
   - Implemented opt-in zero-shock **CO-CPAR** (`--co-cpar --co-cpar-rank 64`), **SSBR** (`--ssbr-eta 2e-3 --ssbr-every 10`), and **EED-WD** (`--expert-equinorm-wd 0.05`) in `aurelius_zero/train_4b_a1b.py` and `aurelius_zero/run_stage2_1b_leg.sh`.
 - **Master Progress Report & Kaggle Self-OPD/LoRA Pilot**:
   - Added [PROGRESS-2026-12-15.md](docs/reports/PROGRESS-2026-12-15.md) and [kaggle_selfopd_lora_20261215.json](docs/reports/kaggle_selfopd_lora_20261215.json) (`self_opd_all_r16` `p1: 1.3156→1.1665`, `r=1: 1.1751`), and recorded Stage-1 Leg 1E→1F transition (`val_loss=2.1655`, `2,386.3 tok/s`).
+  - Recorded Kaggle `acct1` `CO-CPAR`/`SSBR` falsification ([kaggle_cocpar_taps_20261215.json](docs/reports/kaggle_cocpar_taps_20261215.json)): `SSBR` cut `core_mean_cond` `9.5×` (`2,555.51→268.76`); unnormalized `CO-CPAR` overflowed at `p4`, so `--co-cpar` was gated off in `run_stage2_1b_leg.sh` and `CrossPassAttnResCtrl` patched with RMSNorm.
 
 ## 2026-12-13
 

@@ -18,7 +18,7 @@ All Stage-2 architectural and optimizer upgrades in `aurelius_zero/train_4b_a1b.
 
 Derived from Thinking Machines Lab's 2025–Dec 2026 research (*Inkling 2 Mini*, *Modular Manifolds*, *End-to-End 4-Bit Training*, *On-Policy Distillation*, *LoRA Without Regret*) and audited against `ckpt_step_022000`:
 
-1. **`CO-CPAR` (`--co-cpar --co-cpar-rank 64`)**: Zero-shock interpolated common-origin gate + per-core-layer `CrossPassAttnResCtrl` reading cross-pass AttnRes messages from pass $p-1$.
+1. **`CO-CPAR` (`--co-cpar --co-cpar-rank 64`, gated OFF in `run_stage2_1b_leg.sh` pending isolated A/B)**: Zero-shock interpolated common-origin gate + per-core-layer `CrossPassAttnResCtrl` (with RMSNorm on `prev_states`, `hs`, `m` after Kaggle `acct1` caught BF16 overflow at `K=4`) reading cross-pass AttnRes messages from pass $p-1$.
    - Cost: `9.49M` params (`0.274%` of `3.457B`), `40.11M` FLOPs/tok (`1.432%` of $K=3$ active FLOPs).
    - Memory advantage: `3:1` GDN:Attn keeps $K=3$ 1M-context state at `23.64 GB` (`4.00×` smaller than pure-attention `94.49 GB`).
 2. **`SSBR` (`--ssbr-eta 2e-3 --ssbr-every 10`)**: Soft Stiefel-Band Polar Retraction on `core_block_range` 2D matrices via `polar_express_5` with RMS-norm preservation.
