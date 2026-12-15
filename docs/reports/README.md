@@ -16,7 +16,9 @@ with their date in mind. The live status lives in the repo README and `CHANGELOG
 
 | Report | Date | What it covers |
 |---|---|---|
-| [AURELIUS_RESEARCH_SYNTHESIS_20260522.md](AURELIUS_RESEARCH_SYNTHESIS_20260522.md) | 2026-05-22 | Research ingest + architecture brainstorm (research-only) |
+| [PROGRESS-2026-12-15.md](PROGRESS-2026-12-15.md) | 2026-12-15 | Stage-1 Leg 1E→1F (`val_loss=2.1655`), Tier 0/1 & Wave-1 equations, `ckpt_022000` eval, Kaggle Self-OPD/LoRA pilot |
+| [THINKING_MACHINES_SYNTHESIS_AND_NOVEL_IMPLS_20261215.md](THINKING_MACHINES_SYNTHESIS_AND_NOVEL_IMPLS_20261215.md) | 2026-12-15 | Thinking Machines Lab synthesis, `ckpt_022000` NVFP4/RHT/SR/spectral audits & Wave-1/2 roadmap |
+| [AURELIUS_ZERO_NEXT_EQUATIONS_20261215.md](AURELIUS_ZERO_NEXT_EQUATIONS_20261215.md) | 2026-12-15 | Tier 0–3 frontier equations & empirical bottlenecks |
 | [AURELIUS_ENGINE_COMBINATIONS_20260522.md](AURELIUS_ENGINE_COMBINATIONS_20260522.md) | 2026-05-22 | Engine & architecture proposals, part 2 (research-only) |
 | [PROGRESS-2026-11-17.md](PROGRESS-2026-11-17.md) | 2026-11-17 | Public-safe progress since the 2026-10-08 README status |
 | [PROGRESS-2026-12-02.md](PROGRESS-2026-12-02.md) | 2026-12-02 | Public-safe progress since 2026-11-17 |

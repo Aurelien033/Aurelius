@@ -1,0 +1,31 @@
+# Research Results and Falsifications
+
+Aurelius publishes both confirmed wins and falsifications/nulls.
+
+## Published Wins & Replications
+
+| Study | Date | Finding |
+|---|---|---|
+| **SISA Follow-Up (Qwen & Mistral-7B)** | `2026-11-25/29` | Margin-based admission **PASSED** (`24/32` benefit, `0` harm on Qwen; replicated `24` benefit, `0` harm on Mistral-7B). |
+| **P3 RLVR from-base (Aurelius-9B)** | `2026-12-05` | **PASS / REAL** (`n=840`): **`+4.77 pp` Mean4** (Code `+10.00`, Science `+5.00`, Cyber `+2.00`, Math `+2.08`). |
+| **Distillation v3 (Aurelius-9B)** | `2026-12-05` | Length-balanced KD cut truncations `69%` (`36 → 11`), **`+0.77 pp` Mean4**, `0` real drops. |
+| **112-Byte Conditional-28 ValueReadout** | `2026-12-12` | **`-1.74%` PPL** on `65,536` held-out targets (`32/32` shards, `+59` correct / `+31` novel); **`-2.06%`** post-restart. Caveats: no clear 32-token rollout win, `-8` on digits, `3.56 ms/tok` Python prototype. |
+| **5-Branch DiLoCo Pre-Merge & MXFP4** | `2026-12-12/13` | `538` keys / `0` non-finite deltas (`recommended_max_outer_lr = 0.0728`); Muon keeps MoE kurtosis at `2.438` (`19.606 dB` MXFP4; Hadamard *hurts* `-0.701 dB`). |
+| **Kaggle `acct2` Self-OPD + LoRA Pilot** | `2026-12-15` | `lora_all_linear_r16` beat `lora_attn_only_r16` (`1.1376` vs `1.1412` at `p3`). `self_opd_all_r16` cut `p1` `1.3156 → 1.1665`; `r=1` hit `1.1751` (`94%` of `r=16` gain). |
+
+## Systems & Precision Audits (2026-12-12)
+
+- **BF16 RMSNorm Freeze**: `87,168 / 87,168` weights stuck at `1.0` across steps `14,000–15,500`; fixed via FP32 `--adam-master`.
+- **xHC Lane 2/3 Collapse**: `7,104 / 7,104` outputs bitwise identical; fixed via `--xhc-break-sym` + `--xhc-orth-weight`.
+- **Block-15 `RMS ≈ 1,341`**: Fixed via `stopgrad(RMS(h))` scaling (`--rms-vis-scale`).
+- **Hierarchical `23 → 28` Upcycling**: `0` changed logits / `0` flips across `201,326,592` BF16 logits (`100/100` new experts reached).
+- **`ChunkGDN` Remainder Parity**: `T=44` FP32 `max_diff = 1.9e-6`, `0` top-1 flips.
+
+## Published Nulls, Divergences & Falsifications
+
+- **SISA Top-1 Admission Rule**: Failed pre-registered check (kept published as null).
+- **Rejection-SFT (`2026-09`)**: Within noise (`+0.8pp` / `+1.2pp`, round-2 `-7.2pp`).
+- **`TRACE_PLAN` Ordered Two-Pointer Selector (`2026-12-12`)**: **FALSIFIED (`0/6` criteria passed)** across `4,032` prompts; `single` and `relative` won.
+- **Unrestricted-48 ValueReadout (`2026-12-12`)**: Rejected (`-142` fewer correct first occurrences).
+- **Dec 6–12 Canary & Pilot Nulls**: `muon_mom=0.97` (`NaN`), `z_loss >= 1e-3` + `aux_draft=0.15` + `softcap=30` (`NaN`), raw FIM without sentinels (regressed), `loop2-depth-dropout` / `sage_clr` / `crosspass_r16` (rejected), `OpenThoughts-114k` (`dup_frac = 0.998`).
+- **Self-OPD Pass-3 Anchor Caveat (`2026-12-15`)**: Optimizing Pass-1 alone regressed Pass-3 (`1.1902 → 1.2084`), proving Stage-3 Self-OPD requires a Pass-3 CE anchor.

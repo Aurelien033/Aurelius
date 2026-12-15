@@ -203,6 +203,7 @@ is shown by the badges above and in the [Actions tab](https://github.com/Aurelie
 | Document | Description |
 |---|---|
 | [CHANGELOG.md](CHANGELOG.md) | Release history |
+| **[Aurelius Wiki](https://github.com/Aurelien033/Aurelius/wiki)** ([in-repo](docs/wiki/Home.md)) | Full historical-to-present wiki (Cycle 139 through `2026-12-15`) |
 | [docs/reports/PROGRESS-2026-12-15.md](docs/reports/PROGRESS-2026-12-15.md) | Master 2026-12-15 progress report (Leg 1E→1F, Tier 0/1 & Wave-1, `ckpt_022000`, Kaggle pilots) |
 | [docs/reports/AURELIUS_ZERO_NEXT_EQUATIONS_20261215.md](docs/reports/AURELIUS_ZERO_NEXT_EQUATIONS_20261215.md) | Tier 0–3 frontier equations & empirical bottlenecks (2026-12-15) |
 | [docs/reports/THINKING_MACHINES_SYNTHESIS_AND_NOVEL_IMPLS_20261215.md](docs/reports/THINKING_MACHINES_SYNTHESIS_AND_NOVEL_IMPLS_20261215.md) | Thinking Machines synthesis, `ckpt_022000` audits & Wave-1/2 roadmap (2026-12-15) |

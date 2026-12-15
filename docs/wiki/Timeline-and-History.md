@@ -1,0 +1,40 @@
+# Timeline and History
+
+Complete chronological record of the Aurelius platform and research program from April 2026 through `2026-12-15`.
+
+## 2026-04 — Security Foundations & Reasoning/Memory Cycles
+- **2026-04-18 (`Cycle 139-sec`)**: Closed security findings `AUR-SEC-2026-0001` through `0027`; enforced `weights_only=True` on `torch.load()`, path-traversal hardening in `FileConversationStore`, ReDoS-bounded regexes, safe archive extractor, and HMAC auth middleware.
+- **2026-04-24 (`Cycle 199`)**: Added `tgi_backend_adapter.py`, `context_quality_scorer.py`, `video_frame_sampler.py`, `query_intent_classifier.py`, `accessibility_announcer.py`, and 157 new tests.
+- **2026-04-25 (`Cycle 200`)**: Added `abductive_reasoner.py`, `analogy_engine.py`, `memory_retrieval_reranker.py`, `memory_fusion.py`, and `FeatureFlagRegistry` integration fixes.
+
+## 2026-05 — Hardening, AMC & Memory Subsystems
+- **2026-05-03 (`Cycle 140-sec`)**: Fixed `distributed.py` formatting, `_require_auth` in `aurelius_server.py`, `GradScaler` in `train_7b.py`, KV-cache eviction shape mismatch, and added pre-commit hook forbidding `weights_only=False` outside tests.
+- **2026-05-13**: Production gateway hardening (CSP/HSTS/X-Frame headers, host allow-listing, per-IP rate limiting, `X-Request-ID`, `413/429/400` handlers), unified `MoERouter` + `UnifiedLogitsProcessor`, `safetensors` preference, and sandbox-escape / SSRF / `shell=False` security fixes.
+- **2026-05-17 to 2026-05-27**: Attention-Memory Cache (**AMC**) 3-tier memory (`Mamba-2/SSM` Tier-1, `SDB` fail-closed Tier-2, constitutional Tier-3), **CascadeBank** & **DreamBank** traceability, and `6/6` adversarial security probes (`T29`).
+
+## 2026-08 — Prior Frontier Packages (Provenance)
+- **2026-08**: Developed **SISA** (Self-Indexed Sparse Attention), **AEX-KV** (bit-exact KV compression codec), **MoK** (Mixture of Kittens), and the adoption matrix.
+
+## 2026-09 — Repo Simplification, E1–E10 & AIE v1
+- **2026-09-06**: Username migration (`S3nna13 → Aurelien033`), `ring1-tranche5` (PR #225) gateway auth & resilience updates.
+- **2026-09-16**: Repo-wide simplification (`-41.4%` LOC) with gates green; Dependabot alerts reduced `34 → 2`.
+- **2026-09**: **E1–E10 falsification series** uncovered GDN `α` range capping memory at `2–3` tokens (`100% vs 2.3%` recall at delay 17 after fix); **9B hybrid code audit** fixed 10 bugs; **AIE v1** (evidence-gated closed-loop optimizer); **Self-improvement pilot** showed Rejection-SFT stayed within noise while **GRPO RLVR** yielded `+2.4pp pass@1 / +6.0pp pass@8`.
+
+## 2026-10 — CI/CD Restoration & Release Engineering
+- **2026-10-10**: Restored `deployment/Dockerfile`, `middle/Dockerfile`, `deployment/frontend.Dockerfile`, and `Cargo.lock` (`rustls 0.23.45`, `RUSTSEC-2026-0285` fixed); fixed Apache-2.0 release format (`bf16 safetensors` + optional `GGUF Q8_0` / LoRA).
+- **2026-10-20**: Completed BF16 release build and serving load smoke.
+
+## 2026-11 — Aurelius-9B Public Launch & SISA Replication
+- **2026-11-08**: Released [Aurelien33/Aurelius-9B](https://huggingface.co/Aurelien33/Aurelius-9B) publicly (non-gated, Apache-2.0, observed-loss screen).
+- **2026-11-16/17**: Assembled SISA arXiv package; drafted near-misses / instrument-fragility paper; reorganized `README.md`.
+- **2026-11-25/29**: **SISA follow-up** with margin-based admission **passed** on Qwen (`24/32` benefit, `0` harm) and **replicated** on Mistral-7B (`24` benefit, `0` harm).
+- **2026-11-28**: **Thinking-budget study** on 9B (`0.66×` and `0.76×` tokens with no accuracy loss); **BF16 merge audit** (`81%` of low-magnitude LoRA weights round back to base); weight-shared looped layer prototype.
+- **2026-11-30**: Distillation pilot attempt 1 stopped (exposure bias / stop-token suppression).
+
+## 2026-12 — Post-Training Closure & Aurelius-Zero-4B-A1B Pretraining
+- **2026-12-02/05**: Distillation v3 (`+0.77 pp` Mean4, `0` real drops); **P3 RLVR from-base** passed (`+4.77 pp` Mean4, `n=840`); `AUR-VER-02` verifier (`0/10` false accepts).
+- **2026-12-05/07**: Launched **Aurelius-Zero-4B-A1B** from-scratch pretraining on GB10 (`Leg 1A` `100M` tokens complete; `Leg 1B` active past `184.7M`); locked canary matrix (`WSD linear`, `32k` vocab, `RoPE 500k`, `muon_mom=0.90`, `15%` sentinel FIM).
+- **2026-12-09**: `Leg 1B` completed (`300M`), `Leg 1C` reached `540.9M` tokens (`val_loss = 2.4418`).
+- **2026-12-12**: `Leg 1D` completed (`1.000B` tokens, `2,219.1 tok/s`); `Leg 1E` active past `1.04B`; systems/precision audits (BF16 RMSNorm freeze, xHC collapse, block-15 `RMS ≈ 1,341`, `23→28` upcycle `0/201.3M` flips, `ChunkGDN` parity); 112-byte Conditional-28 ValueReadout (`-1.74% / -2.06%` PPL); `TRACE_PLAN` falsified (`0/6`); 18-pilot sweep + 5-branch DiLoCo pre-merge.
+- **2026-12-13**: `10×` Frontier Dossier & real `ckpt_step_017500` audits (Muon kurtosis `2.438`, `K=1→2` NLL `4.8723→4.3845`); `Leg 1E` passed step `18,000` (`val_loss = 2.2136`).
+- **2026-12-15**: Stage-2 v3 shards (`7B stable` + `3B anneal`) completed; Tier 0/1 equations + Thinking Machines Lab Wave-1 (`CO-CPAR`, `SSBR`, `EED-WD`) implemented and CPU-verified; `ckpt_step_022000` CPU eval & audits; Kaggle `acct2` Self-OPD/LoRA pilot (`p1: 1.3156→1.1665`); **Stage-1 Leg 1E** completed at `22,889` (`1.500B` tokens) and **Leg 1F** live past `22,900` (**`val_loss = 2.1655`**, **`2,386.3 tok/s`**).
