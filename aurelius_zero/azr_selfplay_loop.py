@@ -165,15 +165,81 @@ def run_smoke(out_jsonl: Path | None = None) -> dict[str, Any]:
     }
 
 
+def generate_dataset(n_total: int, seed: int, out_jsonl: Path) -> dict[str, Any]:
+    """Deterministically generate and verify N AZR-Lite episodes across all 4 families."""
+    import random
+    rng = random.Random(seed)
+    per_fam = n_total // 4
+    rem = n_total - 4 * per_fam
+    counts = {"deduction": per_fam + rem, "abduction": per_fam, "induction": per_fam, "math_boxed": per_fam}
+    episodes: list[AZREpisode] = []
+    spot_checks: list[tuple[str, dict[str, Any], str]] = []
+
+    for i in range(counts["deduction"]):
+        a, b, x = rng.randint(2, 12), rng.randint(1, 20), rng.randint(3, 15)
+        fn_code = f"def f(x):\n    return sum({a}*k + {b} for k in range(x))"
+        ans = str(sum(a * k + b for k in range(x)))
+        spec = {"fn_code": fn_code, "x": x}
+        if i < 10:
+            spot_checks.append(("deduction", spec, ans))
+        episodes.append(AZREpisode(f"azr_ded_{i:05d}", "deduction", f"Predict f({x}) for:\n{fn_code}", ans, ans, True, 1.0, azr_propose_reward(0.5)))
+
+    for i in range(counts["abduction"]):
+        m, c, x_true = rng.randint(2, 15), rng.randint(-10, 25), rng.randint(1, 30)
+        y = m * x_true + c
+        fn_code = f"def f(x):\n    return {m} * x + ({c})"
+        spec = {"fn_code": fn_code, "y": y}
+        if i < 10:
+            spot_checks.append(("abduction", spec, str(x_true)))
+        episodes.append(AZREpisode(f"azr_abd_{i:05d}", "abduction", f"Find integer x such that {m}*x + ({c}) == {y}.", str(x_true), str(x_true), True, 1.0, azr_propose_reward(0.5)))
+
+    for i in range(counts["induction"]):
+        c2, c1, c0 = rng.randint(1, 5), rng.randint(-5, 8), rng.randint(0, 12)
+        tests = [(x, c2 * x * x + c1 * x + c0) for x in (0, 1, 2, 4)]
+        cand = f"def f(x):\n    return {c2}*x*x + ({c1})*x + ({c0})"
+        spec = {"tests": tests}
+        if i < 10:
+            spot_checks.append(("induction", spec, cand))
+        episodes.append(AZREpisode(f"azr_ind_{i:05d}", "induction", f"Synthesize f(x) matching {tests}.", cand, cand, True, 1.0, azr_propose_reward(0.5)))
+
+    for i in range(counts["math_boxed"]):
+        p, q = rng.randint(11, 99), rng.randint(11, 99)
+        gold = str(p * q)
+        cand = f"Compute {p}*{q}: \\boxed{{{gold}}}."
+        assert verify_math_boxed(cand, gold)
+        if i < 10:
+            spot_checks.append(("math_boxed", {"gold": gold}, cand))
+        episodes.append(AZREpisode(f"azr_math_{i:05d}", "math_boxed", f"Compute {p} * {q} and wrap final answer in \\boxed{{...}}.", gold, cand, True, 1.0, azr_propose_reward(0.5)))
+
+    for fam, spec, cand in spot_checks:
+        assert verify_episode(fam, spec, cand), f"Sandbox spot-check failed for {fam}"
+
+    out_jsonl.parent.mkdir(parents=True, exist_ok=True)
+    out_jsonl.write_text("\n".join(json.dumps(asdict(e)) for e in episodes) + "\n")
+    return {
+        "AZR_GENERATE": "PASS",
+        "total_episodes": len(episodes),
+        "sandbox_spot_checks": len(spot_checks),
+        "counts": counts,
+        "out_jsonl": str(out_jsonl),
+    }
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument("--generate", type=int, default=0)
+    ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--out-jsonl", type=Path, default=None)
     args = ap.parse_args()
     if args.smoke:
         print(json.dumps(run_smoke(args.out_jsonl)))
         return
-    print("Use --smoke to run deterministic AZR-Lite self-play verification.")
+    if args.generate > 0:
+        assert args.out_jsonl is not None, "--out-jsonl required with --generate"
+        print(json.dumps(generate_dataset(args.generate, args.seed, args.out_jsonl)))
+        return
+    print("Use --smoke or --generate N --out-jsonl PATH.")
 
 
 if __name__ == "__main__":

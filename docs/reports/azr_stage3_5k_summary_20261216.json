@@ -1,0 +1,1 @@
+{"AZR_GENERATE": "PASS", "total_episodes": 5000, "sandbox_spot_checks": 40, "counts": {"deduction": 1250, "abduction": 1250, "induction": 1250, "math_boxed": 1250}, "out_jsonl": "/media/aurelien033/T7 Shield/aurelius_stage3_azr_5k.jsonl"}
