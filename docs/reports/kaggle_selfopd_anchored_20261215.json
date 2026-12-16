@@ -1,0 +1,31 @@
+{
+  "experiment": "selfopd_anchored_pilot",
+  "kernel": "aurelius32/aurelius-pilot-tm-selfopd-anchored-20261215",
+  "date": "2026-12-15",
+  "arms": [
+    {
+      "arm": "base_300",
+      "val_loss_p1": 1.3156,
+      "val_loss_p2": 1.204,
+      "val_loss_p3": 1.1902
+    },
+    {
+      "arm": "unanchored_opd_r16",
+      "val_loss_p1": 1.1651,
+      "val_loss_p2": 1.1683,
+      "val_loss_p3": 1.2054
+    },
+    {
+      "arm": "anchored_opd_r16",
+      "val_loss_p1": 1.1804,
+      "val_loss_p2": 1.1413,
+      "val_loss_p3": 1.1396
+    },
+    {
+      "arm": "anchored_opd_r1",
+      "val_loss_p1": 1.1967,
+      "val_loss_p2": 1.1519,
+      "val_loss_p3": 1.1492
+    }
+  ]
+}

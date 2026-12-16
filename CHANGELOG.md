@@ -18,6 +18,9 @@ All notable changes to Aurelius are documented in this file.
 - **Deep Audits, Readiness Gate & Security Fixes**:
   - Removed non-zero-shock `--use-value-norm-no-gamma` from `run_stage2_1b_leg.sh`, patched `stage2_v3_anneal/manifest.json` (`vocab_size=32768`, `eos_id=1`), and added `aurelius_zero/audit_stage2_readiness.py` (`STAGE2_READINESS_AUDIT: PASS`, `zero_shock_diff=0.0`) + `aurelius_zero/eval_ladder.py`.
   - Upgraded `serde_json` `1.0.151→1.0.157` in `Cargo.lock` (closed `RUSTSEC-2026-0659` & `RUSTSEC-2026-0650`; `cargo audit` exit `0`).
+- **Kaggle Isolated v2 & Anchored Self-OPD Winners + SWA**:
+  - Added [kaggle_isolated_v2_20261215.json](docs/reports/kaggle_isolated_v2_20261215.json) (`ssbr_only` `p2=6.9245, cond=288.0`; `eed_wd_only` `p2=6.9227`; `co_cpar_rmsnorm` finite but rejected at `6.9428`) and [kaggle_selfopd_anchored_20261215.json](docs/reports/kaggle_selfopd_anchored_20261215.json) (`anchored_opd_r16` `p1=1.1804, p3=1.1396`; `r=1` `p1=1.1967, p3=1.1492`).
+  - Added `aurelius_zero/average_ckpts_swa.py` (`SWA_SELF_TEST: PASS`).
 
 ## 2026-12-13
 

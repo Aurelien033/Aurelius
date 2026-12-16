@@ -1,0 +1,47 @@
+{
+  "experiment": "isolated_v2_pilot",
+  "kernel": "christienantonio/aurelius-pilot-tm-isolated-v2-20261215",
+  "date": "2026-12-15",
+  "arms": [
+    {
+      "arm": "seq_loop_base",
+      "val_loss_p1": 6.9873,
+      "val_loss_p2": 6.9378,
+      "val_loss_p3": 6.9433,
+      "val_loss_p4": 6.9599,
+      "core_mean_cond": 2555.51,
+      "moe_norm_cv": 0.0079,
+      "elapsed_s": 1690.89
+    },
+    {
+      "arm": "ssbr_only",
+      "val_loss_p1": 6.9683,
+      "val_loss_p2": 6.9245,
+      "val_loss_p3": 6.9305,
+      "val_loss_p4": 6.9484,
+      "core_mean_cond": 287.98,
+      "moe_norm_cv": 0.0111,
+      "elapsed_s": 1693.36
+    },
+    {
+      "arm": "eed_wd_only",
+      "val_loss_p1": 6.9637,
+      "val_loss_p2": 6.9227,
+      "val_loss_p3": 6.9341,
+      "val_loss_p4": 6.9588,
+      "core_mean_cond": 5359.35,
+      "moe_norm_cv": 0.0096,
+      "elapsed_s": 1689.61
+    },
+    {
+      "arm": "co_cpar_rmsnorm",
+      "val_loss_p1": 6.9927,
+      "val_loss_p2": 6.9428,
+      "val_loss_p3": 6.9453,
+      "val_loss_p4": 6.9651,
+      "core_mean_cond": 2252.04,
+      "moe_norm_cv": 0.0104,
+      "elapsed_s": 1715.1
+    }
+  ]
+}
