@@ -43,3 +43,8 @@ Derived from Thinking Machines Lab's 2025–Dec 2026 research (*Inkling 2 Mini*,
 - **Master Blueprint:** Published [`AURELIUS_CREATION_TO_COMPLETION_MASTER_BLUEPRINT_20261215.md`](../reports/AURELIUS_CREATION_TO_COMPLETION_MASTER_BLUEPRINT_20261215.md) covering Levels 0–6.
 - **New Proprietary Mechanisms:** `SS-ASTE` (`--router-ss-aste`), `DP-GDN` (`--gdn-data-phase`), `SNRL` (`--loop-snrl`), `GDN-Gate-Thermostat` (`--gdn-gate-thermostat`), `ZS-SGDA` (`--attn-diff-gate`), `RNT` (`--res-norm-thermostat`, opt-in), and `AZR-Lite` (`azr_selfplay_loop.py`).
 - **Stage-2 Config Locked:** Enabled `--router-ss-aste --attn-diff-gate --gdn-gate-thermostat 1e-3`; removed `--kda-neg-eigval`.
+
+## 2026-12-16 (Stage-3 & Serving)
+- **`BatchedLoRAExperts` (`train_stage3_opd.py`):** Wraps `BatchedExperts` (`w1, w2, w3`) at `r=1` (`5.16M` params / `9.84 MB` BF16), unlocking `3.52B` routed MoE params in Stage-3A/3B.
+- **Adaptive Leviathan $\gamma^*(\alpha, c)$ (`serve_zero_spec.py`):** Online EMA $\hat{\alpha}$ selects $\gamma^* = \arg\max_\gamma \frac{1-\alpha^{\gamma+1}}{(1-\alpha)(c\gamma+1)}$ (`1.541×` measured CUDA BF16 speedup).
+- **GB10 `273 GB/s` Throughput Fixes (`train_4b_a1b.py`):** `muon_grad_finite` sync-free step, `fused=True` AdamW, `chunk_tokens=2048` with fused `aux_ce`/`self_kd`, and `int32` non-blocking H2D transfers.

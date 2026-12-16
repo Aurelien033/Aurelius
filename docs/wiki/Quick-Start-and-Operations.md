@@ -56,3 +56,16 @@ Edit pages in `docs/wiki/` on `main` and publish to GitHub Wiki with:
 ```bash
 bash scripts/sync_github_wiki.sh
 ```
+
+## Stage-2 Speed Canary, Speculative Serving & Stage-3B (2026-12-16)
+```bash
+# Stage-2 throughput canary (after Stage-1 finishes)
+/home/aurelien033/.venvs/q35/bin/python /home/aurelien033/aurelius_zero/gb10_stage2_speed_canary.py
+
+# Launch Stage-2 Leg 1 with Lean high-throughput profile
+STAGE2_PROFILE=lean bash /home/aurelien033/aurelius_zero/run_stage2_1b_leg.sh 1
+
+# Speculative decoding & Stage-3B RLVR (32K tokenizer)
+CUDA_VISIBLE_DEVICES="" /home/aurelien033/.venvs/q35/bin/python /home/aurelien033/aurelius_zero/serve_zero_spec.py --smoke
+CUDA_VISIBLE_DEVICES="" /home/aurelien033/.venvs/q35/bin/python /home/aurelien033/aurelius_zero/train_stage3_rlvr.py --smoke
+```

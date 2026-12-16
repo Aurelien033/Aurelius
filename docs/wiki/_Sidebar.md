@@ -6,6 +6,7 @@
 - [Aurelius 9B and Post Training](Aurelius-9B-and-Post-Training)
 - [Aurelius Zero 4B A1B](Aurelius-Zero-4B-A1B)
 - [Frontier Equations and Innovations](Frontier-Equations-and-Innovations)
+- [Intellectual Ability and Pretraining Science](Intellectual-Ability-and-Pretraining-Science)
 - [Research Results and Falsifications](Research-Results-and-Falsifications)
 - [Quick Start and Operations](Quick-Start-and-Operations)
 

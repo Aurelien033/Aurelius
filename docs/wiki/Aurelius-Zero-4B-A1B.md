@@ -21,9 +21,13 @@ From-scratch pretraining campaign for a **4B-class looped hybrid MoE** (`3.457B`
 | **Leg 1C** | `4,578 .. 9,156` | `600.0M` | `2.4418` (step `8,100`) | `~2,024 tok/s` | Complete |
 | **Leg 1D** | `9,156 .. 15,259` | `1,000,013,824` | — | `2,219.1 tok/s` (med) | Complete |
 | **Leg 1E** | `15,259 .. 22,889` | `1,500,053,504` | `2.1691` (step `22,500`) | `~2,200 tok/s` | Complete |
-| **Leg 1F** | `22,889 .. 30,518` | **`1,500,774,400+`** | **`2.1655`** (step `22,900`) | **`2,386.3 tok/s`** | **LIVE (`PID 1239724`)** |
+| **Leg 1F** | `22,889 .. 30,518` | **`1,722,155,008+`** | **`2.1422`** (step `26,100`, WSD cooldown) | **`2,385.6 tok/s`** | **LIVE (`PID 1239724`)** |
 
-**Live Mechanistic Telemetry (Step `22,900`)**: `gdn_alpha_med = 0.499`, `rb_std = 0.2477`, `xhc_s23_diff = 0.0` (`45.42 GiB` peak).
+**Live Mechanistic Telemetry (Step `26,100`)**: `lr_scale = 0.967`, `gdn_alpha_med = 0.4995`, `rb_std = 0.2521`, `xhc_s23_diff = 0.0` (`45.423 GiB` peak). `ckpt_step_025000` CPU eval improved `val_loss_p2` from `3.7205` (`22k`) to **`3.6975`**.
+
+## Stage-2 Readiness (`STAGE2_PROFILE=full|lean` + `v4_hq`)
+- **Locked Winners:** `SS-ASTE` (`--router-ss-aste`, cures `90.1%` dead routed tokens from `autopsy_ckpt_024000.json`), `ZS-SGDA` (`--attn-diff-gate`), `GDN-Gate-Thermostat 1e-3`, `NorMuon + SSBR + EED-WD`, `--lr-muon 0.015`.
+- **Throughput & Data:** `STAGE2_PROFILE=lean` + `gb10_stage2_speed_canary.py` + `build_shards_stage2_v4_hq.py` (`ClimbMix`, `stack-edu`, `finemath-4plus`, `Nemotron-CC-Math`, `OpenThoughts3`).
 
 ## `ckpt_step_022000` CPU Baseline Eval (`eval_ckpt_022000.json`)
 
