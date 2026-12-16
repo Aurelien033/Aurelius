@@ -298,6 +298,33 @@ def taps_generate(
     }
 
 
+@torch.no_grad()
+def bon_generate(
+    m: AureliusZeroLM,
+    prompt_ids: torch.Tensor,
+    max_new_tokens: int,
+    n_samples: int = 4,
+    temperature: float = 0.7,
+    scorer=None,
+) -> tuple[torch.Tensor, dict]:
+    """Best-of-N verifier-guided generation using adaptive-gamma speculative decoding."""
+    best_seq, best_score = None, -1e9
+    scores = []
+    for i in range(n_samples):
+        temp = 0.0 if i == 0 else temperature
+        seq, _ = speculative_generate(m, prompt_ids, max_new_tokens=max_new_tokens, draft_passes=1, verify_passes=3, adaptive_gamma=True, temperature=temp)
+        if scorer is not None:
+            sc = float(scorer(seq))
+        else:
+            logits = forward_logits(m, seq[:, :-1], n_passes=3)[:, prompt_ids.shape[1] - 1 :, :].float()
+            tgt = seq[:, prompt_ids.shape[1] :]
+            sc = float(F.log_softmax(logits, dim=-1).gather(-1, tgt.unsqueeze(-1)).mean().item())
+        scores.append(round(sc, 4))
+        if sc > best_score:
+            best_score, best_seq = sc, seq
+    return best_seq, {"n_samples": n_samples, "best_score": round(best_score, 4), "scores": scores}
+
+
 def run_smoke() -> dict:
     torch.manual_seed(0)
     cfg = ModelConfig(
@@ -325,14 +352,18 @@ def run_smoke() -> dict:
     assert optimal_gamma(0.85, 20.0 / 44.0) == 3
     t_seq, t_stats = taps_generate(m, idx, max_new_tokens=16, max_passes=3, conf_thresh=0.85)
     assert t_seq.shape == g_seq.shape
+    b_seq, b_stats = bon_generate(m, idx, max_new_tokens=8, n_samples=2, temperature=0.7)
+    assert b_seq.shape[1] == idx.shape[1] + 8
     out = {
         "SERVE_ZERO_SPEC_SMOKE": "PASS",
         "ce_diff": round(abs(ce_ref - ce_chk), 8),
         "lossless_parity": True,
         "adaptive_parity": True,
+        "bon_pass": True,
         "spec_stats": s_stats,
         "adaptive_stats": a_stats,
         "taps_stats": t_stats,
+        "bon_stats": b_stats,
     }
     print(json.dumps(out))
     return out

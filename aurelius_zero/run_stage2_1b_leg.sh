@@ -72,9 +72,14 @@ if [ "$LEG_NUM" -ge 5 ]; then
   STAGE2_GDN_HMAX=0.999
 fi
 SHARD_SWITCH_FLAG=""
-if [ "$LEG_NUM" -ge 7 ] && [ -f "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_anneal/manifest.json" ] && [ "$(ls "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_anneal"/train_*.bin 2>/dev/null | wc -l)" -ge 40 ]; then
+if [ "$LEG_NUM" -ge 7 ] && [ -f "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v4_hq_anneal/manifest.json" ] && [ "$(ls "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v4_hq_anneal"/train_*.bin 2>/dev/null | wc -l)" -ge 40 ]; then
+  SHARDS_DIR="/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v4_hq_anneal"
+  SHARD_SWITCH_FLAG="--allow-shard-switch --rho1-keep-frac 0.65"
+elif [ "$LEG_NUM" -ge 7 ] && [ -f "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_anneal/manifest.json" ] && [ "$(ls "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_anneal"/train_*.bin 2>/dev/null | wc -l)" -ge 40 ]; then
   SHARDS_DIR="/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_anneal"
   SHARD_SWITCH_FLAG="--allow-shard-switch --rho1-keep-frac 0.65"
+elif [ -f "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v4_hq_stable/manifest.json" ] && [ "$(ls "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v4_hq_stable"/train_*.bin 2>/dev/null | wc -l)" -ge 100 ]; then
+  SHARDS_DIR="/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v4_hq_stable"
 elif [ -f "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_stable/manifest.json" ] && [ "$(ls "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_stable"/train_*.bin 2>/dev/null | wc -l)" -ge 100 ]; then
   SHARDS_DIR="/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_stable"
 else

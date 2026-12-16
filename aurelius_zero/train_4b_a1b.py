@@ -1593,7 +1593,7 @@ def polar_express_5(G, steps=5):
 
 
 class HybridMuonAdamW:
-    def __init__(self, model: nn.Module, muon_lr=0.02, adam_lr=3e-4, momentum=0.95, adam_beta1: float = 0.9, adam_beta2=0.95, muon_wd: float = 0.0, adam_wd: float = 0.1, cpu_offload: bool = False, ns_steps: int = 5, fp8_muon_state: bool = False, adam_master: str = "off", muon_rms_scale: bool = False, polar_express: bool = False, normuon: bool = False, normuon_beta2: float = 0.95, cautious: bool = False, gate_lr_mult: float = 1.0, include_frozen_routers: bool = False, parent_router_lr_mult: float = 0.2, manifold_muon_core_cap: float = 0.0, manifold_muon_retract_rate: float = 0.05, manifold_power_iters: int = 3, core_block_range: tuple[int, int] = (4, 16), ssbr_eta: float = 0.0, ssbr_every: int = 10, expert_equinorm_wd: float = 0.0):
+    def __init__(self, model: nn.Module, muon_lr=0.02, adam_lr=3e-4, momentum=0.95, adam_beta1: float = 0.9, adam_beta2=0.95, muon_wd: float = 0.0, adam_wd: float = 0.1, cpu_offload: bool = False, ns_steps: int = 5, fp8_muon_state: bool = False, adam_master: str = "off", muon_rms_scale: bool = False, polar_express: bool = False, normuon: bool = False, normuon_beta2: float = 0.95, cautious: bool = False, gate_lr_mult: float = 1.0, include_frozen_routers: bool = False, parent_router_lr_mult: float = 0.2, manifold_muon_core_cap: float = 0.0, manifold_muon_retract_rate: float = 0.05, manifold_power_iters: int = 3, core_block_range: tuple[int, int] = (4, 16), ssbr_eta: float = 0.0, ssbr_every: int = 10, expert_equinorm_wd: float = 0.0, compile_orth: bool = False):
         self.muon_params, adam_params, self.adam_vis_params, seen = [], [], [], set()
         gate_params, router_params = [], []
         self._model_param_specs, self.muon_names, self.adam_names = [], [], []
@@ -1634,6 +1634,14 @@ class HybridMuonAdamW:
                     adam_params.append(target_p)
                 self.adam_names.append(canon)
         self.muon_lr, self.momentum, self.muon_wd, self.cpu_offload, self.ns_steps, self.fp8_muon_state = muon_lr, momentum, float(muon_wd), cpu_offload, ns_steps, fp8_muon_state
+        base_orth = polar_express_5 if polar_express else newton_schulz_5
+        if compile_orth and torch.cuda.is_available():
+            try:
+                self._orth_fn = torch.compile(base_orth)
+            except Exception:
+                self._orth_fn = base_orth
+        else:
+            self._orth_fn = base_orth
         self.muon_rms_scale, self.polar_express, self.cautious = bool(muon_rms_scale), bool(polar_express), bool(cautious)
         self.manifold_muon_core_cap = float(manifold_muon_core_cap)
         self.ssbr_eta = float(ssbr_eta)
@@ -1692,7 +1700,7 @@ class HybridMuonAdamW:
                 if p.grad is None or (muon_grad_finite is None and not torch.isfinite(p.grad).all()):
                     continue
                 g = p.grad.bfloat16()
-                orth_fn = polar_express_5 if self.polar_express else newton_schulz_5
+                orth_fn = self._orth_fn
                 if self.fp8_muon_state:
                     b = buf.to(device=p.device, dtype=torch.bfloat16) * self.muon_scales[i]
                     b.mul_(self.momentum).add_(g)
@@ -2618,7 +2626,7 @@ def main():
             m.blocks[i] = torch.compile(m.blocks[i])
     include_frozen_routers = bool(args.freeze_parent_router and args.unfreeze_parent_router_step > 0)
     core_range = (cfg.loop_prelude, cfg.loop_prelude + cfg.loop_core) if cfg.loop_core > 0 else (0, 0)
-    opt = HybridMuonAdamW(m, muon_lr=args.lr_muon, adam_lr=args.lr_adam, momentum=args.muon_momentum, adam_beta1=args.adam_beta1, adam_beta2=args.adam_beta2, muon_wd=args.muon_wd, adam_wd=args.adam_wd, cpu_offload=args.cpu_opt_offload, ns_steps=args.ns_steps, fp8_muon_state=args.fp8_muon_state, adam_master=args.adam_master, muon_rms_scale=args.muon_rms_scale, polar_express=args.polar_express, normuon=args.normuon, cautious=args.cautious, gate_lr_mult=args.gate_lr_mult, include_frozen_routers=include_frozen_routers, parent_router_lr_mult=args.parent_router_lr_mult, manifold_muon_core_cap=args.manifold_muon_core_cap, manifold_muon_retract_rate=args.manifold_muon_retract_rate, core_block_range=core_range, ssbr_eta=args.ssbr_eta, ssbr_every=args.ssbr_every, expert_equinorm_wd=args.expert_equinorm_wd)
+    opt = HybridMuonAdamW(m, muon_lr=args.lr_muon, adam_lr=args.lr_adam, momentum=args.muon_momentum, adam_beta1=args.adam_beta1, adam_beta2=args.adam_beta2, muon_wd=args.muon_wd, adam_wd=args.adam_wd, cpu_offload=args.cpu_opt_offload, ns_steps=args.ns_steps, fp8_muon_state=args.fp8_muon_state, adam_master=args.adam_master, muon_rms_scale=args.muon_rms_scale, polar_express=args.polar_express, normuon=args.normuon, cautious=args.cautious, gate_lr_mult=args.gate_lr_mult, include_frozen_routers=include_frozen_routers, parent_router_lr_mult=args.parent_router_lr_mult, manifold_muon_core_cap=args.manifold_muon_core_cap, manifold_muon_retract_rate=args.manifold_muon_retract_rate, core_block_range=core_range, ssbr_eta=args.ssbr_eta, ssbr_every=args.ssbr_every, expert_equinorm_wd=args.expert_equinorm_wd, compile_orth=bool(args.compile and device == "cuda"))
 
     start_step, shard_idx, tok_off = 0, 0, 0
     if rc is not None:
@@ -2689,21 +2697,26 @@ def main():
         if tok_off % stride != 0:
             raise ValueError(f"Misaligned cursor tok_off={tok_off} for stride {stride}")
         chunks = []
+        total_ntp_valid = 0
+        total_mtp_valid = 0
         for _ in range(args.grad_accum):
             need = args.micro_bs * stride
             if tok_off + need > len(arr):
                 shard_idx = (shard_idx + 1) % len(train_shards)
                 tok_off = 0
                 arr = np.memmap(Path(args.shards_dir) / train_shards[shard_idx], dtype=np.uint16, mode="r")
-            chunk = torch.from_numpy(np.array(arr[tok_off : tok_off + need], dtype=np.int32)).view(args.micro_bs, stride).to(device, non_blocking=True).long()
+            np_chunk = np.array(arr[tok_off : tok_off + need], dtype=np.int32).reshape(args.micro_bs, stride)
+            if cfg.doc_mask:
+                total_ntp_valid += int(np.count_nonzero(np_chunk[:, :-1] != cfg.eos_id))
+                total_mtp_valid += int(np.count_nonzero((np_chunk[:, :-2] != cfg.eos_id) & (np_chunk[:, 1:-1] != cfg.eos_id)))
+            else:
+                total_ntp_valid += int(args.micro_bs * (stride - 1))
+                total_mtp_valid += int(args.micro_bs * max(0, stride - 2))
+            chunk = torch.from_numpy(np_chunk).to(device, non_blocking=True).long()
             tok_off += need
             chunks.append(chunk)
-        if cfg.doc_mask:
-            total_ntp_valid = max(1, sum(int((c[:, :-1] != cfg.eos_id).sum().item()) for c in chunks))
-            total_mtp_valid = max(1, sum(int(((c[:, :-2] != cfg.eos_id) & (c[:, 1:-1] != cfg.eos_id)).sum().item()) for c in chunks))
-        else:
-            total_ntp_valid = max(1, sum(c[:, :-1].numel() for c in chunks))
-            total_mtp_valid = max(1, sum(c[:, :-2].numel() for c in chunks))
+        total_ntp_valid = max(1, total_ntp_valid)
+        total_mtp_valid = max(1, total_mtp_valid)
         for chunk in chunks:
             loss = m.forward_loss(
                 chunk[:, :-1], chunk[:, 1:],

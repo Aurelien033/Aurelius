@@ -16,6 +16,7 @@ from safetensors.torch import load_file, save_file
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from train_4b_a1b import AureliusZeroLM, ModelConfig, PRESETS, _remap_state_dict
+from serve_zero_spec import forward_logits
 
 
 class LoRALinear(nn.Module):
@@ -113,9 +114,12 @@ def run_smoke() -> None:
     m.train()
     for _ in range(3):
         opt.zero_grad()
-        ce_p1 = m.forward_loss(idx, tgt, eval_passes=1)
-        ce_p3 = m.forward_loss(idx, tgt, eval_passes=3)
-        loss = ce_p3 + 0.5 * ce_p1 + 0.1 * (ce_p1 - ce_p3.detach()).abs()
+        l_p1 = forward_logits(m, idx, n_passes=1).float()
+        l_p3 = forward_logits(m, idx, n_passes=3).float()
+        ce_p3 = F.cross_entropy(l_p3.reshape(-1, cfg.vocab_size), tgt.reshape(-1))
+        ce_p1 = F.cross_entropy(l_p1.reshape(-1, cfg.vocab_size), tgt.reshape(-1))
+        kl_p1_p3 = F.kl_div(F.log_softmax(l_p1, dim=-1), F.softmax(l_p3.detach(), dim=-1), reduction="batchmean")
+        loss = ce_p3 + 0.5 * ce_p1 + 0.1 * kl_p1_p3
         assert torch.isfinite(loss)
         loss.backward()
         opt.step()
@@ -152,6 +156,7 @@ def main() -> None:
     ap.add_argument("--bs", type=int, default=8)
     ap.add_argument("--p1-weight", type=float, default=0.5)
     ap.add_argument("--opd-weight", type=float, default=0.1)
+    ap.add_argument("--ext-teacher-weight", type=float, default=0.0)
     args = ap.parse_args()
     if args.smoke:
         run_smoke()
@@ -174,9 +179,12 @@ def main() -> None:
         i = (step * args.bs) % max(1, n - args.bs)
         b = torch.from_numpy(np.array(arr[i * stride : (i + args.bs) * stride], dtype=np.int64).reshape(args.bs, stride)).to(device)
         opt.zero_grad()
-        ce_p1 = m.forward_loss(b[:, :-1], b[:, 1:], eval_passes=1)
-        ce_p3 = m.forward_loss(b[:, :-1], b[:, 1:], eval_passes=3)
-        loss = ce_p3 + args.p1_weight * ce_p1 + args.opd_weight * (ce_p1 - ce_p3.detach()).abs()
+        l_p1 = forward_logits(m, b[:, :-1], n_passes=1).float()
+        l_p3 = forward_logits(m, b[:, :-1], n_passes=3).float()
+        ce_p3 = F.cross_entropy(l_p3.reshape(-1, cfg.vocab_size), b[:, 1:].reshape(-1), ignore_index=-100)
+        ce_p1 = F.cross_entropy(l_p1.reshape(-1, cfg.vocab_size), b[:, 1:].reshape(-1), ignore_index=-100)
+        kl_p1_p3 = F.kl_div(F.log_softmax(l_p1, dim=-1), F.softmax(l_p3.detach(), dim=-1), reduction="batchmean")
+        loss = ce_p3 + args.p1_weight * ce_p1 + args.opd_weight * kl_p1_p3
         loss.backward()
         torch.nn.utils.clip_grad_norm_([p for p in m.parameters() if p.requires_grad], 1.0)
         opt.step()

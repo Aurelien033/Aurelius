@@ -58,6 +58,9 @@ def run_smoke() -> None:
     assert grpo_group_advantages([1.0, 1.0, 1.0, 1.0]) is None
     adv = grpo_group_advantages([1.0, 0.0, 1.0, 0.0])
     assert adv is not None and abs(sum(adv)) < 1e-5
+    import random
+    svs_ep = mutate_svs_episode({"task_id": "t0", "family": "math_boxed", "prompt": "x", "gold_answer": "1"}, random.Random(7))
+    assert svs_ep["family"] == "math_boxed" and "\\boxed" in svs_ep["prompt"]
 
     torch.manual_seed(0)
     cfg = ModelConfig(
@@ -118,12 +121,29 @@ def _decode_text(ids: list[int], tok=None) -> str:
     return bytes([max(0, min(255, i - 2)) for i in ids if i >= 2]).decode("utf-8", errors="replace")
 
 
-def score_episode(family: str, completion: str, gold: str) -> float:
+def score_episode(family: str, completion: str, gold: str, spec: dict | None = None) -> float:
+    if spec is not None and family in ("deduction", "abduction", "induction"):
+        from azr_selfplay_loop import verify_episode
+        return 1.0 if verify_episode(family, spec, completion) else 0.0
     if family == "math_boxed":
         return verify_exact_math(completion, gold)
     if family == "induction":
         return verify_python_syntax(completion)
     return 1.0 if gold.strip() and gold.strip() in completion else 0.0
+
+
+def mutate_svs_episode(ep: dict, rng) -> dict:
+    """Self-Play Variational Synthesis: generate a sibling episode for edge-of-competence items."""
+    fam = ep.get("family", "math_boxed")
+    if fam == "math_boxed":
+        a, b = rng.randint(12, 99), rng.randint(12, 99)
+        return {
+            "task_id": f"{ep.get('task_id', 'svs')}_m{rng.randint(100, 999)}",
+            "family": "math_boxed",
+            "prompt": f"Compute {a} * {b} and wrap final answer in \\boxed{{...}}.",
+            "gold_answer": str(a * b),
+        }
+    return dict(ep, task_id=f"{ep.get('task_id', 'svs')}_m{rng.randint(100, 999)}")
 
 
 def run_rlvr_loop(args) -> dict:
@@ -155,7 +175,9 @@ def run_rlvr_loop(args) -> dict:
     opt = torch.optim.AdamW([p for p in m.parameters() if p.requires_grad], lr=args.lr)
 
     tok = None if args.tiny_demo else _load_tokenizer(args.tokenizer)
-    updated_steps, skipped_zero_var = 0, 0
+    import random
+    svs_rng = random.Random(42)
+    updated_steps, skipped_zero_var, svs_added = 0, 0, 0
     last_loss = 0.0
     for step in range(args.steps):
         ep = episodes[step % len(episodes)]
@@ -174,7 +196,12 @@ def run_rlvr_loop(args) -> dict:
                     seq = torch.cat([seq, nxt], dim=1)
                 comp_ids = seq[0, len(p_ids) :].tolist()
                 rollouts.append(seq)
-                rewards.append(score_episode(ep["family"], _decode_text(comp_ids, tok=tok), ep.get("gold_answer", "")))
+                rewards.append(score_episode(ep["family"], _decode_text(comp_ids, tok=tok), ep.get("gold_answer", ""), spec=ep.get("spec")))
+
+        mean_r = sum(rewards) / max(1, len(rewards))
+        if 0.0 < mean_r < 1.0:
+            episodes.append(mutate_svs_episode(ep, svs_rng))
+            svs_added += 1
 
         adv = grpo_group_advantages(rewards)
         if adv is None:
@@ -223,7 +250,7 @@ def main() -> None:
     ap.add_argument("--out-adapter", type=Path, default=Path("runs/stage3_rlvr/adapter_r1.safetensors"))
     ap.add_argument("--lora-rank", type=int, default=1)
     ap.add_argument("--expert-rank", type=int, default=1)
-    ap.add_argument("--group-size", type=int, default=4)
+    ap.add_argument("--group-size", type=int, default=8)
     ap.add_argument("--max-new-tokens", type=int, default=24)
     ap.add_argument("--steps", type=int, default=20)
     ap.add_argument("--lr", type=float, default=3e-3)
