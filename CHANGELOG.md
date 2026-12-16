@@ -21,6 +21,8 @@ All notable changes to Aurelius are documented in this file.
 - **Kaggle Isolated v2 & Anchored Self-OPD Winners + SWA**:
   - Added [kaggle_isolated_v2_20261215.json](docs/reports/kaggle_isolated_v2_20261215.json) (`ssbr_only` `p2=6.9245, cond=288.0`; `eed_wd_only` `p2=6.9227`; `co_cpar_rmsnorm` finite but rejected at `6.9428`) and [kaggle_selfopd_anchored_20261215.json](docs/reports/kaggle_selfopd_anchored_20261215.json) (`anchored_opd_r16` `p1=1.1804, p3=1.1396`; `r=1` `p1=1.1967, p3=1.1492`).
   - Added `aurelius_zero/average_ckpts_swa.py` (`SWA_SELF_TEST: PASS`).
+- **Stage-1→2 Gate & Stage-3A/3B Turnkey Trainers**:
+  - Added `aurelius_zero/run_stage1_to_stage2_gate.sh` (SWA merge, `eval_ladder.py`, `--act-ckpt-every {1,2,3}` canary, fail-closed live-PID guard), `aurelius_zero/train_stage3_opd.py` (`STAGE3_OPD_SMOKE: PASS`, `zero_shock_diff=0.0`), and `aurelius_zero/train_stage3_rlvr.py` (`STAGE3_RLVR_SMOKE: PASS`, rank-1 GRPO + `AUR-VER-02`).
 
 ## 2026-12-13
 
