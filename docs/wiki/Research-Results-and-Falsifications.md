@@ -44,3 +44,4 @@ Aurelius publishes both confirmed wins and falsifications/nulls.
 - `eval_ckpt_025000.json`: `val_loss_p2 = 3.6975` (`val_ppl_p2 = 40.34`, improved from `3.7205` at step `22,000`).
 
 - `kaggle_spec_rlvr_a2_20261216.json`: `BENCH_CUDA_PASS: true`, `lossless_parity: true`, `spec_p1_p3 = 11.42 tok/s` vs `greedy_p3 = 7.41 tok/s` (**`1.541×` CUDA speedup** at `accept_rate=0.8621`), `STAGE3_RLVR_REAL_LOOP_PASS: true` on CUDA (`rank=1, wrapped_layers=68`).
+- `kaggle_stage2_lr_sweep_a1_20261216.json`: `muon_lr=0.015` **swept all 4 passes** (`p1=7.1740, p2=7.1364, p3=7.1437, p4=7.1671`), beating `0.012` (`p2=7.2160`) and `0.020` (`p2=7.1994`) — `--lr-muon 0.015` confirmed locked in `run_stage2_1b_leg.sh`.

@@ -1,0 +1,29 @@
+{
+  "experiment": "stage2_muon_lr_sweep_a1",
+  "arms": [
+    {
+      "muon_lr": 0.012,
+      "elapsed_s": 1298.1,
+      "val_loss_p1": 7.2354,
+      "val_loss_p2": 7.216,
+      "val_loss_p3": 7.2424,
+      "val_loss_p4": 7.2803
+    },
+    {
+      "muon_lr": 0.015,
+      "elapsed_s": 1295.79,
+      "val_loss_p1": 7.174,
+      "val_loss_p2": 7.1364,
+      "val_loss_p3": 7.1437,
+      "val_loss_p4": 7.1671
+    },
+    {
+      "muon_lr": 0.02,
+      "elapsed_s": 1294.82,
+      "val_loss_p1": 7.2174,
+      "val_loss_p2": 7.1994,
+      "val_loss_p3": 7.1995,
+      "val_loss_p4": 7.2053
+    }
+  ]
+}
