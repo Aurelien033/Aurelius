@@ -42,3 +42,5 @@ Aurelius publishes both confirmed wins and falsifications/nulls.
 - `kaggle_stage2_combo_a1_20261216.json`: `full_locked_stage2_combo` (`SS-ASTE + ZS-SGDA + GDN-Gate-Thermostat 1e-3 + NorMuon + SSBR + EED-WD`) **crushed** `champ_plus_ss_aste` across all 4 passes (`p1=6.9750 vs 7.0416`, `p2=6.9432 vs 7.0210`, `p3=6.9524 vs 7.0207`, `p4=6.9743 vs 7.0316`, `dead_routed_frac=0.0`).
 - `kaggle_stage3_cuda_a2_20261216.json`: `STAGE3_CUDA_BATTLE_PASS: true` (`r=16` & `r=1` OPD zero-shock `0.0`, `0.78 GB` peak VRAM, `azr_smoke` 4/4 PASS, `rlvr_r1` `0.565 GB` peak VRAM).
 - `eval_ckpt_025000.json`: `val_loss_p2 = 3.6975` (`val_ppl_p2 = 40.34`, improved from `3.7205` at step `22,000`).
+
+- `kaggle_spec_rlvr_a2_20261216.json`: `BENCH_CUDA_PASS: true`, `lossless_parity: true`, `spec_p1_p3 = 11.42 tok/s` vs `greedy_p3 = 7.41 tok/s` (**`1.541×` CUDA speedup** at `accept_rate=0.8621`), `STAGE3_RLVR_REAL_LOOP_PASS: true` on CUDA (`rank=1, wrapped_layers=68`).

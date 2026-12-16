@@ -1,0 +1,36 @@
+{
+  "spec_bench": {
+    "BENCH_CUDA_PASS": true,
+    "lossless_parity": true,
+    "greedy_p3": {
+      "tok_per_s": 7.41,
+      "elapsed_s": 4.3214,
+      "calls": 32
+    },
+    "spec_p1_p3": {
+      "tok_per_s": 11.42,
+      "elapsed_s": 2.8024,
+      "accepted_draft_tokens": 25,
+      "total_draft_tokens": 29,
+      "accept_rate": 0.8621,
+      "draft_calls": 29,
+      "verify_calls": 8
+    },
+    "taps": {
+      "tok_per_s": 5.51,
+      "p1_exit_frac": 0.0,
+      "avg_passes": 3.0
+    }
+  },
+  "rlvr_cuda": {
+    "STAGE3_RLVR_REAL_LOOP_PASS": true,
+    "device": "cuda",
+    "rank": 1,
+    "wrapped_layers": 68,
+    "steps_requested": 10,
+    "updated_steps": 0,
+    "skipped_zero_var": 10,
+    "last_loss": 0.0,
+    "adapter_keys": 136
+  }
+}
