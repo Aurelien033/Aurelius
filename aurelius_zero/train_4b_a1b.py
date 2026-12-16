@@ -129,6 +129,10 @@ class ModelConfig:
     router_z_loss: float = 0.0
     co_cpar: bool = False
     co_cpar_rank: int = 64
+    router_ss_aste: bool = False
+    gdn_data_phase: bool = False
+    loop_snrl: bool = False
+    gdn_gate_thermostat: float = 0.0
 
 
 PRESETS = {
@@ -389,6 +393,8 @@ class ChunkGDN(nn.Module):
         self.gdn_horizon_reg = float(cfg.gdn_horizon_reg)
         self.gdn_multi_horizon_reg = float(cfg.gdn_multi_horizon_reg)
         self.gdn_horizon_max = float(cfg.gdn_horizon_max)
+        self.gdn_data_phase = bool(cfg.gdn_data_phase)
+        self.gdn_gate_thermostat = float(cfg.gdn_gate_thermostat)
         if self.kda_neg_eigval:
             self.kda_neg_gate = nn.Parameter(torch.zeros(cfg.n_heads))
         self.gdn_swa_window = int(cfg.gdn_swa_window)
@@ -414,6 +420,10 @@ class ChunkGDN(nn.Module):
         self.b_proj = nn.Linear(cfg.d, cfg.n_heads, bias=True)
         self.o_proj = nn.Linear(cfg.d, cfg.d, bias=False)
         self.gn = RMSNorm(self.hd)
+        if self.gdn_data_phase:
+            self.phase_down = nn.Linear(cfg.d, 32, bias=False)
+            self.phase_up = nn.Linear(32, self.nh * (self.hd // 2), bias=False)
+            nn.init.zeros_(self.phase_up.weight)
         if self.gdn_conv:
             self.conv_q = nn.Conv1d(cfg.d, cfg.d, kernel_size=4, groups=cfg.d, bias=False)
             self.conv_k = nn.Conv1d(cfg.d, cfg.d, kernel_size=4, groups=cfg.d, bias=False)
@@ -448,6 +458,26 @@ class ChunkGDN(nn.Module):
             return y
         return conv(F.pad(x_btd.transpose(1, 2), (3, 0))).transpose(1, 2)
 
+    def _apply_data_phase(self, q: torch.Tensor, k: torch.Tensor, x: torch.Tensor, doc_ids: torch.Tensor | None = None):
+        B, T, _ = x.shape
+        theta = math.pi * torch.tanh(self.phase_up(F.silu(self.phase_down(x))).float()).view(B, T, self.nh, self.hd // 2)
+        phi = torch.cumsum(theta, dim=1)
+        if doc_ids is not None and T > 1:
+            seg_start = F.pad((doc_ids[:, 1:] != doc_ids[:, :-1]), (1, 0), value=True)
+            idx = torch.arange(T, device=x.device).unsqueeze(0).expand(B, T)
+            last_start = torch.cummax(torch.where(seg_start, idx, 0), dim=1).values
+            base_phi = torch.gather(phi, 1, last_start.unsqueeze(-1).unsqueeze(-1).expand(B, T, self.nh, self.hd // 2))
+            phi = phi - base_phi
+        c, s = torch.cos(phi), torch.sin(phi)
+        def _rot(t: torch.Tensor) -> torch.Tensor:
+            tf = t.float()
+            e, o = tf[..., 0::2], tf[..., 1::2]
+            out = torch.empty_like(tf)
+            out[..., 0::2] = e * c - o * s
+            out[..., 1::2] = e * s + o * c
+            return out.to(t.dtype)
+        return _rot(q), _rot(k)
+
     def forward(self, x, cu_seqlens=None, doc_ids=None, pos_ids=None):
         B, T, D = x.shape
         q_lin, k_lin, v_lin = self.q_proj(x), self.k_proj(x), self.v_proj(x)
@@ -463,12 +493,15 @@ class ChunkGDN(nn.Module):
             if self.use_kdam or self.gdn2_decoupled:
                 q = F.normalize(q.float(), dim=-1, eps=1e-6).to(x.dtype)
                 k = F.normalize(k.float(), dim=-1, eps=1e-6).to(x.dtype)
+            if self.gdn_data_phase:
+                q, k = self._apply_data_phase(q, k, x, doc_ids=doc_ids)
             if self.use_kdam:
                 q = (q * (2.0 * torch.sigmoid(self.q_up(F.silu(self.q_down(x))))).view(B, T, self.nh, self.hd)).contiguous()
                 v = (v * (2.0 * torch.sigmoid(self.w_up(F.silu(self.w_down(x))))).view(B, T, self.nh, self.hd)).contiguous()
             a_raw = self.a_proj(x).float()
             g = (-F.softplus(a_raw)).contiguous()
-            beta = torch.sigmoid(self.b_proj(x).float()).contiguous()
+            b_raw = self.b_proj(x).float()
+            beta = torch.sigmoid(b_raw).contiguous()
             if self.kda_neg_eigval:
                 beta = (beta * (1.0 + torch.tanh(self.kda_neg_gate).float()).view(1, 1, self.nh)).contiguous()
             if self.gdn2_decoupled:
@@ -527,6 +560,8 @@ class ChunkGDN(nn.Module):
                 if self.gdn_multi_horizon_reg > 0.0:
                     target_g = torch.linspace(math.log(0.50), math.log(self.gdn_horizon_max), self.nh, device=g.device, dtype=torch.float32)
                     hor_aux = hor_aux + self.gdn_multi_horizon_reg * (g_head_mean - target_g).pow(2).mean()
+            if self.training and self.gdn_gate_thermostat > 0.0:
+                hor_aux = hor_aux + self.gdn_gate_thermostat * (F.relu(a_raw.abs() - 6.0).pow(2).mean() + F.relu(b_raw.abs() - 6.0).pow(2).mean())
             return out_y, hor_aux
 
         q = F.normalize(q_lin.view(B, T, self.nh, self.hd).transpose(1, 2).float(), dim=-1, eps=1e-6)
@@ -536,8 +571,10 @@ class ChunkGDN(nn.Module):
         if self.use_kdam:
             v = v * (2.0 * torch.sigmoid(self.w_up(F.silu(self.w_down(x))).float())).view(B, T, self.nh, self.hd).transpose(1, 2)
             q = q * (2.0 * torch.sigmoid(self.q_up(F.silu(self.q_down(x))).float())).view(B, T, self.nh, self.hd).transpose(1, 2)
-        g = -F.softplus(self.a_proj(x).float()).transpose(1, 2)
-        beta = torch.sigmoid(self.b_proj(x).float()).transpose(1, 2)
+        a_raw = self.a_proj(x).float()
+        b_raw = self.b_proj(x).float()
+        g = -F.softplus(a_raw).transpose(1, 2)
+        beta = torch.sigmoid(b_raw).transpose(1, 2)
         if self.kda_neg_eigval:
             beta = beta * (1.0 + torch.tanh(self.kda_neg_gate).float()).view(1, self.nh, 1)
         if self.gdn2_decoupled:
@@ -645,6 +682,7 @@ class AuxFreeSparseMoE(nn.Module):
         if self.n_extra > 0:
             assert cfg.top_k == 1, f"Hierarchical split requires top_k=1, got {cfg.top_k}"
         self.topk1_ste = cfg.topk1_ste
+        self.router_ss_aste = bool(cfg.router_ss_aste)
         self.freeze_parent_router = cfg.freeze_parent_router
         self.skip_expert_tau = float(cfg.skip_expert_tau)
         self.moe_dynamic_top_p = float(cfg.moe_dynamic_top_p)
@@ -702,11 +740,20 @@ class AuxFreeSparseMoE(nn.Module):
             self._last_z_loss = self.router_z_loss * logits.logsumexp(dim=-1).pow(2).mean()
         else:
             self._last_z_loss = None
-        probs = F.softmax(logits, dim=-1)
+        if self.router_ss_aste:
+            logits_c = 10.0 * torch.tanh(logits / 10.0)
+            probs = torch.sigmoid(logits_c)
+        else:
+            probs = F.softmax(logits, dim=-1)
         _, parent_idx = torch.topk(probs + self.router_bias[p_idx].unsqueeze(0), self.top_k, dim=-1)
         topk_w = torch.gather(probs, -1, parent_idx)
         raw_prob = topk_w
-        if self.top_k == 1 and self.topk1_ste:
+        if self.router_ss_aste:
+            if self.top_k == 1:
+                topk_w = (1.0 + (topk_w - topk_w.detach())).to(x.dtype)
+            else:
+                topk_w = (topk_w / topk_w.sum(dim=-1, keepdim=True).clamp(min=1e-6)).to(x.dtype)
+        elif self.top_k == 1 and self.topk1_ste:
             topk_w = (topk_w / topk_w.detach().clamp(min=1e-6)).to(x.dtype)
         else:
             topk_w = (topk_w / (topk_w.sum(dim=-1, keepdim=True) + 1e-6)).to(x.dtype)
@@ -1108,6 +1155,10 @@ class AureliusZeroLM(nn.Module):
         if cfg.co_cpar and cfg.loop_core > 0:
             self.co_cpar_origin_gate = nn.Parameter(torch.zeros(1))
             self.co_cpar_ctrls = nn.ModuleList([CrossPassAttnResCtrl(cfg.d, cfg.co_cpar_rank) for _ in range(cfg.loop_core)])
+        if cfg.loop_snrl and cfg.loop_core > 0:
+            self.snrl_gamma_vel = nn.Parameter(torch.zeros(1))
+            self.snrl_gamma_orth = nn.Parameter(torch.zeros(1))
+            self.snrl_logit_mu = nn.Parameter(torch.zeros(1))
         if cfg.cp_dves or cfg.stream_attnres_only:
             self.w_attnres = nn.Parameter(torch.zeros(cfg.d))
             self.eta_attnres = nn.Parameter(torch.zeros(1))
@@ -1124,7 +1175,7 @@ class AureliusZeroLM(nn.Module):
         for name, m in self.named_modules():
             if isinstance(m, nn.Embedding):
                 nn.init.normal_(m.weight, 0.0, 0.02)
-            elif isinstance(m, nn.Linear) and not name.endswith(("w_up", "q_up", "halt_head", "o_gate", "sh_gate", "gdn2_erase", "gdn2_write", "engram_gate", "engram_out", "g_kda_up", "mhc_pre", "mhc_post", "mhc_log_h", "thought_proj", "ws_out", "ws_surp_proj", "co_cpar_out", "dyn_k2_gate")):
+            elif isinstance(m, nn.Linear) and not name.endswith(("w_up", "q_up", "halt_head", "o_gate", "sh_gate", "gdn2_erase", "gdn2_write", "engram_gate", "engram_out", "g_kda_up", "mhc_pre", "mhc_post", "mhc_log_h", "thought_proj", "ws_out", "ws_surp_proj", "co_cpar_out", "phase_up", "dyn_k2_gate")):
                 nn.init.normal_(m.weight, 0.0, res_std if name.endswith(("o", "o_proj", "sw2")) else 0.02)
             elif isinstance(m, BatchedExperts):
                 nn.init.normal_(m.w1, 0.0, 0.02); nn.init.normal_(m.w3, 0.0, 0.02); nn.init.normal_(m.w2, 0.0, res_std)
@@ -1184,6 +1235,8 @@ class AureliusZeroLM(nn.Module):
         h_prelude_out = None
         prev_core_states = None
         cur_core_states = []
+        h_snrl_start = None
+        snrl_vel = None
         ws_state = self.ws_init.expand(h.shape[0], -1, -1).to(h.dtype) if self.cfg.workspace_slots > 0 else None
         for step_bi, (bi, p_idx) in enumerate(exec_plan):
             if self.cfg.co_cpar and self.cfg.loop_core > 0 and p_idx >= 1:
@@ -1200,6 +1253,8 @@ class AureliusZeroLM(nn.Module):
                         h = h + cpar_delta
             if self.cfg.loop_h0_anchor and p_idx >= 1 and bi == self.cfg.loop_prelude:
                 h = h + torch.tanh(self.h0_anchor_gate).to(h.dtype) * h0_anchor
+            if self.cfg.loop_snrl and self.cfg.loop_core > 0 and bi == self.cfg.loop_prelude:
+                h_snrl_start = h[:, :, 0, :] if self.cfg.use_xhc else h
             if (self.cfg.loop_token_recycle_gate or self.cfg.ws_surprisal_gate) and bi == self.cfg.loop_prelude:
                 h_prev_core = h
             if self.cfg.loop_damping_beta < 1.0 and p_idx >= 1 and bi == self.cfg.loop_prelude:
@@ -1263,6 +1318,29 @@ class AureliusZeroLM(nn.Module):
             if step_bi == p1_end_step:
                 p1_h = h[:, :, 0, :] if self.cfg.use_xhc else h
             if self.cfg.loop_core > 0 and bi == (self.cfg.loop_prelude + self.cfg.loop_core - 1):
+                if self.cfg.loop_snrl and h_snrl_start is not None:
+                    hs_cur = h[:, :, 0, :] if self.cfg.use_xhc else h
+                    delta_p = hs_cur - h_snrl_start
+                    if p_idx == 0:
+                        snrl_vel = delta_p
+                    elif snrl_vel is not None:
+                        v_prev = snrl_vel.detach()
+                        cos_al = F.cosine_similarity(delta_p.float(), v_prev.float(), dim=-1, eps=1e-6).unsqueeze(-1)
+                        restart = F.relu(cos_al)
+                        mu = torch.sigmoid(self.snrl_logit_mu.float())
+                        d_norm = delta_p.float().norm(dim=-1, keepdim=True).detach()
+                        v_norm = v_prev.float().norm(dim=-1, keepdim=True).clamp(min=1e-6)
+                        vel_push = torch.tanh(self.snrl_gamma_vel.float()) * mu * restart * (d_norm / v_norm) * v_prev.float()
+                        v_hat = v_prev.float() / v_norm
+                        par_comp = (delta_p.float() * v_hat).sum(dim=-1, keepdim=True) * v_hat
+                        orth_corr = -torch.tanh(self.snrl_gamma_orth.float()) * par_comp
+                        corr = (vel_push + orth_corr).to(h.dtype)
+                        if self.cfg.use_xhc:
+                            h = h.clone()
+                            h[:, :, 0, :] = h[:, :, 0, :] + corr
+                        else:
+                            h = h + corr
+                        snrl_vel = (mu * restart * v_prev.float() + delta_p.float()).to(h.dtype)
                 pass_h_list.append(h[:, :, 0, :] if self.cfg.use_xhc else h)
             if self.cfg.co_cpar and self.cfg.loop_core > 0 and self.cfg.loop_prelude <= bi < self.cfg.loop_prelude + self.cfg.loop_core:
                 cur_core_states.append(h[:, :, 0, :] if self.cfg.use_xhc else h)
@@ -1802,7 +1880,7 @@ _OPTIN_KEY_TOKENS = (
     "w_attnres", "eta_attnres", "beta_v", "alpha_diff", "u_proj", "kappa_surp",
     "psi_esc", "alpha_lat", "halt_head", "mtp_proj", "mtp_norm",
     "engram", "gdn2_erase", "gdn2_write", "o_gate", "sh_gate", "w_down", "w_up", "q_down", "q_up", "conv_q", "conv_k", "conv_v", "sinks",
-    "g_kda_", "mhc_", "dyn_k2_gate", "swa_", "pass_mlp_gain", "h0_anchor_gate", "recycle_", "ws_", "thought_proj", "co_cpar", "kda_neg_gate", "dyn_p_thresh",
+    "g_kda_", "mhc_", "dyn_k2_gate", "swa_", "pass_mlp_gain", "h0_anchor_gate", "recycle_", "ws_", "thought_proj", "co_cpar", "phase_", "snrl_", "kda_neg_gate", "dyn_p_thresh",
 )
 
 
@@ -2240,6 +2318,10 @@ def main():
     ap.add_argument("--ssbr-eta", type=float, default=0.0)
     ap.add_argument("--ssbr-every", type=int, default=10)
     ap.add_argument("--expert-equinorm-wd", type=float, default=0.0)
+    ap.add_argument("--router-ss-aste", action="store_true")
+    ap.add_argument("--gdn-data-phase", action="store_true")
+    ap.add_argument("--loop-snrl", action="store_true")
+    ap.add_argument("--gdn-gate-thermostat", type=float, default=0.0)
     ap.add_argument("--qk-clip", type=float, default=0.0)
     ap.add_argument("--act-ckpt-every", type=int, default=1)
     ap.add_argument("--wsd-decay-frac", type=float, default=0.15)
@@ -2432,6 +2514,10 @@ def main():
     cfg.router_z_loss = float(args.router_z_loss)
     cfg.co_cpar = bool(args.co_cpar)
     cfg.co_cpar_rank = int(args.co_cpar_rank)
+    cfg.router_ss_aste = bool(args.router_ss_aste)
+    cfg.gdn_data_phase = bool(args.gdn_data_phase)
+    cfg.loop_snrl = bool(args.loop_snrl)
+    cfg.gdn_gate_thermostat = float(args.gdn_gate_thermostat)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     manifest_bytes = (Path(args.shards_dir) / "manifest.json").read_bytes()
     manifest = json.loads(manifest_bytes)

@@ -1,0 +1,31 @@
+{
+  "ckpt": "ckpt_step_024000",
+  "date": "2026-12-15",
+  "router_deadlock": {
+    "mean_dead_routed_tok_frac": 0.901,
+    "max_abs_logit": 71.6,
+    "root_cause": "softmax(logits) saturates at 1.0 on favorite expert; aux-free bias forces selection of 1e-20 prob experts; topk1_ste clamp(1e-6) still yields 1e-14"
+  },
+  "gdn_gate_saturation": {
+    "blocks_1_2_alpha_med": 1.0,
+    "other_13_gdn_blocks_alpha_med": 0.0
+  },
+  "attention_heads": {
+    "sink0_mass_range": [0.0137, 0.0293],
+    "entropy_range": [3.345, 4.395],
+    "max_abs_qk_score": 10.6
+  },
+  "loop_trajectory": {
+    "cos_delta_p1_p2": 0.6709,
+    "norm_delta_p1": 366762.5,
+    "norm_delta_p2": 640364.4,
+    "norm_ratio": 1.746
+  },
+  "stock_k1_to_k4_val_slice": {"1": 4.8833, "2": 4.2735, "3": 4.4052, "4": 4.6588},
+  "power_law_fit_240pts": {
+    "L_inf": 1.740,
+    "B": 0.5167,
+    "beta": 0.4415,
+    "rmse": 0.05446
+  }
+}

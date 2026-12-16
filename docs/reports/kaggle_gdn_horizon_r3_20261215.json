@@ -1,0 +1,11 @@
+{
+  "experiment": "gdn_horizon_recall_pilot",
+  "kernel": "aurelius32/aurelius-pilot-gdn-horizon-recall-20261215",
+  "date": "2026-12-15",
+  "arms": [
+    {"arm": "gdn_default", "val_loss_p2": 1.1201, "recall_d16": 0.0, "recall_d64": 0.0, "recall_d128": 0.0},
+    {"arm": "gdn_multi_horizon", "val_loss_p2": 1.1201, "recall_d16": 0.0, "recall_d64": 0.0, "recall_d128": 0.0},
+    {"arm": "gdn_kda_neg_eigval", "val_loss_p2": 1.1322, "recall_d16": 0.0, "recall_d64": 0.0, "recall_d128": 0.0},
+    {"arm": "arm3_swa3", "val_loss_p2": 1.0778, "recall_d16": 0.0, "recall_d64": 0.0, "recall_d128": 0.0}
+  ]
+}

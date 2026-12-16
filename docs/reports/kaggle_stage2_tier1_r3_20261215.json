@@ -1,0 +1,11 @@
+{
+  "experiment": "stage2_tier1_ablation",
+  "kernel": "christienantonio/aurelius-pilot-stage2-tier1-ablation-20261215",
+  "date": "2026-12-15",
+  "arms": [
+    {"arm": "ssbr_plus_eed", "val_loss_p1": 6.9851, "val_loss_p2": 6.9352, "val_loss_p3": 6.9399, "val_loss_p4": 6.9608, "core_mean_cond": 2104.48, "moe_norm_cv": 0.0089, "elapsed_s": 1689.48},
+    {"arm": "plus_normuon", "val_loss_p1": 6.9735, "val_loss_p2": 6.9283, "val_loss_p3": 6.9258, "val_loss_p4": 6.9355, "core_mean_cond": 849.47, "moe_norm_cv": 0.0051, "elapsed_s": 1690.42},
+    {"arm": "plus_ouro_mono", "val_loss_p1": 6.9628, "val_loss_p2": 6.9385, "val_loss_p3": 6.9479, "val_loss_p4": 6.9674, "core_mean_cond": 511.62, "moe_norm_cv": 0.0069, "elapsed_s": 1696.02},
+    {"arm": "plus_xhc_zloss", "val_loss_p1": 6.9748, "val_loss_p2": 6.9393, "val_loss_p3": 6.9451, "val_loss_p4": 6.9625, "core_mean_cond": 743.02, "moe_norm_cv": 0.0083, "elapsed_s": 1690.99}
+  ]
+}
