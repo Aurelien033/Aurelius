@@ -23,11 +23,37 @@ TOTAL_STEPS=122072
 
 RECEIPT="/home/aurelien033/aurelius_zero/gb10_prelaunch_gate_receipt.json"
 RUN_DIR="/home/aurelien033/aurelius_zero/runs/stage2_v2_10b_loop2_xhc"
-if [ -f "/home/aurelien033/aurelius_zero/runs/stage1_merged_3b/model.safetensors" ]; then
-  INIT_ST="/home/aurelien033/aurelius_zero/runs/stage1_merged_3b/model.safetensors"
-else
-  INIT_ST="/home/aurelien033/aurelius_zero/runs/stage1_option_a_loop2_xhc/ckpt_final/model.safetensors"
-fi
+INIT_ST=$(/home/aurelien033/.venvs/q35/bin/python -c "
+import json
+from pathlib import Path
+hr = Path('/home/aurelien033/aurelius_zero/gb10_stage1_handoff_receipt.json')
+if hr.exists():
+    sel = json.loads(hr.read_text()).get('selected_init_safetensors', '')
+    if sel and Path(sel).is_file():
+        print(sel)
+        raise SystemExit(0)
+for p in (
+    '/home/aurelien033/aurelius_zero/runs/stage1_swa_2b/model.safetensors',
+    '/home/aurelien033/aurelius_zero/runs/stage1_merged_3b/model.safetensors',
+    '/home/aurelien033/aurelius_zero/runs/stage1_option_a_loop2_xhc/ckpt_final/model.safetensors',
+):
+    if Path(p).is_file():
+        print(p)
+        raise SystemExit(0)
+print('/home/aurelien033/aurelius_zero/runs/stage1_option_a_loop2_xhc/ckpt_final/model.safetensors')
+")
+STAGE2_ACT_CKPT_EVERY="${STAGE2_ACT_CKPT_EVERY:-$(/home/aurelien033/.venvs/q35/bin/python -c "
+import json
+from pathlib import Path
+p = Path('/home/aurelien033/aurelius_zero/gb10_actckpt_canary_receipt.json')
+if p.exists():
+    v = int(json.loads(p.read_text()).get('recommended_act_ckpt_every', 1))
+    if 1 <= v <= 4:
+        print(v)
+        raise SystemExit(0)
+print(1)
+")}"
+[[ "$STAGE2_ACT_CKPT_EVERY" =~ ^[1-4]$ ]] || { echo "Expected STAGE2_ACT_CKPT_EVERY in 1..4" >&2; exit 2; }
 STAGE2_GDN_HMAX=0.995
 if [ "$LEG_NUM" -ge 5 ]; then
   STAGE2_GDN_HMAX=0.999
@@ -91,6 +117,7 @@ fi
 echo "[stage2-leg${LEG_NUM}] Target=${TARGET_STEPS}/${TOTAL_STEPS} flags: $FLAGS $RESUME_OR_INIT"
 if [ "${STAGE2_DRY_RUN_MEM_GATE:-0}" = "1" ] || [[ " $* " == *" --dry-run-mem-gate "* ]]; then
   echo "[stage2-dry-run] SHARDS_DIR=$SHARDS_DIR"
+  echo "[stage2-dry-run] INIT_ST=$INIT_ST ACT_CKPT_EVERY=$STAGE2_ACT_CKPT_EVERY"
   echo "[stage2-dry-run] FLAGS=$FLAGS --micro-bs 8 --grad-accum 4 --adam-master selective"
   /home/aurelien033/.venvs/q35/bin/python -c "import fla; print('[stage2-dry-run] fla=', fla.__version__)"
   exit 0
@@ -117,7 +144,7 @@ exec /home/aurelien033/.venvs/q35/bin/python -I -u /home/aurelien033/aurelius_ze
   --gqa-log-scaling-n-floor 2048 \
   --manifold-muon-core-cap 12.0 \
   --manifold-muon-retract-rate 0.05 \
-  --act-ckpt-every 1 \
+  --act-ckpt-every "$STAGE2_ACT_CKPT_EVERY" \
   --attn-head-gate \
   --shared-token-gate \
   --gate-lr-mult 10.0 \
