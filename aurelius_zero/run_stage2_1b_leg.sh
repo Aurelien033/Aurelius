@@ -6,17 +6,30 @@ LEG_NUM="${1:?Usage: run_stage2_1b_leg.sh <1..8>}"
 TARGET_STEPS=$(( LEG_NUM * 15259 ))
 STAGE2_SEQ_LEN=2048
 STAGE2_MBS=8
+STAGE2_GACC=4
 if [ "$LEG_NUM" -ge 5 ] && [ "$LEG_NUM" -le 6 ]; then
   STAGE2_SEQ_LEN=4096
   STAGE2_MBS=4
+  STAGE2_GACC=4
 elif [ "$LEG_NUM" -ge 7 ]; then
   STAGE2_SEQ_LEN=8192
   STAGE2_MBS=2
+  STAGE2_GACC=4
 fi
+STAGE2_PROFILE="${STAGE2_PROFILE:-full}"
 V2_FLAGS=""
 if [ "${STAGE2_V2_UPCYCLE:-1}" = "1" ]; then
-  V2_FLAGS="--kda-channel-decay --xhc-dynamic-mhc --moe-dynamic-top-p 0.45 --moe-target-avg-k 1.15 --loop-stochastic-k --loop-max-passes 3 --loop-mmla-rho2 1576.0 --gdn-horizon-reg 1e-4 --gdn-multi-horizon-reg 1e-3 --loop-h0-anchor --workspace-slots 8 --moe-thought-router --gdn-swa-window 256 --mlp-pass-adapter --loop-token-recycle-gate --polar-express --normuon --ouro-halt-weight 0.02 --loop-mono-weight 0.05 --ws-surprisal-gate --xhc-orth-weight 1e-3 --router-z-loss 1e-3 --ssbr-eta 2e-3 --ssbr-every 10 --expert-equinorm-wd 0.05 --router-ss-aste --attn-diff-gate --gdn-gate-thermostat 1e-3"
+  if [ "$STAGE2_PROFILE" = "lean" ]; then
+    V2_FLAGS="--normuon --polar-express --ssbr-eta 2e-3 --ssbr-every 10 --expert-equinorm-wd 0.05 --router-ss-aste --attn-diff-gate --gdn-gate-thermostat 1e-3 --router-z-loss 1e-3 --xhc-orth-weight 1e-3"
+    if [ "$STAGE2_SEQ_LEN" -eq 2048 ]; then
+      STAGE2_MBS=16
+      STAGE2_GACC=2
+    fi
+  else
+    V2_FLAGS="--kda-channel-decay --xhc-dynamic-mhc --moe-dynamic-top-p 0.45 --moe-target-avg-k 1.15 --loop-stochastic-k --loop-max-passes 3 --loop-mmla-rho2 1576.0 --gdn-horizon-reg 1e-4 --gdn-multi-horizon-reg 1e-3 --loop-h0-anchor --workspace-slots 8 --moe-thought-router --gdn-swa-window 256 --mlp-pass-adapter --loop-token-recycle-gate --polar-express --normuon --ouro-halt-weight 0.02 --loop-mono-weight 0.05 --ws-surprisal-gate --xhc-orth-weight 1e-3 --router-z-loss 1e-3 --ssbr-eta 2e-3 --ssbr-every 10 --expert-equinorm-wd 0.05 --router-ss-aste --attn-diff-gate --gdn-gate-thermostat 1e-3"
+  fi
 fi
+LIGER_FLAG=$(/home/aurelien033/.venvs/q35/bin/python -c "import importlib.util; print('--liger-ce' if importlib.util.find_spec('liger_kernel') else '')" 2>/dev/null || true)
 
 PREV_STEPS=$(( (LEG_NUM - 1) * 15259 ))
 TOTAL_STEPS=122072
@@ -126,7 +139,8 @@ exec /home/aurelien033/.venvs/q35/bin/python -I -u /home/aurelien033/aurelius_ze
   $FLAGS \
   --seq-len "$STAGE2_SEQ_LEN" \
   --micro-bs "$STAGE2_MBS" \
-  --grad-accum 4 \
+  --grad-accum "$STAGE2_GACC" \
+  $LIGER_FLAG \
   $V2_FLAGS \
   --n-experts 28 \
   --parent-experts 23 \

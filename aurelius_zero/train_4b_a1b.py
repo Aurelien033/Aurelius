@@ -1203,7 +1203,7 @@ class AureliusZeroLM(nn.Module):
             elif isinstance(m, BatchedExperts):
                 nn.init.normal_(m.w1, 0.0, 0.02); nn.init.normal_(m.w3, 0.0, 0.02); nn.init.normal_(m.w2, 0.0, res_std)
 
-    def forward_loss(self, idx, targets, chunk_tokens: int = 512, eval_passes: int | None = None,
+    def forward_loss(self, idx, targets, chunk_tokens: int = 2048, eval_passes: int | None = None,
                      ntp_denom: float | None = None, mtp_denom: float | None = None, aux_scale: float = 1.0):
         pos_ids, attn_mask, cu_seqlens, doc_ids = (
             _build_doc_metadata(idx, self.cfg.eos_id) if self.cfg.doc_mask else (None, None, None, None)
@@ -1427,6 +1427,7 @@ class AureliusZeroLM(nn.Module):
                 ce_loss = LigerFusedLinearCrossEntropyLoss(ignore_index=-100)(self.head.weight, flat_h, flat_t)
             except Exception:
                 use_liger = False
+        fused_aux_kd = False
         if not use_liger:
             if self.training and 0.0 < rho1_k < 1.0:
                 tok_losses = []
@@ -1443,10 +1444,29 @@ class AureliusZeroLM(nn.Module):
                 ce_loss = (v_losses * keep_w).sum() / keep_w.sum().clamp(min=1.0)
             else:
                 ce_sum = flat_h.new_zeros((), dtype=torch.float32)
+                do_aux_kd = bool(self.training and (self.cfg.aux_ce_weight > 0.0 or self.cfg.self_kd_weight > 0.0) and p1_h is not None and n_passes >= 2)
+                p1_flat = self.norm(p1_h).reshape(-1, self.cfg.d) if do_aux_kd else None
+                aux_sum = flat_h.new_zeros((), dtype=torch.float32)
+                kd_sum = flat_h.new_zeros((), dtype=torch.float32)
                 for s in range(0, total, chunk_tokens):
                     e = min(total, s + chunk_tokens)
-                    ce_sum = ce_sum + F.cross_entropy(self.head(flat_h[s:e]).float(), flat_t[s:e], ignore_index=-100, reduction="sum")
+                    l_fin = self.head(flat_h[s:e]).float()
+                    ce_sum = ce_sum + F.cross_entropy(l_fin, flat_t[s:e], ignore_index=-100, reduction="sum")
+                    if do_aux_kd:
+                        l_p1 = self.head(p1_flat[s:e]).float()
+                        if self.cfg.aux_ce_weight > 0.0:
+                            aux_sum = aux_sum + F.cross_entropy(l_p1, flat_t[s:e], ignore_index=-100, reduction="sum")
+                        if self.cfg.self_kd_weight > 0.0:
+                            mask = (flat_t[s:e] != -100).float()
+                            kl_tok = F.kl_div(F.log_softmax(l_p1, dim=-1), F.softmax(l_fin.detach(), dim=-1), reduction="none").sum(dim=-1)
+                            kd_sum = kd_sum + (kl_tok * mask).sum()
                 ce_loss = ce_sum / valid
+                if do_aux_kd:
+                    fused_aux_kd = True
+                    if self.cfg.aux_ce_weight > 0.0:
+                        aux_tot = aux_tot + (self.cfg.aux_ce_weight * (aux_sum / valid)) / max(1e-8, aux_scale)
+                    if self.cfg.self_kd_weight > 0.0:
+                        aux_tot = aux_tot + (self.cfg.self_kd_weight * (kd_sum / valid)) / max(1e-8, aux_scale)
         if self.training and self.cfg.loop_mmla_rho2 > 0.0 and p1_h is not None and p_last_h is not None and n_passes >= 2:
             delta_sq = (p_last_h.float() - p1_h.float()).pow(2).sum(dim=-1).mean()
             rho2_lim = float(self.cfg.loop_mmla_rho2)
@@ -1497,13 +1517,17 @@ class AureliusZeroLM(nn.Module):
                 if mtp_denom is not None
                 else ((mtp_t != -100).sum().to(torch.float32).clamp(min=1.0) if self.cfg.doc_mask else float(mtp_t.numel()))
             )
-            mtp_sum = mtp_h.new_zeros((), dtype=torch.float32)
-            for s in range(0, mtp_h.shape[0], chunk_tokens):
-                e = min(mtp_h.shape[0], s + chunk_tokens)
-                mtp_sum = mtp_sum + F.cross_entropy(self.head(mtp_h[s:e]).float(), mtp_t[s:e], ignore_index=-100, reduction="sum")
-            loss = loss + self.cfg.mtp_weight * (mtp_sum / mtp_valid)
+            if use_liger:
+                from liger_kernel.transformers import LigerFusedLinearCrossEntropyLoss
+                loss = loss + self.cfg.mtp_weight * LigerFusedLinearCrossEntropyLoss(ignore_index=-100)(self.head.weight, mtp_h, mtp_t)
+            else:
+                mtp_sum = mtp_h.new_zeros((), dtype=torch.float32)
+                for s in range(0, mtp_h.shape[0], chunk_tokens):
+                    e = min(mtp_h.shape[0], s + chunk_tokens)
+                    mtp_sum = mtp_sum + F.cross_entropy(self.head(mtp_h[s:e]).float(), mtp_t[s:e], ignore_index=-100, reduction="sum")
+                loss = loss + self.cfg.mtp_weight * (mtp_sum / mtp_valid)
 
-        if self.training and (self.cfg.aux_ce_weight > 0.0 or self.cfg.self_kd_weight > 0.0) and p1_h is not None and n_passes >= 2:
+        if (not fused_aux_kd) and self.training and (self.cfg.aux_ce_weight > 0.0 or self.cfg.self_kd_weight > 0.0) and p1_h is not None and n_passes >= 2:
             p1_flat = self.norm(p1_h).reshape(-1, self.cfg.d)
             aux_sum = p1_flat.new_zeros((), dtype=torch.float32)
             kd_sum = p1_flat.new_zeros((), dtype=torch.float32)
@@ -1636,15 +1660,20 @@ class HybridMuonAdamW:
         self.normuon = bool(normuon)
         self.normuon_beta2 = float(normuon_beta2)
         self.normuon_v = [torch.zeros(p.shape[:-1] + (1,), dtype=torch.float32, device=("cpu" if cpu_offload else p.device)) for p in self.muon_params] if self.normuon else []
+        all_adam = adam_params + gate_params + router_params
+        use_fused = bool((not cpu_offload) and all_adam and all(p.is_cuda for p in all_adam))
+        adam_kw = dict(lr=adam_lr, betas=(adam_beta1, adam_beta2), weight_decay=adam_wd)
+        if use_fused:
+            adam_kw["fused"] = True
         if gate_params or router_params:
             groups = [{"params": adam_params, "lr": adam_lr, "lr_mult": 1.0, "group_name": "adam_base"}]
             if gate_params:
                 groups.append({"params": gate_params, "lr": adam_lr * float(gate_lr_mult), "lr_mult": float(gate_lr_mult), "group_name": "gate"})
             if router_params:
                 groups.append({"params": router_params, "lr": adam_lr * float(parent_router_lr_mult), "lr_mult": float(parent_router_lr_mult), "group_name": "parent_router"})
-            self.adam = torch.optim.AdamW(groups, lr=adam_lr, betas=(adam_beta1, adam_beta2), weight_decay=adam_wd)
+            self.adam = torch.optim.AdamW(groups, **adam_kw)
         else:
-            self.adam = torch.optim.AdamW(adam_params, lr=adam_lr, betas=(adam_beta1, adam_beta2), weight_decay=adam_wd)
+            self.adam = torch.optim.AdamW(adam_params, **adam_kw)
 
     def zero_grad(self):
         self.adam.zero_grad(set_to_none=True)
@@ -1653,12 +1682,14 @@ class HybridMuonAdamW:
         for p in self.muon_params:
             p.grad = None
 
-    def step(self, lr_scale: float = 1.0, ns_steps: int | None = None):
+    def step(self, lr_scale: float = 1.0, ns_steps: int | None = None, muon_grad_finite: bool | None = None):
         self._step_count += 1
         steps = self.ns_steps if ns_steps is None else int(ns_steps)
         with torch.no_grad():
             for i, (p, buf) in enumerate(zip(self.muon_params, self.muon_bufs)):
-                if p.grad is None or not torch.isfinite(p.grad).all():
+                if muon_grad_finite is False:
+                    break
+                if p.grad is None or (muon_grad_finite is None and not torch.isfinite(p.grad).all()):
                     continue
                 g = p.grad.bfloat16()
                 orth_fn = polar_express_5 if self.polar_express else newton_schulz_5
@@ -1723,10 +1754,13 @@ class HybridMuonAdamW:
                         v = pf.T @ u_pow
                         v = v / (v.norm() + 1e-12)
                     self._core_power_v[i] = v
-                    sn = float((pf @ v).norm().item())
-                    if sn > self.manifold_muon_core_cap:
-                        target_scale = 1.0 - self.manifold_muon_retract_rate * (1.0 - self.manifold_muon_core_cap / sn)
-                        p.mul_(target_scale)
+                    sn = (pf @ v).norm()
+                    scale_t = torch.where(
+                        sn > self.manifold_muon_core_cap,
+                        1.0 - self.manifold_muon_retract_rate * (1.0 - self.manifold_muon_core_cap / sn.clamp_min(1e-6)),
+                        sn.new_ones(()),
+                    )
+                    p.mul_(scale_t.to(p.dtype))
         # Copy only after caller-side accumulation and clipping of visible gradients.
         for p, master in self._masters.values():
             master.grad = None if p.grad is None else p.grad.detach().float()
@@ -2650,7 +2684,7 @@ def main():
         for pg in opt.adam.param_groups:
             pg["lr"] = args.lr_adam * pg.get("lr_mult", 1.0) * lr_scale
         opt.zero_grad()
-        loss_acc = 0.0
+        loss_acc_t = torch.zeros((), device=device, dtype=torch.float32)
         stride = cfg.seq_len + 1
         if tok_off % stride != 0:
             raise ValueError(f"Misaligned cursor tok_off={tok_off} for stride {stride}")
@@ -2661,7 +2695,7 @@ def main():
                 shard_idx = (shard_idx + 1) % len(train_shards)
                 tok_off = 0
                 arr = np.memmap(Path(args.shards_dir) / train_shards[shard_idx], dtype=np.uint16, mode="r")
-            chunk = torch.from_numpy(np.array(arr[tok_off : tok_off + need], dtype=np.int64)).view(args.micro_bs, stride).to(device)
+            chunk = torch.from_numpy(np.array(arr[tok_off : tok_off + need], dtype=np.int32)).view(args.micro_bs, stride).to(device, non_blocking=True).long()
             tok_off += need
             chunks.append(chunk)
         if cfg.doc_mask:
@@ -2678,16 +2712,19 @@ def main():
                 aux_scale=1.0 / args.grad_accum,
             )
             loss.backward()
-            loss_acc += float(loss.item())
+            loss_acc_t = loss_acc_t + loss.detach().float()
+        loss_acc = float(loss_acc_t.item())
+        muon_finite = None
         if args.decoupled_clip:
             gn = float(torch.nn.utils.clip_grad_norm_(opt.adam_vis_params, 1.0).item())
             if opt.muon_params:
-                torch.nn.utils.clip_grad_norm_(opt.muon_params, 5.0)
+                m_gn = torch.nn.utils.clip_grad_norm_(opt.muon_params, 5.0)
+                muon_finite = math.isfinite(float(m_gn.item()))
         else:
             gn = float(torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0).item())
         cur_rb_lr = 0.0 if (args.lr_schedule == "wsd" and step >= int(0.85 * args.total_steps)) else args.router_bias_lr
         m.update_router_biases(lr=cur_rb_lr)
-        opt.step(lr_scale=lr_scale, ns_steps=cur_ns_steps)
+        opt.step(lr_scale=lr_scale, ns_steps=cur_ns_steps, muon_grad_finite=muon_finite)
         if args.qk_clip > 0.0:
             with torch.no_grad():
                 for mod in m.modules():

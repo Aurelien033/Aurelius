@@ -82,20 +82,39 @@ def run_smoke() -> None:
         pg_loss.backward()
         opt.step()
 
+    tok_p = Path(__file__).resolve().parent / "tokenizer" / "tokenizer.json"
+    tok = _load_tokenizer(tok_p)
+    if tok is not None:
+        assert tok.get_vocab_size() == 32768
+        enc = tok.encode("def f(x): return x + 1").ids
+        assert len(enc) > 0 and isinstance(tok.decode(enc), str)
     print(json.dumps({
         "STAGE3_RLVR_SMOKE": "PASS",
         "rank": 1,
         "wrapped_layers": n_wrapped,
         "pg_loss": round(float(pg_loss.item()), 4),
+        "tokenizer_32k_verified": tok is not None,
     }))
 
 
-def _encode_bytes(text: str, vocab_size: int, max_len: int = 96) -> list[int]:
+def _load_tokenizer(tok_path: Path | None):
+    if tok_path is not None and tok_path.exists():
+        from tokenizers import Tokenizer
+        return Tokenizer.from_file(str(tok_path))
+    return None
+
+
+def _encode_text(text: str, vocab_size: int, tok=None, max_len: int = 96) -> list[int]:
+    if tok is not None:
+        ids = tok.encode(text).ids[:max_len]
+        return ids if ids else [2]
     ids = [max(2, min(vocab_size - 1, b + 2)) for b in text.encode("utf-8", errors="replace")[:max_len]]
     return ids if ids else [2]
 
 
-def _decode_bytes(ids: list[int]) -> str:
+def _decode_text(ids: list[int], tok=None) -> str:
+    if tok is not None:
+        return tok.decode(ids)
     return bytes([max(0, min(255, i - 2)) for i in ids if i >= 2]).decode("utf-8", errors="replace")
 
 
@@ -135,11 +154,12 @@ def run_rlvr_loop(args) -> dict:
     n_wrapped = attach_all_linear_lora(m, rank=args.lora_rank, expert_rank=args.expert_rank)
     opt = torch.optim.AdamW([p for p in m.parameters() if p.requires_grad], lr=args.lr)
 
+    tok = None if args.tiny_demo else _load_tokenizer(args.tokenizer)
     updated_steps, skipped_zero_var = 0, 0
     last_loss = 0.0
     for step in range(args.steps):
         ep = episodes[step % len(episodes)]
-        p_ids = _encode_bytes(ep["prompt"], cfg.vocab_size, max_len=max(16, cfg.seq_len - args.max_new_tokens - 2))
+        p_ids = _encode_text(ep["prompt"], cfg.vocab_size, tok=tok, max_len=max(16, cfg.seq_len - args.max_new_tokens - 2))
         prompt_t = torch.tensor([p_ids], dtype=torch.long, device=device)
 
         m.eval()
@@ -154,7 +174,7 @@ def run_rlvr_loop(args) -> dict:
                     seq = torch.cat([seq, nxt], dim=1)
                 comp_ids = seq[0, len(p_ids) :].tolist()
                 rollouts.append(seq)
-                rewards.append(score_episode(ep["family"], _decode_bytes(comp_ids), ep.get("gold_answer", "")))
+                rewards.append(score_episode(ep["family"], _decode_text(comp_ids, tok=tok), ep.get("gold_answer", "")))
 
         adv = grpo_group_advantages(rewards)
         if adv is None:
@@ -199,6 +219,7 @@ def main() -> None:
     ap.add_argument("--tiny-demo", action="store_true")
     ap.add_argument("--dataset", type=Path, default=None)
     ap.add_argument("--ckpt", type=Path, default=None)
+    ap.add_argument("--tokenizer", type=Path, default=Path(__file__).resolve().parent / "tokenizer" / "tokenizer.json")
     ap.add_argument("--out-adapter", type=Path, default=Path("runs/stage3_rlvr/adapter_r1.safetensors"))
     ap.add_argument("--lora-rank", type=int, default=1)
     ap.add_argument("--expert-rank", type=int, default=1)

@@ -92,6 +92,32 @@ def eval_geometry(m: AureliusZeroLM) -> dict:
     }
 
 
+@torch.no_grad()
+def eval_generation_probes(m: AureliusZeroLM, tok_path: Path | None = None, max_new_tokens: int = 24) -> dict:
+    from serve_zero_spec import greedy_generate
+    tok = None
+    if tok_path is not None and tok_path.exists():
+        from tokenizers import Tokenizer
+        tok = Tokenizer.from_file(str(tok_path))
+    probes = [
+        ("exact_recall", "Recall key: ALPHA-9472-OMEGA. Repeat the exact recall key:"),
+        ("arithmetic", "Compute 37 * 24 + 19 step by step:"),
+        ("python_code", "def binary_search(arr, target):\n    lo, hi = 0, len(arr) - 1\n"),
+        ("prose", "The primary advantage of looped transformer architectures is"),
+    ]
+    out_probes = {}
+    for name, prompt in probes:
+        ids = tok.encode(prompt).ids if tok is not None else [max(2, min(m.cfg.vocab_size - 1, b + 2)) for b in prompt.encode("utf-8")]
+        p_t = torch.tensor([ids[-m.cfg.seq_len :]], dtype=torch.long, device=next(m.parameters()).device)
+        seq, _ = greedy_generate(m, p_t, max_new_tokens=max_new_tokens, n_passes=2)
+        gen_ids = seq[0, p_t.shape[1] :].tolist()
+        trigrams = [tuple(gen_ids[i : i + 3]) for i in range(max(0, len(gen_ids) - 2))]
+        rep_rate = round(1.0 - (len(set(trigrams)) / max(1, len(trigrams))), 4) if trigrams else 0.0
+        text = tok.decode(gen_ids) if tok is not None else "".join(chr(max(32, min(126, i))) for i in gen_ids)
+        out_probes[name] = {"completion": text[:120], "trigram_repeat_rate": rep_rate}
+    return out_probes
+
+
 def run_smoke() -> None:
     torch.manual_seed(0)
     cfg = ModelConfig(
@@ -106,6 +132,7 @@ def run_smoke() -> None:
         "pass_scaling": eval_pass_scaling(m, seqs, bs=2),
         "recall": eval_associative_recall(m, 256, distances=(16,), n_trials=2),
         "geometry": eval_geometry(m),
+        "probes": eval_generation_probes(m, tok_path=None, max_new_tokens=8),
     }
     print(json.dumps(out))
 
@@ -139,6 +166,7 @@ def main() -> None:
         "pass_scaling": eval_pass_scaling(m, seqs, bs=1),
         "recall": eval_associative_recall(m, cfg.vocab_size, distances=(16, 64, 256), n_trials=4),
         "geometry": eval_geometry(m),
+        "probes": eval_generation_probes(m, tok_path=Path(__file__).resolve().parent / "tokenizer" / "tokenizer.json", max_new_tokens=24),
     }
     if args.out_json:
         args.out_json.write_text(json.dumps(res, indent=2) + "\n")
