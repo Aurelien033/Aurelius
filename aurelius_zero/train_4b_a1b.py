@@ -133,6 +133,8 @@ class ModelConfig:
     gdn_data_phase: bool = False
     loop_snrl: bool = False
     gdn_gate_thermostat: float = 0.0
+    attn_diff_gate: bool = False
+    res_norm_thermostat: float = 0.0
 
 
 PRESETS = {
@@ -288,12 +290,26 @@ class CausalSelfAttn(nn.Module):
             nn.init.zeros_(self.o_gate.bias)
         else:
             self.o_gate = None
+        self.attn_diff_gate = bool(cfg.attn_diff_gate and (self.nh // self.nkv) > 1)
+        if self.attn_diff_gate:
+            self.diff_alpha = nn.Parameter(torch.zeros(self.nh))
+            self.diff_gate_proj = nn.Linear(cfg.d, self.nh, bias=True)
+            nn.init.zeros_(self.diff_gate_proj.weight)
+            nn.init.zeros_(self.diff_gate_proj.bias)
         self.sinks = nn.Parameter(torch.full((self.nh,), -20.0)) if cfg.attn_sink else None
         self.qn, self.kn = RMSNorm(self.hd), RMSNorm(self.hd)
         inv_freq = 1.0 / (500000.0 ** (torch.arange(0, self.hd, 2, dtype=torch.float32) / self.hd))
         freqs = torch.outer(torch.arange(max_seq_len, dtype=torch.float32), inv_freq)
         self.register_buffer("_rope_cos", freqs.cos().unsqueeze(0).unsqueeze(0), persistent=False)
         self.register_buffer("_rope_sin", freqs.sin().unsqueeze(0).unsqueeze(0), persistent=False)
+
+    def _apply_diff_gate(self, y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+        g = self.nh // self.nkv
+        B, _, T, hd = y.shape
+        y_g = y.view(B, self.nkv, g, T, hd)
+        y_sib = ((y_g.sum(dim=2, keepdim=True) - y_g) / float(g - 1)).view(B, self.nh, T, hd)
+        lam = torch.tanh(self.diff_alpha).view(1, self.nh, 1, 1) * torch.sigmoid(self.diff_gate_proj(x)).transpose(1, 2).unsqueeze(-1)
+        return y - lam.to(y.dtype) * y_sib
 
     def forward(self, x, pos_ids=None, attn_mask=None, cu_seqlens=None):
         B, T, _ = x.shape
@@ -347,6 +363,8 @@ class CausalSelfAttn(nn.Module):
                 cu_seqlens=cu_seqlens.long(),
             )
             y = y_bth.view(B, T, self.nh, self.hd).transpose(1, 2)
+            if self.attn_diff_gate:
+                y = self._apply_diff_gate(y, x)
             if self.o_gate is not None:
                 y = y * (2.0 * torch.sigmoid(self.o_gate(x)).transpose(1, 2).unsqueeze(-1))
             return self.o(y.transpose(1, 2).contiguous().view(B, T, -1))
@@ -375,6 +393,8 @@ class CausalSelfAttn(nn.Module):
             y = F.scaled_dot_product_attention(q, k_ext, v_ext, attn_mask=bias, is_causal=False)
         else:
             y = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask, is_causal=(attn_mask is None))
+        if self.attn_diff_gate:
+            y = self._apply_diff_gate(y, x)
         if self.o_gate is not None:
             y = y * (2.0 * torch.sigmoid(self.o_gate(x)).transpose(1, 2).unsqueeze(-1))
         return self.o(y.transpose(1, 2).contiguous().view(B, T, -1))
@@ -588,13 +608,16 @@ class ChunkGDN(nn.Module):
             k = k * torch.exp(-F.softplus(g_kda_delta) + math.log(2.0))
         S = q.new_zeros((B, self.nh, self.hd, self.hd), dtype=torch.float32)
         outs, lint_acc = [], q.new_zeros((), dtype=torch.float32)
+        hor_aux = q.new_zeros((), dtype=torch.float32)
         if self.gdn_horizon_reg > 0.0 or self.gdn_multi_horizon_reg > 0.0:
             g_head_mean = g.mean(dim=(0, 2))
             if self.gdn_horizon_reg > 0.0:
-                lint_acc = lint_acc + self.gdn_horizon_reg * (g_head_mean.clamp(max=-0.005) + 0.005).pow(2).mean()
+                hor_aux = hor_aux + self.gdn_horizon_reg * (g_head_mean.clamp(max=-0.005) + 0.005).pow(2).mean()
             if self.gdn_multi_horizon_reg > 0.0:
                 target_g = torch.linspace(math.log(0.50), math.log(self.gdn_horizon_max), self.nh, device=g.device, dtype=torch.float32)
-                lint_acc = lint_acc + self.gdn_multi_horizon_reg * (g_head_mean - target_g).pow(2).mean()
+                hor_aux = hor_aux + self.gdn_multi_horizon_reg * (g_head_mean - target_g).pow(2).mean()
+        if self.training and self.gdn_gate_thermostat > 0.0:
+            hor_aux = hor_aux + self.gdn_gate_thermostat * (F.relu(a_raw.abs() - 6.0).pow(2).mean() + F.relu(b_raw.abs() - 6.0).pow(2).mean())
         eye = torch.eye(self.c_size, device=q.device, dtype=torch.float32)
         tril_m = torch.tril(torch.ones(self.c_size, self.c_size, device=q.device, dtype=torch.bool))
         s_tril = torch.tril(torch.ones(self.c_size, self.c_size, device=q.device, dtype=torch.bool), diagonal=-1)
@@ -640,7 +663,7 @@ class ChunkGDN(nn.Module):
             else:
                 S = S * torch.exp(g_end).unsqueeze(-1) + torch.matmul((K_c * torch.exp((g_end - g_cum).clamp(max=0.0)).unsqueeze(-1)).transpose(-1, -2), V_new)
 
-        aux = q.new_zeros((), dtype=torch.float32)
+        aux = hor_aux
         if self.lint_weight > 0 and self.training:
             aux = aux + self.lint_weight * (lint_acc / max(1, n_chunks))
         if self.orth_weight > 0 and self.training:
@@ -1175,7 +1198,7 @@ class AureliusZeroLM(nn.Module):
         for name, m in self.named_modules():
             if isinstance(m, nn.Embedding):
                 nn.init.normal_(m.weight, 0.0, 0.02)
-            elif isinstance(m, nn.Linear) and not name.endswith(("w_up", "q_up", "halt_head", "o_gate", "sh_gate", "gdn2_erase", "gdn2_write", "engram_gate", "engram_out", "g_kda_up", "mhc_pre", "mhc_post", "mhc_log_h", "thought_proj", "ws_out", "ws_surp_proj", "co_cpar_out", "phase_up", "dyn_k2_gate")):
+            elif isinstance(m, nn.Linear) and not name.endswith(("w_up", "q_up", "halt_head", "o_gate", "sh_gate", "gdn2_erase", "gdn2_write", "engram_gate", "engram_out", "g_kda_up", "mhc_pre", "mhc_post", "mhc_log_h", "thought_proj", "ws_out", "ws_surp_proj", "co_cpar_out", "phase_up", "dyn_k2_gate", "diff_gate_proj")):
                 nn.init.normal_(m.weight, 0.0, res_std if name.endswith(("o", "o_proj", "sw2")) else 0.02)
             elif isinstance(m, BatchedExperts):
                 nn.init.normal_(m.w1, 0.0, 0.02); nn.init.normal_(m.w3, 0.0, 0.02); nn.init.normal_(m.w2, 0.0, res_std)
@@ -1296,6 +1319,12 @@ class AureliusZeroLM(nn.Module):
                 ws_upd = F.scaled_dot_product_attention(self.ws_write_q(ws_state), self.ws_write_k(hs_post), self.ws_write_v(ws_v_in))
                 ws_state = ws_state + torch.tanh(self.ws_write_gate).to(ws_state.dtype) * ws_upd
             aux_tot = aux_tot + aux
+            if self.training and self.cfg.res_norm_thermostat > 0.0:
+                hs_rnt = h[:, :, 0, :] if self.cfg.use_xhc else h
+                log_rms = hs_rnt.float().pow(2).mean(dim=-1).clamp_min(1e-8).sqrt().log()
+                aux_tot = aux_tot + (self.cfg.res_norm_thermostat / max(1, self.cfg.n_layers)) * (
+                    F.relu(log_rms - math.log(16.0)).pow(2).mean() + F.relu(math.log(0.25) - log_rms).pow(2).mean()
+                )
             if self.engram is not None and bi == engram_bi and p_idx == 0:
                 if self.cfg.use_xhc:
                     s0 = h[:, :, 0:1, :] + self.engram(idx, h[:, :, 0, :], pos_ids).unsqueeze(2)
@@ -1880,7 +1909,7 @@ _OPTIN_KEY_TOKENS = (
     "w_attnres", "eta_attnres", "beta_v", "alpha_diff", "u_proj", "kappa_surp",
     "psi_esc", "alpha_lat", "halt_head", "mtp_proj", "mtp_norm",
     "engram", "gdn2_erase", "gdn2_write", "o_gate", "sh_gate", "w_down", "w_up", "q_down", "q_up", "conv_q", "conv_k", "conv_v", "sinks",
-    "g_kda_", "mhc_", "dyn_k2_gate", "swa_", "pass_mlp_gain", "h0_anchor_gate", "recycle_", "ws_", "thought_proj", "co_cpar", "phase_", "snrl_", "kda_neg_gate", "dyn_p_thresh",
+    "g_kda_", "mhc_", "dyn_k2_gate", "swa_", "pass_mlp_gain", "h0_anchor_gate", "recycle_", "ws_", "thought_proj", "co_cpar", "phase_", "snrl_", "kda_neg_gate", "dyn_p_thresh", "diff_alpha", "diff_gate_proj",
 )
 
 
@@ -2322,6 +2351,8 @@ def main():
     ap.add_argument("--gdn-data-phase", action="store_true")
     ap.add_argument("--loop-snrl", action="store_true")
     ap.add_argument("--gdn-gate-thermostat", type=float, default=0.0)
+    ap.add_argument("--attn-diff-gate", action="store_true")
+    ap.add_argument("--res-norm-thermostat", type=float, default=0.0)
     ap.add_argument("--qk-clip", type=float, default=0.0)
     ap.add_argument("--act-ckpt-every", type=int, default=1)
     ap.add_argument("--wsd-decay-frac", type=float, default=0.15)
@@ -2518,6 +2549,8 @@ def main():
     cfg.gdn_data_phase = bool(args.gdn_data_phase)
     cfg.loop_snrl = bool(args.loop_snrl)
     cfg.gdn_gate_thermostat = float(args.gdn_gate_thermostat)
+    cfg.attn_diff_gate = bool(args.attn_diff_gate)
+    cfg.res_norm_thermostat = float(args.res_norm_thermostat)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     manifest_bytes = (Path(args.shards_dir) / "manifest.json").read_bytes()
     manifest = json.loads(manifest_bytes)
