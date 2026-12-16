@@ -33,7 +33,7 @@ jobs:
       - name: Install ruff
         # Pinned to the repo's dev-dependency floor; must match [tool.ruff] in
         # pyproject.toml so local and CI results agree.
-        run: pip install ruff==0.15.12
+        run: pip install "ruff>=0.16.6"
 
       - name: Ruff format
         run: ruff format src/ tests/ agent/ aurelius_cli/ gateway/ acp_adapter/ cron/ plugins/ tools/

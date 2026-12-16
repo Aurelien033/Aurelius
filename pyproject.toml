@@ -5,7 +5,7 @@ description = "Aurelius — hybrid linear-attention LLM research platform (9B Qw
 requires-python = ">=3.12"
 dependencies = [
     "torch>=2.14.0,<3.0",
-    "tokenizers>=0.23.2",
+    "tokenizers>=0.23.2,<1.0",
     "safetensors>=0.7.0",
     "pyyaml>=6.0",
     "rich>=13.0.0",
