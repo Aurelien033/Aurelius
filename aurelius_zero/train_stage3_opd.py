@@ -32,10 +32,38 @@ class LoRALinear(nn.Module):
         return self.base(x) + F.linear(F.linear(x, self.A), self.B) * self.scale
 
 
-def attach_all_linear_lora(m: AureliusZeroLM, rank: int) -> int:
+class BatchedLoRAExperts(nn.Module):
+    """Zero-shock batched LoRA adapter over BatchedExperts (w1, w2, w3)."""
+    def __init__(self, base: nn.Module, rank: int):
+        super().__init__()
+        self.base = base
+        for p in self.base.parameters():
+            p.requires_grad_(False)
+        self.scale = 1.0 / max(1, rank)
+        for name in ("w1", "w2", "w3"):
+            w = getattr(base, name)
+            E, d_in, d_out = w.shape
+            setattr(self, f"{name}_A", nn.Parameter(torch.randn(E, d_in, rank, device=w.device, dtype=w.dtype) * 0.01))
+            setattr(self, f"{name}_B", nn.Parameter(torch.zeros(E, rank, d_out, device=w.device, dtype=w.dtype)))
+
+    @property
+    def w1(self) -> torch.Tensor:
+        return self.base.w1 + torch.bmm(self.w1_A, self.w1_B) * self.scale
+
+    @property
+    def w2(self) -> torch.Tensor:
+        return self.base.w2 + torch.bmm(self.w2_A, self.w2_B) * self.scale
+
+    @property
+    def w3(self) -> torch.Tensor:
+        return self.base.w3 + torch.bmm(self.w3_A, self.w3_B) * self.scale
+
+
+def attach_all_linear_lora(m: AureliusZeroLM, rank: int, expert_rank: int | None = None) -> int:
     for p in m.parameters():
         p.requires_grad_(False)
     n_wrapped = 0
+    exp_r = min(rank, 1) if expert_rank is None else int(expert_rank)
     for blk in m.blocks:
         for name, mod in list(blk.mix.named_modules()):
             if isinstance(mod, nn.Linear) and name and "." not in name:
@@ -48,11 +76,14 @@ def attach_all_linear_lora(m: AureliusZeroLM, rank: int) -> int:
             if hasattr(blk.moe, sw_name):
                 setattr(blk.moe, sw_name, LoRALinear(getattr(blk.moe, sw_name), rank))
                 n_wrapped += 1
+        if exp_r > 0 and hasattr(blk.moe, "experts") and not isinstance(blk.moe.experts, BatchedLoRAExperts):
+            blk.moe.experts = BatchedLoRAExperts(blk.moe.experts, exp_r)
+            n_wrapped += 3
     return n_wrapped
 
 
 def save_lora_adapter(m: AureliusZeroLM, out_path: Path) -> int:
-    sd = {k: v.detach().cpu() for k, v in m.state_dict().items() if k.endswith((".A", ".B"))}
+    sd = {k: v.detach().cpu() for k, v in m.state_dict().items() if k.endswith((".A", ".B", "_A", "_B"))}
     out_path.parent.mkdir(parents=True, exist_ok=True)
     save_file(sd, str(out_path))
     return len(sd)
@@ -77,6 +108,7 @@ def run_smoke() -> None:
     assert abs(l1 - l0) < 1e-6, f"LoRA attach not zero-shock: {l1} vs {l0}"
 
     base_w = m.blocks[0].mix.k_proj.base.weight.clone()
+    base_e_w1 = m.blocks[0].moe.experts.base.w1.clone()
     opt = torch.optim.AdamW([p for p in m.parameters() if p.requires_grad], lr=3e-3)
     m.train()
     for _ in range(3):
@@ -88,13 +120,16 @@ def run_smoke() -> None:
         loss.backward()
         opt.step()
     assert torch.equal(base_w, m.blocks[0].mix.k_proj.base.weight), "Frozen base weight changed!"
+    assert torch.equal(base_e_w1, m.blocks[0].moe.experts.base.w1), "Frozen BatchedExperts w1 changed!"
     assert m.blocks[0].mix.k_proj.B.abs().max().item() > 0.0, "LoRA B did not update!"
+    assert m.blocks[0].moe.experts.w1_B.abs().max().item() > 0.0, "BatchedLoRAExperts w1_B did not update!"
 
     with tempfile.TemporaryDirectory() as td:
         ap = Path(td) / "opd_lora.safetensors"
         n_keys = save_lora_adapter(m, ap)
         loaded = load_file(str(ap))
         assert len(loaded) == n_keys and n_keys > 0
+        assert any(k.endswith("w1_B") for k in loaded), "Missing BatchedLoRAExperts w1_B in saved adapter!"
 
     print(json.dumps({
         "STAGE3_OPD_SMOKE": "PASS",
@@ -111,6 +146,7 @@ def main() -> None:
     ap.add_argument("--train-bin", type=Path)
     ap.add_argument("--out-adapter", type=Path, default=Path("runs/stage3_opd/adapter.safetensors"))
     ap.add_argument("--lora-rank", type=int, default=16)
+    ap.add_argument("--expert-rank", type=int, default=1)
     ap.add_argument("--lora-lr", type=float, default=3e-3)
     ap.add_argument("--steps", type=int, default=500)
     ap.add_argument("--bs", type=int, default=8)
@@ -128,7 +164,7 @@ def main() -> None:
     cfg.shared_expert = True
     m = AureliusZeroLM(cfg).to(device)
     m.load_state_dict(_remap_state_dict(load_file(str(args.ckpt)), m, allow_missing_optin=True), strict=False)
-    attach_all_linear_lora(m, args.lora_rank)
+    attach_all_linear_lora(m, args.lora_rank, expert_rank=args.expert_rank)
     opt = torch.optim.AdamW([p for p in m.parameters() if p.requires_grad], lr=args.lora_lr)
     arr = np.memmap(args.train_bin, dtype=np.uint16, mode="r")
     stride = cfg.seq_len + 1

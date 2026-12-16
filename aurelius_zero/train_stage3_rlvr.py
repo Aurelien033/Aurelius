@@ -132,7 +132,7 @@ def run_rlvr_loop(args) -> dict:
         m.load_state_dict(_remap_state_dict(load_file(str(args.ckpt)), m, allow_missing_optin=True), strict=False)
     if device == "cuda":
         m = m.bfloat16()
-    n_wrapped = attach_all_linear_lora(m, rank=args.lora_rank)
+    n_wrapped = attach_all_linear_lora(m, rank=args.lora_rank, expert_rank=args.expert_rank)
     opt = torch.optim.AdamW([p for p in m.parameters() if p.requires_grad], lr=args.lr)
 
     updated_steps, skipped_zero_var = 0, 0
@@ -201,6 +201,7 @@ def main() -> None:
     ap.add_argument("--ckpt", type=Path, default=None)
     ap.add_argument("--out-adapter", type=Path, default=Path("runs/stage3_rlvr/adapter_r1.safetensors"))
     ap.add_argument("--lora-rank", type=int, default=1)
+    ap.add_argument("--expert-rank", type=int, default=1)
     ap.add_argument("--group-size", type=int, default=4)
     ap.add_argument("--max-new-tokens", type=int, default=24)
     ap.add_argument("--steps", type=int, default=20)

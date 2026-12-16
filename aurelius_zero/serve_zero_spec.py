@@ -152,6 +152,19 @@ def greedy_generate(m: AureliusZeroLM, prompt_ids: torch.Tensor, max_new_tokens:
     return seq, {"tok_per_s": round(max_new_tokens / dt, 2), "elapsed_s": round(dt, 4), "calls": max_new_tokens}
 
 
+def optimal_gamma(alpha: float, c: float, max_gamma: int = 8) -> int:
+    """Maximize Leviathan speculative speedup (1 - alpha^(g+1)) / ((1 - alpha) * (c*g + 1))."""
+    best_g, best_s = 1, -1.0
+    for g in range(1, max_gamma + 1):
+        if alpha >= 1.0:
+            s = (g + 1) / (c * g + 1.0)
+        else:
+            s = (1.0 - (alpha ** (g + 1))) / max(1e-12, (1.0 - alpha) * (c * g + 1.0))
+        if s > best_s:
+            best_s, best_g = s, g
+    return best_g
+
+
 @torch.no_grad()
 def speculative_generate(
     m: AureliusZeroLM,
@@ -161,6 +174,8 @@ def speculative_generate(
     verify_passes: int = 3,
     gamma: int = 4,
     temperature: float = 0.0,
+    adaptive_gamma: bool = False,
+    ema_beta: float = 0.8,
 ) -> tuple[torch.Tensor, dict]:
     """Single-checkpoint Pass-1 draft -> Pass-3 verify speculative decoding (B=1)."""
     assert prompt_ids.shape[0] == 1, "speculative_generate supports batch_size=1"
@@ -168,10 +183,17 @@ def speculative_generate(
     seq = prompt_ids.clone()
     prompt_len = seq.shape[1]
     accepted_draft, total_draft, draft_calls, verify_calls = 0, 0, 0, 0
+    c_ratio = (m.cfg.n_layers + max(0, draft_passes - 1) * m.cfg.loop_core) / max(
+        1, m.cfg.n_layers + max(0, verify_passes - 1) * m.cfg.loop_core
+    )
+    alpha_ema = 0.75
+    gamma_history: list[int] = []
     t0 = time.time()
     while seq.shape[1] - prompt_len < max_new_tokens:
         rem = max_new_tokens - (seq.shape[1] - prompt_len)
-        g_cur = min(gamma, rem)
+        g_base = optimal_gamma(alpha_ema, c_ratio) if adaptive_gamma else gamma
+        g_cur = min(g_base, rem)
+        gamma_history.append(g_cur)
         draft_seq = seq
         draft_toks = []
         draft_probs = []
@@ -217,6 +239,7 @@ def speculative_generate(
                     next_tok = torch.multinomial(res_p, 1)
                     break
         accepted_draft += n_acc
+        alpha_ema = ema_beta * alpha_ema + (1.0 - ema_beta) * (n_acc / max(1, g_cur))
         if n_acc > 0:
             seq = torch.cat([seq] + draft_toks[:n_acc], dim=1)
         if seq.shape[1] - prompt_len < max_new_tokens:
@@ -237,6 +260,8 @@ def speculative_generate(
         "accept_rate": round(accepted_draft / max(1, total_draft), 4),
         "draft_calls": draft_calls,
         "verify_calls": verify_calls,
+        "alpha_ema": round(alpha_ema, 4),
+        "gamma_history": gamma_history,
     }
 
 
@@ -293,14 +318,20 @@ def run_smoke() -> dict:
 
     g_seq, g_stats = greedy_generate(m, idx, max_new_tokens=16, n_passes=3)
     s_seq, s_stats = speculative_generate(m, idx, max_new_tokens=16, draft_passes=1, verify_passes=3, gamma=4, temperature=0.0)
+    a_seq, a_stats = speculative_generate(m, idx, max_new_tokens=16, draft_passes=1, verify_passes=3, adaptive_gamma=True, temperature=0.0)
     assert torch.equal(g_seq, s_seq), "Lossless speculative decoding parity mismatch!"
+    assert torch.equal(g_seq, a_seq), "Adaptive-gamma speculative decoding parity mismatch!"
+    assert optimal_gamma(0.6367, 20.0 / 44.0) == 1
+    assert optimal_gamma(0.85, 20.0 / 44.0) == 3
     t_seq, t_stats = taps_generate(m, idx, max_new_tokens=16, max_passes=3, conf_thresh=0.85)
     assert t_seq.shape == g_seq.shape
     out = {
         "SERVE_ZERO_SPEC_SMOKE": "PASS",
         "ce_diff": round(abs(ce_ref - ce_chk), 8),
         "lossless_parity": True,
+        "adaptive_parity": True,
         "spec_stats": s_stats,
+        "adaptive_stats": a_stats,
         "taps_stats": t_stats,
     }
     print(json.dumps(out))
