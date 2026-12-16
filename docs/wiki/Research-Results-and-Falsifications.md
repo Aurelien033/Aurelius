@@ -32,3 +32,8 @@ Aurelius publishes both confirmed wins and falsifications/nulls.
 - **Unnormalized `CO-CPAR` BF16 Overflow (`2026-12-15`, Kaggle `acct1`)**: `co_cpar_only` regressed `p2` (`6.9378 → 6.9674`) and hit `NaN` at `p4` due to quadratic `silu(w_h(hs))*w_m(m)` growth (`co_cpar_ssbr_mono` still proved `SSBR` cut `core_mean_cond` `9.5×`: `2,555.51 → 268.76`). Caught before Stage-2: `--co-cpar` disabled in `run_stage2_1b_leg.sh` and `CrossPassAttnResCtrl` patched with RMSNorm.
 - **Stage-2 Zero-Shock & Security Audits (`2026-12-15`)**: `audit_stage2_readiness.py` caught `--use-value-norm-no-gamma` as the sole non-zero-shock flag (`0.0135` step-0 shock); removed from `run_stage2_1b_leg.sh` (`zero_shock_diff=0.0` verified). Upgraded `serde_json` `1.0.151→1.0.157` (`cargo audit` exit `0`).
 - **Kaggle Isolated v2 & Anchored Self-OPD (`2026-12-15`)**: `ssbr_only` (`p2=6.9245, cond=288.0`) and `eed_wd_only` (`p2=6.9227`) both beat `seq_loop_base` (`6.9378`), while `co_cpar_rmsnorm` was finite (`p4=6.9651`) but rejected (`p2=6.9428`). `anchored_opd_r16` improved all 3 passes (`p1=1.1804, p3=1.1396`), with `r=1` capturing `88%` of the gain.
+
+## Wizard GPU Tournament (2026-12-15)
+- `kaggle_wizard_a1_20261215.json`: `champ_plus_ss_aste` won all 4 passes (`p1=6.9563, p2=6.9229, p3=6.9277, p4=6.9422` vs `6.9808/6.9410/6.9380/6.9483`). `dp_gdn` & `snrl` slightly behind on Stage-2 LM (kept opt-in).
+- `kaggle_wizard_a2_20261215.json`: `dp_gdn` beat `gdn_baseline` on Mod-4 parity (`1.3332` vs `1.3445`); `wizard_all_swa3` hit `1.0846` on `p2`.
+- `kaggle_wizard_wave2_a2_20261215.json`: `plus_zs_sgda` beat `control_wizard_a2` on `p2/p3/p4` (`1.4003/1.4057/1.4313` vs `1.4026/1.4125/1.4381`); `plus_rnt_1e3` lagged (`p2=1.4363`, kept opt-in).

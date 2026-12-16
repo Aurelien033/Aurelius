@@ -1,0 +1,40 @@
+{
+  "wave2_arms": [
+    {
+      "arm": "control_wizard_a2",
+      "tok_per_s": 1494.6,
+      "val_loss_p1": 1.4497,
+      "val_loss_p2": 1.4026,
+      "val_loss_p3": 1.4125,
+      "val_loss_p4": 1.4381,
+      "max_blk_rms": 33.074
+    },
+    {
+      "arm": "plus_zs_sgda",
+      "tok_per_s": 1511.7,
+      "val_loss_p1": 1.4718,
+      "val_loss_p2": 1.4003,
+      "val_loss_p3": 1.4057,
+      "val_loss_p4": 1.4313,
+      "max_blk_rms": 35.022
+    },
+    {
+      "arm": "plus_rnt_1e3",
+      "tok_per_s": 1508.7,
+      "val_loss_p1": 1.4792,
+      "val_loss_p2": 1.4363,
+      "val_loss_p3": 1.4432,
+      "val_loss_p4": 1.4641,
+      "max_blk_rms": 33.832
+    },
+    {
+      "arm": "plus_both",
+      "tok_per_s": 1500.5,
+      "val_loss_p1": 1.4706,
+      "val_loss_p2": 1.419,
+      "val_loss_p3": 1.4295,
+      "val_loss_p4": 1.4589,
+      "max_blk_rms": 33.655
+    }
+  ]
+}

@@ -38,3 +38,8 @@ Derived from Thinking Machines Lab's 2025–Dec 2026 research (*Inkling 2 Mini*,
 3. **`InfiLoop + TAPS`** (Trajectory Adaptive Progress-Fluctuation Scheduler) for `K=4..8+`.
 4. **`LOTUS` + Dual-Teacher `Self-OPD` + `LoRA Without Regret` (`r=1` RLVR) + Batch-Invariant Kernels**.
 5. **`RLM` Python REPL** in `agent/` + **Single-Checkpoint `Pass-1/Pass-3` Full-Duplex Mode** in `gateway/`.
+
+## 2026-12-15 (Creation-to-Completion Wizard Campaign)
+- **Master Blueprint:** Published [`AURELIUS_CREATION_TO_COMPLETION_MASTER_BLUEPRINT_20261215.md`](../reports/AURELIUS_CREATION_TO_COMPLETION_MASTER_BLUEPRINT_20261215.md) covering Levels 0–6.
+- **New Proprietary Mechanisms:** `SS-ASTE` (`--router-ss-aste`), `DP-GDN` (`--gdn-data-phase`), `SNRL` (`--loop-snrl`), `GDN-Gate-Thermostat` (`--gdn-gate-thermostat`), `ZS-SGDA` (`--attn-diff-gate`), `RNT` (`--res-norm-thermostat`, opt-in), and `AZR-Lite` (`azr_selfplay_loop.py`).
+- **Stage-2 Config Locked:** Enabled `--router-ss-aste --attn-diff-gate --gdn-gate-thermostat 1e-3`; removed `--kda-neg-eigval`.

@@ -1,0 +1,40 @@
+{
+  "level0_creation_data": {
+    "vocab_size": 32768,
+    "stage1_power_law_2B_proj": 2.1205,
+    "stage1_power_law_10B_proj": 1.927
+  },
+  "level1_hybrid_memory": {
+    "gdn_recurrent_state_mb_bf16": 7.5,
+    "attn_kv_kb_per_token_bf16": 10.0,
+    "engram_params": 33554432,
+    "engram_mb_bf16": 64.0,
+    "dp_gdn_params_per_layer": 98304,
+    "zs_sgda_params_per_layer": 32800
+  },
+  "level2_moe_capacity": {
+    "total_routed_params_s2": 3523215360,
+    "dead_routed_frac_ckpt24k": 0.901,
+    "recovered_routed_params_via_ss_aste": 3174417039,
+    "combinations_28_k1": 28,
+    "combinations_64_k4": 635376
+  },
+  "level3_looped_depth": {
+    "xhc_stream_mb_per_layer_mbs8": 256.0,
+    "taps_speedup_vs_k2": 1.19,
+    "taps_speedup_vs_k3": 1.571
+  },
+  "level4_numerics_optim": {
+    "gb10_observed_mfu": 0.2025,
+    "selective_rht_sqnr_db_gain": 0.8,
+    "cooldown_swa3_gain_nats": 0.0544
+  },
+  "level5_post_training": {
+    "anchored_opd_r16_p1_gain": 0.1352,
+    "anchored_opd_r1_p1_gain": 0.1189,
+    "anchored_opd_r1_capture_frac": 0.8794
+  },
+  "level6_inference": {
+    "conditional_28_readout_bytes_per_layer": 112
+  }
+}

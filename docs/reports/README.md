@@ -50,3 +50,7 @@ with their date in mind. The live status lives in the repo README and `CHANGELOG
 | Report | Date | What it covers |
 |---|---|---|
 | [research-scan-2026-05-17-kv-cache-inference.md](research-scan-2026-05-17-kv-cache-inference.md) | 2026-05-17 | KV cache reuse and speculative decoding scan |
+
+- [`AURELIUS_CREATION_TO_COMPLETION_MASTER_BLUEPRINT_20261215.md`](AURELIUS_CREATION_TO_COMPLETION_MASTER_BLUEPRINT_20261215.md) — Complete 7-level proprietary architecture, equations, calculations, and empirical GPU tournament verdicts.
+- [`creation_to_completion_calcs_20261215.json`](creation_to_completion_calcs_20261215.json) — Quantitative full-stack calculations.
+- [`kaggle_wizard_a1_20261215.json`](kaggle_wizard_a1_20261215.json), [`kaggle_wizard_a2_20261215.json`](kaggle_wizard_a2_20261215.json), [`kaggle_wizard_wave2_a2_20261215.json`](kaggle_wizard_wave2_a2_20261215.json) — Kaggle GPU Wizard tournament receipts.

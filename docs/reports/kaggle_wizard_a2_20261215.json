@@ -1,0 +1,35 @@
+{
+  "state_tracking": [
+    {
+      "arm": "gdn_baseline",
+      "mod4_val_loss": 1.3445
+    },
+    {
+      "arm": "dp_gdn",
+      "mod4_val_loss": 1.3332
+    }
+  ],
+  "wizard_combo": [
+    {
+      "arm": "r3_champion",
+      "val_loss_p1": 1.1923,
+      "val_loss_p2": 1.1533,
+      "val_loss_p3": 1.1703,
+      "val_loss_p4": 1.2019
+    },
+    {
+      "arm": "wizard_all_combo",
+      "val_loss_p1": 1.1808,
+      "val_loss_p2": 1.1367,
+      "val_loss_p3": 1.1537,
+      "val_loss_p4": 1.1857
+    },
+    {
+      "arm": "wizard_all_swa3",
+      "val_loss_p1": 1.1253,
+      "val_loss_p2": 1.0846,
+      "val_loss_p3": 1.0954,
+      "val_loss_p4": 1.1203
+    }
+  ]
+}

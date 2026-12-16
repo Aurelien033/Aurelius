@@ -1,0 +1,41 @@
+{
+  "experiment": "wizard_inventions_a1",
+  "arms": [
+    {
+      "arm": "r3_champion",
+      "val_loss_p1": 6.9808,
+      "val_loss_p2": 6.941,
+      "val_loss_p3": 6.938,
+      "val_loss_p4": 6.9483,
+      "dead_routed_frac": 0.0,
+      "elapsed_s": 1678.39
+    },
+    {
+      "arm": "champ_plus_ss_aste",
+      "val_loss_p1": 6.9563,
+      "val_loss_p2": 6.9229,
+      "val_loss_p3": 6.9277,
+      "val_loss_p4": 6.9422,
+      "dead_routed_frac": 0.0,
+      "elapsed_s": 1677.77
+    },
+    {
+      "arm": "champ_plus_dp_gdn",
+      "val_loss_p1": 6.9958,
+      "val_loss_p2": 6.9461,
+      "val_loss_p3": 6.9408,
+      "val_loss_p4": 6.9474,
+      "dead_routed_frac": 0.0,
+      "elapsed_s": 1674.26
+    },
+    {
+      "arm": "champ_plus_snrl",
+      "val_loss_p1": 6.9856,
+      "val_loss_p2": 6.9438,
+      "val_loss_p3": 6.944,
+      "val_loss_p4": 6.9546,
+      "dead_routed_frac": 0.0,
+      "elapsed_s": 1675.63
+    }
+  ]
+}
