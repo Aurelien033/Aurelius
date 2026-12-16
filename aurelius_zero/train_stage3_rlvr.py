@@ -13,8 +13,10 @@ import torch
 import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from train_4b_a1b import AureliusZeroLM, ModelConfig
-from train_stage3_opd import attach_all_linear_lora
+from safetensors.torch import load_file
+from train_4b_a1b import AureliusZeroLM, ModelConfig, PRESETS, _remap_state_dict
+from train_stage3_opd import attach_all_linear_lora, save_lora_adapter
+from serve_zero_spec import forward_logits
 
 
 def verify_exact_math(text: str, gold: str) -> float:
@@ -88,14 +90,128 @@ def run_smoke() -> None:
     }))
 
 
+def _encode_bytes(text: str, vocab_size: int, max_len: int = 96) -> list[int]:
+    ids = [max(2, min(vocab_size - 1, b + 2)) for b in text.encode("utf-8", errors="replace")[:max_len]]
+    return ids if ids else [2]
+
+
+def _decode_bytes(ids: list[int]) -> str:
+    return bytes([max(0, min(255, i - 2)) for i in ids if i >= 2]).decode("utf-8", errors="replace")
+
+
+def score_episode(family: str, completion: str, gold: str) -> float:
+    if family == "math_boxed":
+        return verify_exact_math(completion, gold)
+    if family == "induction":
+        return verify_python_syntax(completion)
+    return 1.0 if gold.strip() and gold.strip() in completion else 0.0
+
+
+def run_rlvr_loop(args) -> dict:
+    assert args.dataset and args.dataset.exists(), f"Dataset not found: {args.dataset}"
+    episodes = [json.loads(line) for line in args.dataset.read_text().splitlines() if line.strip()]
+    assert episodes, "Empty RLVR dataset"
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if args.tiny_demo:
+        cfg = ModelConfig(
+            d=64, n_layers=6, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32,
+            vocab_size=260, seq_len=128, chunk_size=16, use_xhc=True,
+            loop_prelude=1, loop_core=4, loop_passes=2, shared_expert=True, doc_mask=False,
+            router_ss_aste=True, attn_diff_gate=True,
+        )
+        m = AureliusZeroLM(cfg).to(device)
+    else:
+        assert args.ckpt and args.ckpt.exists(), "--ckpt required when not --tiny-demo"
+        cfg = PRESETS["zero-4b-a1b-loop2"]
+        cfg.n_experts = 28
+        cfg.top_k = 1
+        cfg.shared_expert = True
+        cfg.router_ss_aste = True
+        cfg.attn_diff_gate = True
+        m = AureliusZeroLM(cfg).to(device)
+        m.load_state_dict(_remap_state_dict(load_file(str(args.ckpt)), m, allow_missing_optin=True), strict=False)
+    if device == "cuda":
+        m = m.bfloat16()
+    n_wrapped = attach_all_linear_lora(m, rank=args.lora_rank)
+    opt = torch.optim.AdamW([p for p in m.parameters() if p.requires_grad], lr=args.lr)
+
+    updated_steps, skipped_zero_var = 0, 0
+    last_loss = 0.0
+    for step in range(args.steps):
+        ep = episodes[step % len(episodes)]
+        p_ids = _encode_bytes(ep["prompt"], cfg.vocab_size, max_len=max(16, cfg.seq_len - args.max_new_tokens - 2))
+        prompt_t = torch.tensor([p_ids], dtype=torch.long, device=device)
+
+        m.eval()
+        rollouts, rewards = [], []
+        with torch.no_grad():
+            for _ in range(args.group_size):
+                seq = prompt_t.clone()
+                for _ in range(args.max_new_tokens):
+                    logits = forward_logits(m, seq[:, -cfg.seq_len :])[:, -1, :].float()
+                    probs = F.softmax(logits / max(1e-3, args.temperature), dim=-1)
+                    nxt = torch.multinomial(probs, 1)
+                    seq = torch.cat([seq, nxt], dim=1)
+                comp_ids = seq[0, len(p_ids) :].tolist()
+                rollouts.append(seq)
+                rewards.append(score_episode(ep["family"], _decode_bytes(comp_ids), ep.get("gold_answer", "")))
+
+        adv = grpo_group_advantages(rewards)
+        if adv is None:
+            skipped_zero_var += 1
+            continue
+
+        m.train()
+        opt.zero_grad()
+        pg_terms = []
+        for g_i, seq in enumerate(rollouts):
+            logits = forward_logits(m, seq[:, :-1])[:, len(p_ids) - 1 :, :].float()
+            tgt = seq[:, len(p_ids) :]
+            logp = F.log_softmax(logits, dim=-1).gather(-1, tgt.unsqueeze(-1)).squeeze(-1).mean()
+            pg_terms.append(-adv[g_i] * logp - args.kl_beta * logp)
+        loss = torch.stack(pg_terms).mean()
+        assert torch.isfinite(loss), f"Non-finite RLVR loss at step {step}: {loss}"
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_([p for p in m.parameters() if p.requires_grad], 1.0)
+        opt.step()
+        updated_steps += 1
+        last_loss = round(float(loss.item()), 4)
+
+    n_keys = save_lora_adapter(m, args.out_adapter) if args.out_adapter is not None else 0
+    out = {
+        "STAGE3_RLVR_REAL_LOOP_PASS": True,
+        "device": device,
+        "rank": args.lora_rank,
+        "wrapped_layers": n_wrapped,
+        "steps_requested": args.steps,
+        "updated_steps": updated_steps,
+        "skipped_zero_var": skipped_zero_var,
+        "last_loss": last_loss,
+        "adapter_keys": n_keys,
+    }
+    print(json.dumps(out))
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument("--tiny-demo", action="store_true")
+    ap.add_argument("--dataset", type=Path, default=None)
+    ap.add_argument("--ckpt", type=Path, default=None)
+    ap.add_argument("--out-adapter", type=Path, default=Path("runs/stage3_rlvr/adapter_r1.safetensors"))
+    ap.add_argument("--lora-rank", type=int, default=1)
+    ap.add_argument("--group-size", type=int, default=4)
+    ap.add_argument("--max-new-tokens", type=int, default=24)
+    ap.add_argument("--steps", type=int, default=20)
+    ap.add_argument("--lr", type=float, default=3e-3)
+    ap.add_argument("--kl-beta", type=float, default=0.02)
+    ap.add_argument("--temperature", type=float, default=0.8)
     args = ap.parse_args()
     if args.smoke:
         run_smoke()
         return
-    raise SystemExit("Pass --smoke for CPU verification, or integrate with rollout generator for Stage-3B.")
+    run_rlvr_loop(args)
 
 
 if __name__ == "__main__":

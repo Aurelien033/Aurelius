@@ -1,0 +1,26 @@
+{
+  "ckpt": "/home/aurelien033/aurelius_zero/runs/stage1_option_a_loop2_xhc/ckpt_step_025000/model.safetensors",
+  "pass_scaling": {
+    "val_loss_p1": 4.2553,
+    "val_ppl_p1": 70.48,
+    "val_loss_p2": 3.6975,
+    "val_ppl_p2": 40.34,
+    "val_loss_p3": 3.8169,
+    "val_ppl_p3": 45.46,
+    "val_loss_p4": 4.0511,
+    "val_ppl_p4": 57.46
+  },
+  "recall": {
+    "recall_d16_acc": 0.25,
+    "recall_d16_prob": 0.015159,
+    "recall_d64_acc": 0.25,
+    "recall_d64_prob": 0.007072,
+    "recall_d256_acc": 0.0,
+    "recall_d256_prob": 0.000433
+  },
+  "geometry": {
+    "core_mean_cond": 153115.35,
+    "core_mean_erank": 1411.23,
+    "moe_mean_norm_cv": 0.3817
+  }
+}

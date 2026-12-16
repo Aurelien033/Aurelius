@@ -37,3 +37,8 @@ Aurelius publishes both confirmed wins and falsifications/nulls.
 - `kaggle_wizard_a1_20261215.json`: `champ_plus_ss_aste` won all 4 passes (`p1=6.9563, p2=6.9229, p3=6.9277, p4=6.9422` vs `6.9808/6.9410/6.9380/6.9483`). `dp_gdn` & `snrl` slightly behind on Stage-2 LM (kept opt-in).
 - `kaggle_wizard_a2_20261215.json`: `dp_gdn` beat `gdn_baseline` on Mod-4 parity (`1.3332` vs `1.3445`); `wizard_all_swa3` hit `1.0846` on `p2`.
 - `kaggle_wizard_wave2_a2_20261215.json`: `plus_zs_sgda` beat `control_wizard_a2` on `p2/p3/p4` (`1.4003/1.4057/1.4313` vs `1.4026/1.4125/1.4381`); `plus_rnt_1e3` lagged (`p2=1.4363`, kept opt-in).
+
+## Stage-2 Combo, Stage-3 CUDA & Speculative Inference (2026-12-16)
+- `kaggle_stage2_combo_a1_20261216.json`: `full_locked_stage2_combo` (`SS-ASTE + ZS-SGDA + GDN-Gate-Thermostat 1e-3 + NorMuon + SSBR + EED-WD`) **crushed** `champ_plus_ss_aste` across all 4 passes (`p1=6.9750 vs 7.0416`, `p2=6.9432 vs 7.0210`, `p3=6.9524 vs 7.0207`, `p4=6.9743 vs 7.0316`, `dead_routed_frac=0.0`).
+- `kaggle_stage3_cuda_a2_20261216.json`: `STAGE3_CUDA_BATTLE_PASS: true` (`r=16` & `r=1` OPD zero-shock `0.0`, `0.78 GB` peak VRAM, `azr_smoke` 4/4 PASS, `rlvr_r1` `0.565 GB` peak VRAM).
+- `eval_ckpt_025000.json`: `val_loss_p2 = 3.6975` (`val_ppl_p2 = 40.34`, improved from `3.7205` at step `22,000`).

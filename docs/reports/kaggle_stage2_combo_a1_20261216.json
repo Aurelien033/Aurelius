@@ -1,0 +1,23 @@
+{
+  "experiment": "stage2_locked_combo_a1",
+  "arms": [
+    {
+      "arm": "champ_plus_ss_aste",
+      "elapsed_s": 1636.32,
+      "dead_routed_frac": 0.0,
+      "val_loss_p1": 7.0416,
+      "val_loss_p2": 7.021,
+      "val_loss_p3": 7.0207,
+      "val_loss_p4": 7.0316
+    },
+    {
+      "arm": "full_locked_stage2_combo",
+      "elapsed_s": 1639.56,
+      "dead_routed_frac": 0.0,
+      "val_loss_p1": 6.975,
+      "val_loss_p2": 6.9432,
+      "val_loss_p3": 6.9524,
+      "val_loss_p4": 6.9743
+    }
+  ]
+}

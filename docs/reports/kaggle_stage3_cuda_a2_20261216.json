@@ -1,0 +1,37 @@
+{
+  "STAGE3_CUDA_BATTLE_PASS": true,
+  "opd": {
+    "r16": {
+      "wrapped": 92,
+      "zero_shock_diff": 0.0,
+      "final_loss": 8.709,
+      "adapter_mb": 2.068,
+      "keys": 184,
+      "peak_vram_gb": 0.78
+    },
+    "r1": {
+      "wrapped": 92,
+      "zero_shock_diff": 0.0,
+      "final_loss": 10.1865,
+      "adapter_mb": 0.151,
+      "keys": 184,
+      "peak_vram_gb": 0.775
+    }
+  },
+  "azr_smoke": {
+    "AZR_SELFPLAY_SMOKE": "PASS",
+    "families_verified": [
+      "deduction",
+      "abduction",
+      "induction",
+      "math_boxed"
+    ],
+    "pass_count": 4,
+    "propose_reward_at_half": 1.0
+  },
+  "rlvr_r1": {
+    "wrapped": 92,
+    "final_pg_loss": -1.2057,
+    "peak_vram_gb": 0.565
+  }
+}
