@@ -1,0 +1,23 @@
+{
+  "experiment": "canon_a_solo_a1",
+  "arms": [
+    {
+      "name": "baseline",
+      "canon_a": false,
+      "elapsed_s": 1266.91,
+      "val_loss_p1": 7.1788,
+      "val_loss_p2": 7.1359,
+      "val_loss_p3": 7.1355,
+      "val_loss_p4": 7.1499
+    },
+    {
+      "name": "canon_a_only",
+      "canon_a": true,
+      "elapsed_s": 1274.93,
+      "val_loss_p1": 7.1921,
+      "val_loss_p2": 7.1854,
+      "val_loss_p3": 7.2049,
+      "val_loss_p4": 7.2382
+    }
+  ]
+}

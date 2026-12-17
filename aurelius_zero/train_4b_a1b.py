@@ -138,6 +138,7 @@ class ModelConfig:
     loop_sparse_moe_frac: float = 1.0
     attn_value_residual: bool = False
     canon_a: bool = False
+    act_ckpt_frac: float = -1.0
 
 
 PRESETS = {
@@ -241,7 +242,24 @@ class RMSNorm(nn.Module):
         self.eps = eps
 
     def forward(self, x):
+        if hasattr(F, "rms_norm"):
+            return F.rms_norm(x, (x.shape[-1],), self.w.to(x.dtype), self.eps)
         return x * torch.rsqrt(x.float().pow(2).mean(-1, keepdim=True) + self.eps).to(x.dtype) * self.w
+
+
+_CUDA_CAP_CACHE: dict[tuple[int, int, int], bool] = {}
+
+
+def _cuda_cap_ge(dev: torch.device, major: int, minor: int) -> bool:
+    if dev.type != "cuda":
+        return False
+    idx = dev.index if dev.index is not None else 0
+    key = (idx, major, minor)
+    res = _CUDA_CAP_CACHE.get(key)
+    if res is None:
+        res = torch.cuda.get_device_capability(dev) >= (major, minor)
+        _CUDA_CAP_CACHE[key] = res
+    return res
 
 
 def apply_rotary_emb(x, cos, sin):
@@ -253,7 +271,7 @@ def apply_rotary_emb(x, cos, sin):
     return torch.cat([out1, out2], dim=-1)
 
 
-def _build_doc_metadata(idx: torch.Tensor, eos_id: int = 1):
+def _build_doc_metadata(idx: torch.Tensor, eos_id: int = 1, skip_attn_mask: bool = False):
     B, T = idx.shape
     is_eos = idx == eos_id
     doc_starts = F.pad(is_eos[:, :-1].long(), (1, 0))
@@ -261,9 +279,12 @@ def _build_doc_metadata(idx: torch.Tensor, eos_id: int = 1):
     t_idx = torch.arange(T, device=idx.device, dtype=torch.long).unsqueeze(0).expand(B, T)
     start_pos = torch.where(doc_starts.bool(), t_idx, torch.zeros_like(t_idx))
     pos_ids = t_idx - start_pos.cummax(dim=1).values
-    causal = torch.tril(torch.ones((T, T), device=idx.device, dtype=torch.bool)).unsqueeze(0).unsqueeze(0)
-    same_doc = doc_ids[:, None, :, None] == doc_ids[:, None, None, :]
-    attn_mask = same_doc & causal
+    if skip_attn_mask:
+        attn_mask = None
+    else:
+        causal = torch.tril(torch.ones((T, T), device=idx.device, dtype=torch.bool)).unsqueeze(0).unsqueeze(0)
+        same_doc = doc_ids[:, None, :, None] == doc_ids[:, None, None, :]
+        attn_mask = same_doc & causal
     eos_ends = torch.nonzero(is_eos.reshape(-1), as_tuple=False).squeeze(-1) + 1
     row_ends = torch.arange(T, (B + 1) * T, T, device=idx.device, dtype=torch.long)
     all_ends = torch.cat([torch.zeros(1, device=idx.device, dtype=torch.long), eos_ends, row_ends])
@@ -349,19 +370,7 @@ class CausalSelfAttn(nn.Module):
                 self._last_smax = (qn * kn) / math.sqrt(self.hd)
         if self.sinks is None and self.attn_logit_softcap == 0.0 and cu_seqlens is not None and x.is_cuda and _fla_forgetting_attn is not None:
             q_bth = q.transpose(1, 2).contiguous()
-            k_bth = self.k(x).view(B, T, self.nkv, self.hd)
-            if pos_ids is not None:
-                cos_k = self._rope_cos[0, 0, pos_ids].unsqueeze(2).to(k_bth.dtype)
-                sin_k = self._rope_sin[0, 0, pos_ids].unsqueeze(2).to(k_bth.dtype)
-            else:
-                cos_k = self._rope_cos[:, :, :T, :].transpose(1, 2).to(k_bth.dtype)
-                sin_k = self._rope_sin[:, :, :T, :].transpose(1, 2).to(k_bth.dtype)
-            d2 = self.hd // 2
-            k_raw = self.kn(k_bth)
-            k_bth = torch.cat([k_raw[..., :d2] * cos_k - k_raw[..., d2:] * sin_k, k_raw[..., d2:] * cos_k + k_raw[..., :d2] * sin_k], dim=-1)
-            if self.qk_l2_clip_threshold > 0.0:
-                tau = self.qk_l2_clip_threshold
-                k_bth = k_bth * (tau / k_bth.float().norm(dim=-1, keepdim=True).clamp(min=tau)).to(k_bth.dtype)
+            k_bth = k.transpose(1, 2).contiguous()
             v_bth = v_mix
             if self.use_value_norm_no_gamma:
                 vf = v_bth.float()
@@ -811,7 +820,7 @@ class AuxFreeSparseMoE(nn.Module):
                 axis = self.split_axis[p_idx, r]
                 cut = self.split_cut[p_idx, r]
                 child = self.split_child[p_idx, r]
-                ids = torch.where((p_flat == p_id) & (centered[:, axis] > cut), child, ids)
+                ids = torch.where((ids == p_id) & (centered[:, axis] > cut), child, ids)
             topk_idx = ids.unsqueeze(-1)
         else:
             topk_idx = parent_idx
@@ -828,13 +837,15 @@ class AuxFreeSparseMoE(nn.Module):
         else:
             flat_r, topk_idx_r, topk_w_r, keep_mask_r = flat, topk_idx, topk_w, keep_mask
         out_r = torch.zeros_like(flat_r)
-        if self.grouped_moe and flat_r.is_cuda and hasattr(F, "grouped_mm") and torch.cuda.get_device_capability(flat_r.device) >= (9, 0):
+        if self.grouped_moe and flat_r.is_cuda and hasattr(F, "grouped_mm") and _cuda_cap_ge(flat_r.device, 9, 0):
             if self.top_k == 1:
                 ids = topk_idx_r.squeeze(-1)
                 order = torch.argsort(ids)
-                inv_order = torch.argsort(order)
+                inv_order = torch.empty_like(order)
+                inv_order.scatter_(0, order, torch.arange(order.numel(), device=order.device))
                 x_sorted = flat_r[order].bfloat16()
-                counts = torch.bincount(ids, minlength=self.n_experts)
+                counts = ids.new_zeros(self.n_experts)
+                counts.scatter_add_(0, ids, torch.ones_like(ids))
                 offs = counts.cumsum(0).to(torch.int32)
                 h1 = F.grouped_mm(x_sorted, self.experts.w1.bfloat16(), offs=offs)
                 h3 = F.grouped_mm(x_sorted, self.experts.w3.bfloat16(), offs=offs)
@@ -846,9 +857,11 @@ class AuxFreeSparseMoE(nn.Module):
                 w_flat = topk_w_r.reshape(-1, 1)
                 flat_rep = flat_r.repeat_interleave(self.top_k, dim=0)
                 order = torch.argsort(ids)
-                inv_order = torch.argsort(order)
+                inv_order = torch.empty_like(order)
+                inv_order.scatter_(0, order, torch.arange(order.numel(), device=order.device))
                 x_sorted = flat_rep[order].bfloat16()
-                counts = torch.bincount(ids, minlength=self.n_experts)
+                counts = ids.new_zeros(self.n_experts)
+                counts.scatter_add_(0, ids, torch.ones_like(ids))
                 offs = counts.cumsum(0).to(torch.int32)
                 h1 = F.grouped_mm(x_sorted, self.experts.w1.bfloat16(), offs=offs)
                 h3 = F.grouped_mm(x_sorted, self.experts.w3.bfloat16(), offs=offs)
@@ -895,7 +908,7 @@ class AuxFreeSparseMoE(nn.Module):
                         axis = self.split_axis[p_idx, r]
                         cut = self.split_cut[p_idx, r]
                         child = self.split_child[p_idx, r]
-                        k2_ids = torch.where((k2_parent == p_id) & (centered[:, axis] > cut), child, k2_ids)
+                        k2_ids = torch.where((k2_ids == p_id) & (centered[:, axis] > cut), child, k2_ids)
                 else:
                     k2_ids = k2_parent
                 p_thresh = self.dyn_p_thresh[p_idx]
@@ -905,15 +918,22 @@ class AuxFreeSparseMoE(nn.Module):
                         self._pending_k2_sum[p_idx].add_(uncertain_bool.float().mean())
                         self._pending_k2_n[p_idx].add_(1.0)
                 uncertain = uncertain_bool.unsqueeze(-1).to(out.dtype)
-                if self.grouped_moe and flat.is_cuda and hasattr(F, "grouped_mm") and torch.cuda.get_device_capability(flat.device) >= (9, 0):
-                    k2_order = torch.argsort(k2_ids)
-                    k2_inv = torch.argsort(k2_order)
-                    k2_sorted = flat[k2_order].bfloat16()
-                    k2_offs = torch.bincount(k2_ids, minlength=self.n_experts).cumsum(0).to(torch.int32)
-                    k2_h1 = F.grouped_mm(k2_sorted, self.experts.w1.bfloat16(), offs=k2_offs)
-                    k2_h3 = F.grouped_mm(k2_sorted, self.experts.w3.bfloat16(), offs=k2_offs)
-                    k2_o = F.grouped_mm(self._swiglu(k2_h1, k2_h3), self.experts.w2.bfloat16(), offs=k2_offs)
-                    k2_out = k2_o[k2_inv].to(out.dtype)
+                if self.grouped_moe and flat.is_cuda and hasattr(F, "grouped_mm") and _cuda_cap_ge(flat.device, 9, 0):
+                    u_idx = torch.nonzero(uncertain_bool, as_tuple=False).squeeze(-1)
+                    k2_out = torch.zeros_like(out)
+                    if u_idx.numel() > 0:
+                        k2_ids_u = k2_ids[u_idx]
+                        k2_order = torch.argsort(k2_ids_u)
+                        k2_inv = torch.empty_like(k2_order)
+                        k2_inv.scatter_(0, k2_order, torch.arange(k2_order.numel(), device=k2_order.device))
+                        k2_sorted = flat[u_idx][k2_order].bfloat16()
+                        k2_counts = k2_ids_u.new_zeros(self.n_experts)
+                        k2_counts.scatter_add_(0, k2_ids_u, torch.ones_like(k2_ids_u))
+                        k2_offs = k2_counts.cumsum(0).to(torch.int32)
+                        k2_h1 = F.grouped_mm(k2_sorted, self.experts.w1.bfloat16(), offs=k2_offs)
+                        k2_h3 = F.grouped_mm(k2_sorted, self.experts.w3.bfloat16(), offs=k2_offs)
+                        k2_o = F.grouped_mm(self._swiglu(k2_h1, k2_h3), self.experts.w2.bfloat16(), offs=k2_offs)
+                        k2_out[u_idx] = k2_o[k2_inv].to(out.dtype)
                 else:
                     k2_out = torch.zeros_like(out)
                     for e_id in range(self.n_experts):
@@ -936,23 +956,24 @@ class AuxFreeSparseMoE(nn.Module):
             if self.moe_target_avg_k > 1.0 and hasattr(self, "dyn_p_thresh"):
                 target_k2 = max(0.0, min(1.0, self.moe_target_avg_k - 1.0))
                 for p_idx in range(self.n_passes):
-                    n_s = float(self._pending_k2_n[p_idx].item())
-                    if n_s > 0:
-                        actual_k2 = float(self._pending_k2_sum[p_idx].item()) / n_s
-                        self.dyn_p_thresh[p_idx].add_(0.02 * (target_k2 - actual_k2)).clamp_(0.01, 0.95)
-                        self._last_k2_frac = actual_k2
-                        self._pending_k2_sum[p_idx].zero_()
-                        self._pending_k2_n[p_idx].zero_()
+                    n_s = self._pending_k2_n[p_idx]
+                    has_s = n_s > 0
+                    actual_k2 = self._pending_k2_sum[p_idx] / n_s.clamp(min=1.0)
+                    new_thresh = (self.dyn_p_thresh[p_idx] + 0.02 * (target_k2 - actual_k2)).clamp(0.01, 0.95)
+                    self.dyn_p_thresh[p_idx].copy_(torch.where(has_s, new_thresh, self.dyn_p_thresh[p_idx]))
+                    self._pending_k2_sum[p_idx].zero_()
+                    self._pending_k2_n[p_idx].zero_()
             if getattr(self, "freeze_parent_router", False) or lr <= 0.0:
                 self._pending_counts.zero_()
                 return
             for p_idx in range(self.n_passes):
-                tot = float(self._pending_counts[p_idx].sum().item())
-                if tot > 0:
-                    load = self._pending_counts[p_idx] / tot
-                    self.router_bias[p_idx].add_(lr * torch.sign((1.0 / self.n_parent) - load))
-                    self.router_bias[p_idx].sub_(self.router_bias[p_idx].mean())
-                    self._pending_counts[p_idx].zero_()
+                tot = self._pending_counts[p_idx].sum()
+                has_tot = tot > 0
+                load = self._pending_counts[p_idx] / tot.clamp(min=1.0)
+                upd = self.router_bias[p_idx] + lr * torch.sign((1.0 / self.n_parent) - load)
+                upd = upd - upd.mean()
+                self.router_bias[p_idx].copy_(torch.where(has_tot, upd, self.router_bias[p_idx]))
+                self._pending_counts[p_idx].zero_()
 
 
 class xHCSinkhorn(nn.Module):
@@ -1051,8 +1072,8 @@ class AureliusZeroBlock(nn.Module):
             # x is [B, T, 4, D]
             if self.n_passes > 1:
                 p_idx = min(pass_idx, self.n_passes - 1)
-                x = x.clone()
-                x[:, :, 0, :] = x[:, :, 0, :] + self.pass_gate.to(x.dtype) * self.pass_emb.weight[p_idx].to(x.dtype)
+                pe = (self.pass_gate.to(x.dtype) * self.pass_emb.weight[p_idx].to(x.dtype)).view(1, 1, 1, -1)
+                x = x + F.pad(pe.transpose(-2, -1), (0, 3)).transpose(-2, -1)
             xin = self.xhc1.read(x)
             xin_n1 = self._apply_canon(self.n1(xin))
             v_out = None
@@ -1227,6 +1248,18 @@ class AureliusZeroLM(nn.Module):
                 nn.init.zeros_(self.ws_surp_proj.bias)
         self.head = nn.Linear(cfg.d, cfg.vocab_size, bias=False)
         self.head.weight = self.emb.weight
+        self._liger_flce = None
+        self._fla_flce = None
+        try:
+            from liger_kernel.transformers import LigerFusedLinearCrossEntropyLoss
+            self._liger_flce = LigerFusedLinearCrossEntropyLoss(ignore_index=-100, reduction="sum")
+        except Exception:
+            pass
+        try:
+            from fla.modules import FusedLinearCrossEntropyLoss
+            self._fla_flce = FusedLinearCrossEntropyLoss(ignore_index=-100, reduction="sum", num_chunks=8)
+        except Exception:
+            pass
         if cfg.ouro_halt_weight > 0.0:
             self.ouro_halt_head = nn.Linear(cfg.d, 1, bias=True)
             nn.init.zeros_(self.ouro_halt_head.weight)
@@ -1261,9 +1294,15 @@ class AureliusZeroLM(nn.Module):
 
     def forward_loss(self, idx, targets, chunk_tokens: int = 2048, eval_passes: int | None = None,
                      ntp_denom: float | None = None, mtp_denom: float | None = None, aux_scale: float = 1.0):
+        skip_am = bool(idx.is_cuda and _fla_forgetting_attn is not None and not self.cfg.attn_sink and self.cfg.attn_logit_softcap == 0.0)
         pos_ids, attn_mask, cu_seqlens, doc_ids = (
-            _build_doc_metadata(idx, self.cfg.eos_id) if self.cfg.doc_mask else (None, None, None, None)
+            _build_doc_metadata(idx, self.cfg.eos_id, skip_attn_mask=skip_am) if self.cfg.doc_mask else (None, None, None, None)
         )
+        if cu_seqlens is not None and hasattr(torch, "_dynamo"):
+            try:
+                torch._dynamo.mark_dynamic(cu_seqlens, 0)
+            except Exception:
+                pass
         h = self.emb(idx)
         if self.cfg.use_xhc:
             B, T, D = h.shape
@@ -1345,7 +1384,12 @@ class AureliusZeroLM(nn.Module):
                 h, aux, v0_attn = blk(h, pass_idx=p_idx, pos_ids=pos_ids, attn_mask=attn_mask, cu_seqlens=cu_seqlens, doc_ids=doc_ids, delta_z=dz, return_v=True)
             else:
                 v0_arg = v0_attn if (self.cfg.attn_value_residual and blk.is_attn) else None
-                if self.act_ckpt and self.training and (step_bi % ckpt_every == 0):
+                ckpt_frac = float(getattr(self.cfg, "act_ckpt_frac", -1.0))
+                if 0.0 <= ckpt_frac <= 1.0:
+                    do_ckpt = (int((step_bi + 1) * ckpt_frac) > int(step_bi * ckpt_frac))
+                else:
+                    do_ckpt = (step_bi % ckpt_every == 0)
+                if self.act_ckpt and self.training and do_ckpt:
                     h, aux = checkpoint(blk, h, p_idx, pos_ids, attn_mask, cu_seqlens, doc_ids, dz, v0_arg, use_reentrant=False)
                 else:
                     h, aux = blk(h, pass_idx=p_idx, pos_ids=pos_ids, attn_mask=attn_mask, cu_seqlens=cu_seqlens, doc_ids=doc_ids, delta_z=dz, v0=v0_arg)
@@ -1481,13 +1525,10 @@ class AureliusZeroLM(nn.Module):
             else ((flat_t != -100).sum().to(torch.float32).clamp(min=1.0) if self.cfg.doc_mask else float(total))
         )
         rho1_k = float(self.cfg.rho1_keep_frac)
-        use_liger = bool(self.cfg.liger_ce) and (rho1_k >= 1.0)
+        flce = self._liger_flce if self._liger_flce is not None else (self._fla_flce if flat_h.is_cuda else None)
+        use_liger = bool(self.cfg.liger_ce) and (rho1_k >= 1.0) and (flce is not None)
         if use_liger:
-            try:
-                from liger_kernel.transformers import LigerFusedLinearCrossEntropyLoss
-                ce_loss = LigerFusedLinearCrossEntropyLoss(ignore_index=-100)(self.head.weight, flat_h, flat_t)
-            except Exception:
-                use_liger = False
+            ce_loss = flce(flat_h, flat_t, self.head.weight) / valid if flce is self._fla_flce else flce(self.head.weight, flat_h, flat_t) / valid
         fused_aux_kd = False
         if not use_liger:
             if self.training and 0.0 < rho1_k < 1.0:
@@ -1579,8 +1620,8 @@ class AureliusZeroLM(nn.Module):
                 else ((mtp_t != -100).sum().to(torch.float32).clamp(min=1.0) if self.cfg.doc_mask else float(mtp_t.numel()))
             )
             if use_liger:
-                from liger_kernel.transformers import LigerFusedLinearCrossEntropyLoss
-                loss = loss + self.cfg.mtp_weight * LigerFusedLinearCrossEntropyLoss(ignore_index=-100)(self.head.weight, mtp_h, mtp_t)
+                mtp_sum = flce(mtp_h, mtp_t, self.head.weight) if flce is self._fla_flce else flce(self.head.weight, mtp_h, mtp_t)
+                loss = loss + self.cfg.mtp_weight * (mtp_sum / mtp_valid)
             else:
                 mtp_sum = mtp_h.new_zeros((), dtype=torch.float32)
                 for s in range(0, mtp_h.shape[0], chunk_tokens):
@@ -1645,6 +1686,8 @@ def polar_express_5(G, steps=5):
     if tr:
         X = X.transpose(-1, -2)
     X = X / (X.norm(dim=(-2, -1), keepdim=True) + 1e-7)
+    if steps > len(coeffs):
+        coeffs = coeffs + [coeffs[-1]] * (steps - len(coeffs))
     for a, b, c in coeffs[:steps]:
         A = torch.bmm(X, X.transpose(-1, -2))
         X = a * X + torch.bmm(b * A + c * torch.bmm(A, A), X)
@@ -1698,7 +1741,7 @@ class HybridMuonAdamW:
         base_orth = polar_express_5 if polar_express else newton_schulz_5
         if compile_orth and torch.cuda.is_available():
             try:
-                self._orth_fn = torch.compile(base_orth)
+                self._orth_fn = torch.compile(base_orth, dynamic=True)
             except Exception:
                 self._orth_fn = base_orth
         else:
@@ -1807,7 +1850,7 @@ class HybridMuonAdamW:
                 if self.ssbr_eta > 0.0 and self._is_core_2d[i] and (self._step_count % self.ssbr_every == 0):
                     pf = p.float()
                     rms_p = pf.pow(2).mean().sqrt().clamp(min=1e-8)
-                    P = polar_express_5(p.bfloat16(), steps=5).float()
+                    P = self._orth_fn(p.bfloat16(), steps=5).float()
                     rms_P = P.pow(2).mean().sqrt().clamp(min=1e-8)
                     P = P * (rms_p / rms_P)
                     p.mul_(1.0 - self.ssbr_eta).add_(P.to(p.dtype), alpha=self.ssbr_eta)
@@ -2461,6 +2504,14 @@ def main():
     ap.add_argument("--canon-a", action="store_true")
     ap.add_argument("--qk-clip", type=float, default=0.0)
     ap.add_argument("--act-ckpt-every", type=int, default=1)
+    ap.add_argument("--act-ckpt-frac", type=float, default=-1.0)
+    ap.add_argument("--d", type=int, default=None)
+    ap.add_argument("--n-layers", type=int, default=None)
+    ap.add_argument("--n-heads", type=int, default=None)
+    ap.add_argument("--n-kv", type=int, default=None)
+    ap.add_argument("--loop-prelude", type=int, default=None)
+    ap.add_argument("--loop-core", type=int, default=None)
+    ap.add_argument("--model-config-json", type=str, default=None)
     ap.add_argument("--wsd-decay-frac", type=float, default=0.15)
     ap.add_argument("--cp-dves", action="store_true")
     ap.add_argument("--sage-clr", action="store_true")
@@ -2524,7 +2575,25 @@ def main():
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     rc = _resume_plan(out_dir, args)
-    cfg = PRESETS[args.preset]
+    cfg = copy.deepcopy(PRESETS[args.preset])
+    if args.model_config_json:
+        mc_data = json.loads(Path(args.model_config_json).read_text())
+        mc_dict = mc_data.get("dst_cfg", mc_data)
+        for k, v in mc_dict.items():
+            if hasattr(cfg, k):
+                setattr(cfg, k, v)
+    if args.d is not None:
+        cfg.d = int(args.d)
+    if args.n_layers is not None:
+        cfg.n_layers = int(args.n_layers)
+    if args.n_heads is not None:
+        cfg.n_heads = int(args.n_heads)
+    if args.n_kv is not None:
+        cfg.n_kv = int(args.n_kv)
+    if args.loop_prelude is not None:
+        cfg.loop_prelude = int(args.loop_prelude)
+    if args.loop_core is not None:
+        cfg.loop_core = int(args.loop_core)
     if args.topk1_ste:
         cfg.topk1_ste = True
     if args.attn_head_gate:
@@ -2554,6 +2623,8 @@ def main():
         cfg.rho1_keep_frac = float(args.rho1_keep_frac)
     if args.act_ckpt_every > 1:
         cfg.act_ckpt_every = int(args.act_ckpt_every)
+    if args.act_ckpt_frac >= 0.0:
+        cfg.act_ckpt_frac = float(args.act_ckpt_frac)
     if args.vocab_size is not None:
         cfg.vocab_size = args.vocab_size
     if args.n_experts is not None:
@@ -2661,6 +2732,8 @@ def main():
     cfg.attn_value_residual = bool(args.attn_value_residual)
     cfg.canon_a = bool(args.canon_a)
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device == "cuda":
+        torch.set_float32_matmul_precision("high")
     manifest_bytes = (Path(args.shards_dir) / "manifest.json").read_bytes()
     manifest = json.loads(manifest_bytes)
     train_shards = [s["file"] for s in manifest["shards"] if s["file"].startswith("train_")][args.shard_start : args.shard_end]

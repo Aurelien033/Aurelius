@@ -72,7 +72,9 @@ if [ "$LEG_NUM" -ge 5 ]; then
   STAGE2_GDN_HMAX=0.999
 fi
 SHARD_SWITCH_FLAG=""
-if [ "$LEG_NUM" -ge 7 ] && [ -f "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v4_hq_anneal/manifest.json" ] && [ "$(ls "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v4_hq_anneal"/train_*.bin 2>/dev/null | wc -l)" -ge 40 ]; then
+if [ -n "${STAGE2_SHARDS_OVERRIDE:-}" ]; then
+  SHARDS_DIR="$STAGE2_SHARDS_OVERRIDE"
+elif [ "$LEG_NUM" -ge 7 ] && [ -f "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v4_hq_anneal/manifest.json" ] && [ "$(ls "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v4_hq_anneal"/train_*.bin 2>/dev/null | wc -l)" -ge 40 ]; then
   SHARDS_DIR="/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v4_hq_anneal"
   SHARD_SWITCH_FLAG="--allow-shard-switch --rho1-keep-frac 0.65"
 elif [ "$LEG_NUM" -ge 7 ] && [ -f "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_anneal/manifest.json" ] && [ "$(ls "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_anneal"/train_*.bin 2>/dev/null | wc -l)" -ge 40 ]; then
@@ -140,6 +142,9 @@ if [ "$STAGE2_CURRICULUM" = "k1_to_k2" ]; then
   else
     CURRICULUM_FLAGS="--loop-passes 2"
   fi
+fi
+if [ -n "${STAGE2_ACT_CKPT_FRAC:-}" ]; then
+  CURRICULUM_FLAGS="$CURRICULUM_FLAGS --act-ckpt-frac ${STAGE2_ACT_CKPT_FRAC}"
 fi
 
 echo "[stage2-leg${LEG_NUM}] Target=${TARGET_STEPS}/${TOTAL_STEPS} curriculum=${STAGE2_CURRICULUM} flags: $FLAGS $CURRICULUM_FLAGS $RESUME_OR_INIT"
