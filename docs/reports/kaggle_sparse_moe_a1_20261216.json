@@ -1,0 +1,21 @@
+{
+  "experiment": "sparse_moe_pass_a1",
+  "arms": [
+    {
+      "loop_sparse_moe_frac": 1.0,
+      "elapsed_s": 1273.51,
+      "val_loss_p1": 7.1788,
+      "val_loss_p2": 7.1359,
+      "val_loss_p3": 7.1355,
+      "val_loss_p4": 7.1499
+    },
+    {
+      "loop_sparse_moe_frac": 0.6,
+      "elapsed_s": 1271.07,
+      "val_loss_p1": 7.1944,
+      "val_loss_p2": 7.1632,
+      "val_loss_p3": 7.1626,
+      "val_loss_p4": 7.1729
+    }
+  ]
+}
