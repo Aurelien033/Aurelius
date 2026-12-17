@@ -31,14 +31,14 @@ def main() -> None:
 
     torch.manual_seed(0)
     cfg_base = t.ModelConfig(
-        d=64, n_layers=6, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32,
+        d=64, n_layers=8, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32,
         vocab_size=256, seq_len=32, chunk_size=16, use_xhc=True,
-        loop_prelude=1, loop_core=4, loop_passes=2, shared_expert=True, doc_mask=True,
+        loop_prelude=2, loop_core=4, loop_passes=2, shared_expert=True, doc_mask=True,
     )
     cfg_s2_zs = t.ModelConfig(
-        d=64, n_layers=6, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32,
+        d=64, n_layers=8, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32,
         vocab_size=256, seq_len=32, chunk_size=16, use_xhc=True,
-        loop_prelude=1, loop_core=4, loop_passes=2, shared_expert=True, doc_mask=True,
+        loop_prelude=2, loop_core=4, loop_passes=2, shared_expert=True, doc_mask=True,
         kda_channel_decay=True, xhc_dynamic_mhc=True,
         moe_dynamic_top_p=0.45, moe_target_avg_k=1.15, loop_stochastic_k=True,
         loop_max_passes=3, loop_mmla_rho2=1576.0, loop_h0_anchor=True, workspace_slots=8,
@@ -48,6 +48,7 @@ def main() -> None:
         xhc_orth_weight=1e-3, router_z_loss=1e-3,
         gdn_data_phase=True, loop_snrl=True, attn_diff_gate=True,
         gdn_gate_thermostat=1e-3, res_norm_thermostat=1e-3,
+        attn_value_residual=True, canon_a=True,
     )
     m_base = t.AureliusZeroLM(cfg_base)
     sd_base = {k: v.clone() for k, v in m_base.state_dict().items()}
@@ -65,9 +66,9 @@ def main() -> None:
     assert diff < 1e-6, f"Stage-2 zero-shock flags broke parity: diff={diff}"
 
     cfg_s2_full = t.ModelConfig(
-        d=64, n_layers=6, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32,
+        d=64, n_layers=8, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32,
         vocab_size=256, seq_len=32, chunk_size=16, use_xhc=True,
-        loop_prelude=1, loop_core=4, loop_passes=2, shared_expert=True, doc_mask=True,
+        loop_prelude=2, loop_core=4, loop_passes=2, shared_expert=True, doc_mask=True,
         kda_channel_decay=True, xhc_dynamic_mhc=True,
         moe_dynamic_top_p=0.45, moe_target_avg_k=1.15, loop_stochastic_k=True,
         loop_max_passes=3, loop_mmla_rho2=1576.0, loop_h0_anchor=True, workspace_slots=8,
@@ -77,6 +78,7 @@ def main() -> None:
         xhc_orth_weight=1e-3, router_z_loss=1e-3,
         router_ss_aste=True, gdn_data_phase=True, loop_snrl=True,
         attn_diff_gate=True, gdn_gate_thermostat=1e-3,
+        attn_value_residual=True, canon_a=True,
     )
     m_bf = t.AureliusZeroLM(cfg_s2_full).bfloat16()
     with torch.no_grad():
@@ -85,7 +87,7 @@ def main() -> None:
     opt = t.HybridMuonAdamW(
         m_bf, muon_lr=0.015, adam_lr=3e-4, adam_master="all",
         polar_express=True, normuon=True, ssbr_eta=2e-3, ssbr_every=1,
-        expert_equinorm_wd=0.05, core_block_range=(1, 5),
+        expert_equinorm_wd=0.05, core_block_range=(2, 6),
     )
     m_bf.train()
     opt.zero_grad()

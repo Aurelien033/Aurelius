@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import array
 import hashlib
 import json
+import os
 import random
 import re
 import tempfile
@@ -134,6 +136,26 @@ def run_smoke() -> dict:
     return out
 
 
+def _extract_text(row: dict) -> str:
+    for key in ("conversations", "messages"):
+        seq = row.get(key)
+        if isinstance(seq, list) and seq:
+            parts = []
+            for turn in seq:
+                if isinstance(turn, dict):
+                    role = turn.get("from") or turn.get("role") or ""
+                    val = turn.get("value") or turn.get("content") or ""
+                    if val:
+                        parts.append(f"{role}: {val}" if role else str(val))
+            if parts:
+                return "\n".join(parts)
+    prob = row.get("problem")
+    sol = row.get("solution") or row.get("generation")
+    if prob and sol:
+        return f"Problem: {prob}\nSolution: {sol}"
+    return row.get("text") or row.get("content") or row.get("code") or (str(prob) if prob else "")
+
+
 def stream_v4_shards(args) -> dict:
     from datasets import load_dataset
     from tokenizers import Tokenizer
@@ -145,54 +167,102 @@ def stream_v4_shards(args) -> dict:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     weights = PHASE_WEIGHTS_V4[args.phase]
-    tok_buf: list[int] = []
-    docs_written = 0
+    buckets = list(weights.keys())
+    bucket_probs = [weights[b] for b in buckets]
 
-    for bucket, frac in weights.items():
-        budget = int(args.target_tokens * frac)
-        bucket_toks = 0
-        for src in SOURCES_V4[bucket]:
-            if bucket_toks >= budget:
-                break
-            try:
-                ds = load_dataset(src["ds"], src["cfg"], split=src["split"], streaming=True)
-            except Exception as exc:
-                print(f"[v4_hq] skipping {src['ds']}/{src['cfg']}: {exc}", flush=True)
-                continue
-            for row in ds:
-                txt = row.get("text") or row.get("content") or row.get("problem") or ""
-                if not txt or not is_clean(txt) or dedup.seen_or_add(txt):
+    src_iters = {}
+    for b in buckets:
+        def _bucket_gen(bucket_name: str):
+            for src in SOURCES_V4[bucket_name]:
+                try:
+                    ds = load_dataset(src["ds"], src["cfg"], split=src["split"], streaming=True)
+                    for row in ds:
+                        yield row
+                except Exception as exc:
+                    print(f"[v4_hq] skipping {src['ds']}/{src['cfg']}: {exc}", flush=True)
                     continue
-                if rng.random() < args.reversal_frac:
-                    txt = synthesize_knowledge_reversal(txt)
-                ids = tok.encode(txt).ids + [eos_id]
-                tok_buf.extend(ids)
-                bucket_toks += len(ids)
-                docs_written += 1
-                if rng.random() < args.error_corr_frac:
-                    ec_ids = tok.encode(synthesize_error_correction(rng)).ids + [eos_id]
-                    tok_buf.extend(ec_ids)
-                    bucket_toks += len(ec_ids)
-                if bucket_toks >= budget:
-                    break
+        src_iters[b] = _bucket_gen(b)
 
-    arr = np.asarray(tok_buf, dtype=np.uint16)
-    val_n = min(1048576, max(4096, arr.size // 20))
-    val_arr, tr_arr = arr[:val_n], arr[val_n:]
-    (out_dir / "val_0000.bin").write_bytes(val_arr.tobytes())
-    (out_dir / "train_0000.bin").write_bytes(tr_arr.tobytes())
-    manifest = {
-        "vocab_size": 32768,
-        "eos_id": eos_id,
-        "phase": args.phase,
-        "weights": weights,
-        "shards": [
-            {"file": "val_0000.bin", "tokens": int(val_arr.size), "sha256": hashlib.sha256(val_arr.tobytes()).hexdigest()},
-            {"file": "train_0000.bin", "tokens": int(tr_arr.size), "sha256": hashlib.sha256(tr_arr.tobytes()).hexdigest()},
-        ],
+    val_buf = array.array("H")
+    tr_buf = array.array("H")
+    val_written = False
+    shard_idx = 0
+    docs_written = 0
+    total_tokens = 0
+    tokens_by_bucket = {b: 0 for b in buckets}
+    shards_meta = []
+
+    def _write_manifest() -> None:
+        manifest = {
+            "vocab_size": 32768,
+            "eos_id": eos_id,
+            "phase": args.phase,
+            "weights": weights,
+            "tokens_by_bucket": tokens_by_bucket,
+            "shards": shards_meta,
+        }
+        tmp_p = out_dir / "manifest.json.tmp"
+        tmp_p.write_text(json.dumps(manifest, indent=2) + "\n")
+        os.replace(tmp_p, out_dir / "manifest.json")
+
+    def _flush_shard(filename: str, buf: array.array) -> None:
+        raw = buf.tobytes()
+        (out_dir / filename).write_bytes(raw)
+        sha = hashlib.sha256(raw).hexdigest()
+        shards_meta.append({"file": filename, "tokens": len(buf), "sha256": sha})
+        _write_manifest()
+        print(f"[v4_hq] wrote {filename} ({len(buf):,} tokens, total={total_tokens:,})", flush=True)
+
+    active_buckets = list(buckets)
+    while total_tokens < args.target_tokens and active_buckets:
+        active_probs = [weights[b] for b in active_buckets]
+        b = rng.choices(active_buckets, weights=active_probs, k=1)[0]
+        try:
+            row = next(src_iters[b])
+        except StopIteration:
+            active_buckets.remove(b)
+            continue
+
+        txt = _extract_text(row)
+        if not txt or not is_clean(txt) or dedup.seen_or_add(txt):
+            continue
+        if rng.random() < args.reversal_frac:
+            txt = synthesize_knowledge_reversal(txt)
+        ids = tok.encode(txt).ids + [eos_id]
+        docs_written += 1
+
+        if rng.random() < args.error_corr_frac:
+            ids.extend(tok.encode(synthesize_error_correction(rng)).ids + [eos_id])
+
+        tokens_by_bucket[b] += len(ids)
+        total_tokens += len(ids)
+
+        if not val_written:
+            val_buf.extend(ids)
+            if len(val_buf) >= args.val_tokens:
+                _flush_shard("val_0000.bin", val_buf)
+                val_buf = array.array("H")
+                val_written = True
+        else:
+            tr_buf.extend(ids)
+            if len(tr_buf) >= args.shard_tokens:
+                _flush_shard(f"train_{shard_idx:04d}.bin", tr_buf)
+                tr_buf = array.array("H")
+                shard_idx += 1
+
+    if not val_written and len(val_buf) > 0:
+        _flush_shard("val_0000.bin", val_buf)
+    if len(tr_buf) > 0 and (len(tr_buf) >= 1_000_000 or shard_idx == 0 or total_tokens < args.shard_tokens):
+        _flush_shard(f"train_{shard_idx:04d}.bin", tr_buf)
+
+    out = {
+        "STAGE2_V4_HQ_STREAM": "PASS",
+        "docs_written": docs_written,
+        "total_tokens": total_tokens,
+        "shards": len(shards_meta),
+        "tokens_by_bucket": tokens_by_bucket,
+        "out_dir": str(out_dir),
     }
-    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    out = {"STAGE2_V4_HQ_STREAM": "PASS", "docs_written": docs_written, "total_tokens": int(arr.size), "out_dir": str(out_dir)}
     print(json.dumps(out))
     return out
 
@@ -205,6 +275,8 @@ def main() -> None:
     ap.add_argument("--out-dir", type=Path, default=Path("/tmp/v4_hq_stream_test"))
     ap.add_argument("--tokenizer", type=Path, default=Path("/home/aurelien033/aurelius_zero/tokenizer/tokenizer.json"))
     ap.add_argument("--target-tokens", type=int, default=200_000)
+    ap.add_argument("--shard-tokens", type=int, default=50_000_000)
+    ap.add_argument("--val-tokens", type=int, default=1_048_576)
     ap.add_argument("--error-corr-frac", type=float, default=0.05)
     ap.add_argument("--reversal-frac", type=float, default=0.05)
     args = ap.parse_args()
