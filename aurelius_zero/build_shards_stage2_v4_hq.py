@@ -134,19 +134,87 @@ def run_smoke() -> dict:
     return out
 
 
+def stream_v4_shards(args) -> dict:
+    from datasets import load_dataset
+    from tokenizers import Tokenizer
+
+    tok = Tokenizer.from_file(str(args.tokenizer))
+    eos_id = 1
+    rng = random.Random(42)
+    dedup = BloomDedup()
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    weights = PHASE_WEIGHTS_V4[args.phase]
+    tok_buf: list[int] = []
+    docs_written = 0
+
+    for bucket, frac in weights.items():
+        budget = int(args.target_tokens * frac)
+        bucket_toks = 0
+        for src in SOURCES_V4[bucket]:
+            if bucket_toks >= budget:
+                break
+            try:
+                ds = load_dataset(src["ds"], src["cfg"], split=src["split"], streaming=True)
+            except Exception as exc:
+                print(f"[v4_hq] skipping {src['ds']}/{src['cfg']}: {exc}", flush=True)
+                continue
+            for row in ds:
+                txt = row.get("text") or row.get("content") or row.get("problem") or ""
+                if not txt or not is_clean(txt) or dedup.seen_or_add(txt):
+                    continue
+                if rng.random() < args.reversal_frac:
+                    txt = synthesize_knowledge_reversal(txt)
+                ids = tok.encode(txt).ids + [eos_id]
+                tok_buf.extend(ids)
+                bucket_toks += len(ids)
+                docs_written += 1
+                if rng.random() < args.error_corr_frac:
+                    ec_ids = tok.encode(synthesize_error_correction(rng)).ids + [eos_id]
+                    tok_buf.extend(ec_ids)
+                    bucket_toks += len(ec_ids)
+                if bucket_toks >= budget:
+                    break
+
+    arr = np.asarray(tok_buf, dtype=np.uint16)
+    val_n = min(1048576, max(4096, arr.size // 20))
+    val_arr, tr_arr = arr[:val_n], arr[val_n:]
+    (out_dir / "val_0000.bin").write_bytes(val_arr.tobytes())
+    (out_dir / "train_0000.bin").write_bytes(tr_arr.tobytes())
+    manifest = {
+        "vocab_size": 32768,
+        "eos_id": eos_id,
+        "phase": args.phase,
+        "weights": weights,
+        "shards": [
+            {"file": "val_0000.bin", "tokens": int(val_arr.size), "sha256": hashlib.sha256(val_arr.tobytes()).hexdigest()},
+            {"file": "train_0000.bin", "tokens": int(tr_arr.size), "sha256": hashlib.sha256(tr_arr.tobytes()).hexdigest()},
+        ],
+    }
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    out = {"STAGE2_V4_HQ_STREAM": "PASS", "docs_written": docs_written, "total_tokens": int(arr.size), "out_dir": str(out_dir)}
+    print(json.dumps(out))
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument("--stream", action="store_true")
     ap.add_argument("--phase", choices=("stable", "anneal"), default="stable")
-    ap.add_argument("--out-dir", type=Path, default=None)
-    ap.add_argument("--target-tokens", type=int, default=100_000_000)
+    ap.add_argument("--out-dir", type=Path, default=Path("/tmp/v4_hq_stream_test"))
+    ap.add_argument("--tokenizer", type=Path, default=Path("/home/aurelien033/aurelius_zero/tokenizer/tokenizer.json"))
+    ap.add_argument("--target-tokens", type=int, default=200_000)
     ap.add_argument("--error-corr-frac", type=float, default=0.05)
     ap.add_argument("--reversal-frac", type=float, default=0.05)
     args = ap.parse_args()
     if args.smoke:
         run_smoke()
         return
-    print(f"Configured V4 HQ builder (phase={args.phase}, target_tokens={args.target_tokens}); pass --smoke for offline test.")
+    if args.stream:
+        stream_v4_shards(args)
+        return
+    print(f"Configured V4 HQ builder (phase={args.phase}, target_tokens={args.target_tokens}); pass --smoke or --stream.")
 
 
 if __name__ == "__main__":

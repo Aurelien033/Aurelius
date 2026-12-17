@@ -4,15 +4,143 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import torch
 import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from train_4b_a1b import AureliusZeroLM, ModelConfig, _build_doc_metadata, _rms_scale
+from train_4b_a1b import AureliusZeroLM, ModelConfig, _build_doc_metadata, _rms_scale, apply_rotary_emb
+
+
+@dataclass
+class ZeroStateCache:
+    """Incremental O(1)-GDN + KV-Attn state cache for fast token-by-token decoding."""
+    gdn_S: dict[tuple[int, int], torch.Tensor] = field(default_factory=dict)
+    attn_k: dict[tuple[int, int], torch.Tensor] = field(default_factory=dict)
+    attn_v: dict[tuple[int, int], torch.Tensor] = field(default_factory=dict)
+    pos: int = 0
+
+
+def _gdn_step_cached(mix, x_in: torch.Tensor, cache: ZeroStateCache, key: tuple[int, int]) -> torch.Tensor:
+    B, T, D = x_in.shape
+    q = F.normalize(mix.q_proj(x_in).view(B, T, mix.nh, mix.hd).transpose(1, 2).float(), dim=-1, eps=1e-6)
+    k = F.normalize(mix.k_proj(x_in).view(B, T, mix.nh, mix.hd).transpose(1, 2).float(), dim=-1, eps=1e-6)
+    v = mix.v_proj(x_in).view(B, T, mix.nh, mix.hd).transpose(1, 2).float()
+    z = mix.z_proj(x_in).view(B, T, mix.nh, mix.hd).transpose(1, 2)
+    g = -F.softplus(mix.a_proj(x_in).float()).transpose(1, 2)
+    beta = torch.sigmoid(mix.b_proj(x_in).float()).transpose(1, 2)
+    if mix.gdn2_decoupled:
+        k = k * (2.0 * torch.sigmoid(mix.gdn2_erase(x_in).float())).view(B, T, mix.nh, mix.hd).transpose(1, 2)
+        k_n2 = k.pow(2).sum(dim=-1, keepdim=True)
+        k = k * (1.95 / (beta.unsqueeze(-1) * k_n2).clamp_min(1e-6)).clamp(max=1.0).sqrt()
+        v = v * (2.0 * torch.sigmoid(mix.gdn2_write(x_in).float())).view(B, T, mix.nh, mix.hd).transpose(1, 2)
+    S = cache.gdn_S.get(key)
+    if S is None:
+        S = q.new_zeros((B, mix.nh, mix.hd, mix.hd), dtype=torch.float32)
+    outs = []
+    for t in range(T):
+        S = torch.exp(g[:, :, t, None, None]) * S
+        kt = k[:, :, t, :]
+        vt = v[:, :, t, :]
+        bt = beta[:, :, t, None]
+        sk = torch.einsum("bhk,bhkv->bhv", kt, S)
+        S = S + torch.einsum("bhk,bhv->bhkv", kt, bt * (vt - sk))
+        outs.append(torch.einsum("bhk,bhkv->bhv", q[:, :, t, :], S))
+    cache.gdn_S[key] = S
+    y = mix.gn(torch.stack(outs, dim=2).to(x_in.dtype)) * F.silu(z)
+    return mix.o_proj(y.transpose(1, 2).contiguous().view(B, T, D))
+
+
+def _attn_step_cached(mix, x_in: torch.Tensor, cache: ZeroStateCache, key: tuple[int, int]) -> torch.Tensor:
+    B, T, _ = x_in.shape
+    q = mix.qn(mix.q(x_in).view(B, T, mix.nh, mix.hd)).transpose(1, 2)
+    k = mix.kn(mix.k(x_in).view(B, T, mix.nkv, mix.hd)).transpose(1, 2)
+    v = mix.v(x_in).view(B, T, mix.nkv, mix.hd).transpose(1, 2)
+    pos_ids = torch.arange(cache.pos, cache.pos + T, device=x_in.device, dtype=torch.long)
+    cos = mix._rope_cos[0, 0, pos_ids].unsqueeze(0).unsqueeze(1).to(q.dtype)
+    sin = mix._rope_sin[0, 0, pos_ids].unsqueeze(0).unsqueeze(1).to(q.dtype)
+    q = apply_rotary_emb(q, cos, sin)
+    k = apply_rotary_emb(k, cos, sin)
+    if key in cache.attn_k:
+        k_all = torch.cat([cache.attn_k[key], k], dim=2)
+        v_all = torch.cat([cache.attn_v[key], v], dim=2)
+    else:
+        k_all, v_all = k, v
+    cache.attn_k[key] = k_all
+    cache.attn_v[key] = v_all
+    k_rep = k_all.repeat_interleave(mix.nh // mix.nkv, dim=1)
+    v_rep = v_all.repeat_interleave(mix.nh // mix.nkv, dim=1)
+    if T == 1:
+        y = F.scaled_dot_product_attention(q, k_rep, v_rep, is_causal=False)
+    else:
+        S_len = k_all.shape[2]
+        q_pos = torch.arange(S_len - T, S_len, device=x_in.device)[:, None]
+        k_pos = torch.arange(S_len, device=x_in.device)[None, :]
+        y = F.scaled_dot_product_attention(q, k_rep, v_rep, attn_mask=(q_pos >= k_pos), is_causal=False)
+    if mix.attn_diff_gate:
+        y = mix._apply_diff_gate(y, x_in)
+    if mix.o_gate is not None:
+        y = y * (2.0 * torch.sigmoid(mix.o_gate(x_in)).transpose(1, 2).unsqueeze(-1))
+    return mix.o(y.transpose(1, 2).contiguous().view(B, T, -1))
+
+
+@torch.no_grad()
+def forward_step_cached(m: AureliusZeroLM, idx: torch.Tensor, cache: ZeroStateCache, n_passes: int | None = None) -> torch.Tensor:
+    """Incremental forward pass updating ZeroStateCache; returns logits [B, T, V]."""
+    B, T = idx.shape
+    h = m.emb(idx)
+    if m.cfg.use_xhc:
+        streams = h.new_zeros((B, T, 4, h.shape[-1]))
+        streams[:, :, 0, :] = h
+        h = streams
+    if m.cfg.loop_core > 0:
+        p_end, c_end = m.cfg.loop_prelude, m.cfg.loop_prelude + m.cfg.loop_core
+        passes = int(n_passes) if n_passes is not None else int(m.cfg.loop_passes)
+        exec_plan = [(i, 0) for i in range(p_end)] + [(i, k) for k in range(passes) for i in range(p_end, c_end)] + [(i, 0) for i in range(c_end, m.cfg.n_layers)]
+    else:
+        exec_plan = [(i, 0) for i in range(m.cfg.n_layers)]
+    for bi, p_idx in exec_plan:
+        blk = m.blocks[bi]
+        if blk.use_xhc:
+            if blk.n_passes > 1:
+                h = h.clone()
+                h[:, :, 0, :] = h[:, :, 0, :] + blk.pass_gate.to(h.dtype) * blk.pass_emb.weight[min(p_idx, blk.n_passes - 1)].to(h.dtype)
+            xin = blk.xhc1.read(h)
+            my = _attn_step_cached(blk.mix, blk.n1(xin), cache, (bi, p_idx)) if blk.is_attn else _gdn_step_cached(blk.mix, blk.n1(xin), cache, (bi, p_idx))
+            h = blk.xhc1.write(h, my)
+            xin_moe = blk.xhc2.read(h)
+            h = blk.xhc2.write(h, blk.moe(blk.n2(xin_moe), pass_idx=p_idx))
+        else:
+            if blk.n_passes > 1:
+                h = h + blk.pass_gate.to(h.dtype) * blk.pass_emb.weight[min(p_idx, blk.n_passes - 1)].to(h.dtype)
+            my = _attn_step_cached(blk.mix, blk.n1(h), cache, (bi, p_idx)) if blk.is_attn else _gdn_step_cached(blk.mix, blk.n1(h), cache, (bi, p_idx))
+            h = h + my
+            h = h + blk.moe(blk.n2(h), pass_idx=p_idx)
+    cache.pos += T
+    if m.cfg.use_xhc:
+        h = h[:, :, 0, :]
+    return m.head(m.norm(h))
+
+
+@torch.no_grad()
+def cached_greedy_generate(m: AureliusZeroLM, prompt_ids: torch.Tensor, max_new_tokens: int, n_passes: int = 2) -> tuple[torch.Tensor, dict]:
+    m.eval()
+    cache = ZeroStateCache()
+    t0 = time.time()
+    logits = forward_step_cached(m, prompt_ids, cache, n_passes=n_passes)
+    nxt = logits[:, -1:, :].argmax(dim=-1)
+    gen = [nxt]
+    for _ in range(max_new_tokens - 1):
+        logits = forward_step_cached(m, nxt, cache, n_passes=n_passes)
+        nxt = logits[:, -1:, :].argmax(dim=-1)
+        gen.append(nxt)
+    dt = max(1e-6, time.time() - t0)
+    return torch.cat([prompt_ids] + gen, dim=1), {"tok_per_s": round(max_new_tokens / dt, 2), "elapsed_s": round(dt, 4)}
 
 
 def forward_logits(
@@ -343,6 +471,10 @@ def run_smoke() -> dict:
         ce_chk = float(F.cross_entropy(logits.reshape(-1, 256).float(), tgt.reshape(-1)).item())
     assert abs(ce_ref - ce_chk) < 1e-5, f"forward_logits mismatch: {ce_ref} vs {ce_chk}"
 
+    g2_seq, _ = greedy_generate(m, idx, max_new_tokens=16, n_passes=2)
+    c2_seq, c2_stats = cached_greedy_generate(m, idx, max_new_tokens=16, n_passes=2)
+    assert torch.equal(g2_seq, c2_seq), "ZeroStateCache greedy parity mismatch!"
+
     g_seq, g_stats = greedy_generate(m, idx, max_new_tokens=16, n_passes=3)
     s_seq, s_stats = speculative_generate(m, idx, max_new_tokens=16, draft_passes=1, verify_passes=3, gamma=4, temperature=0.0)
     a_seq, a_stats = speculative_generate(m, idx, max_new_tokens=16, draft_passes=1, verify_passes=3, adaptive_gamma=True, temperature=0.0)
@@ -359,7 +491,9 @@ def run_smoke() -> dict:
         "ce_diff": round(abs(ce_ref - ce_chk), 8),
         "lossless_parity": True,
         "adaptive_parity": True,
+        "cached_parity": True,
         "bon_pass": True,
+        "cached_stats": c2_stats,
         "spec_stats": s_stats,
         "adaptive_stats": a_stats,
         "taps_stats": t_stats,
@@ -398,10 +532,43 @@ def run_bench_cuda(out_json: Path | None) -> dict:
     return res
 
 
+def run_bench_cache_cuda(out_json: Path | None) -> dict:
+    assert torch.cuda.is_available(), "--bench-cache-cuda requires CUDA"
+    torch.manual_seed(0)
+    cfg = ModelConfig(
+        d=512, n_layers=8, n_heads=8, n_kv=2, n_experts=8, top_k=1, h_exp=256,
+        vocab_size=4096, seq_len=256, chunk_size=32, use_xhc=True,
+        loop_prelude=2, loop_core=4, loop_passes=2, shared_expert=True, doc_mask=False,
+        router_ss_aste=True, attn_diff_gate=True,
+    )
+    m = AureliusZeroLM(cfg).cuda().bfloat16().eval()
+    prompt = torch.randint(2, 4096, (1, 64), device="cuda")
+    _ = cached_greedy_generate(m, prompt, max_new_tokens=4, n_passes=2)
+    torch.cuda.synchronize()
+    g_seq, g_stats = greedy_generate(m, prompt, max_new_tokens=32, n_passes=2)
+    torch.cuda.synchronize()
+    c_seq, c_stats = cached_greedy_generate(m, prompt, max_new_tokens=32, n_passes=2)
+    torch.cuda.synchronize()
+    parity = bool(torch.equal(g_seq, c_seq))
+    assert parity, "CUDA ZeroStateCache parity mismatch!"
+    res = {
+        "BENCH_CACHE_CUDA_PASS": True,
+        "cached_parity": parity,
+        "uncached_p2": g_stats,
+        "cached_p2": c_stats,
+        "speedup": round(c_stats["tok_per_s"] / max(1e-6, g_stats["tok_per_s"]), 3),
+    }
+    if out_json is not None:
+        out_json.write_text(json.dumps(res, indent=2) + "\n")
+    print(json.dumps(res, indent=2))
+    return res
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--smoke", action="store_true")
     ap.add_argument("--bench-cuda", action="store_true")
+    ap.add_argument("--bench-cache-cuda", action="store_true")
     ap.add_argument("--out-json", type=Path, default=None)
     args = ap.parse_args()
     if args.smoke:
@@ -410,7 +577,10 @@ def main() -> None:
     if args.bench_cuda:
         run_bench_cuda(args.out_json)
         return
-    print("Use --smoke or --bench-cuda.")
+    if args.bench_cache_cuda:
+        run_bench_cache_cuda(args.out_json)
+        return
+    print("Use --smoke, --bench-cuda, or --bench-cache-cuda.")
 
 
 if __name__ == "__main__":

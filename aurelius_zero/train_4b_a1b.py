@@ -135,6 +135,7 @@ class ModelConfig:
     gdn_gate_thermostat: float = 0.0
     attn_diff_gate: bool = False
     res_norm_thermostat: float = 0.0
+    loop_sparse_moe_frac: float = 1.0
 
 
 PRESETS = {
@@ -713,6 +714,7 @@ class AuxFreeSparseMoE(nn.Module):
         self.router_z_loss = float(cfg.router_z_loss)
         self._last_z_loss = None
         self.moe_thought_router = bool(cfg.moe_thought_router)
+        self.loop_sparse_moe_frac = float(cfg.loop_sparse_moe_frac)
         self.mlp_pass_adapter = bool(cfg.mlp_pass_adapter)
         if self.mlp_pass_adapter:
             self.pass_mlp_gain = nn.Parameter(torch.zeros(max(1, n_passes), 1))
@@ -801,23 +803,35 @@ class AuxFreeSparseMoE(nn.Module):
         else:
             topk_idx = parent_idx
         out = torch.zeros_like(flat)
-        if self.grouped_moe and flat.is_cuda and hasattr(F, "grouped_mm") and torch.cuda.get_device_capability(flat.device) >= (9, 0):
+        act_idx = None
+        if pass_idx >= 1 and 0.0 < self.loop_sparse_moe_frac < 1.0 and flat.shape[0] > 1:
+            score = (delta_z.reshape(-1, D) if delta_z is not None else flat).detach().float().norm(dim=-1)
+            k_act = max(1, int(flat.shape[0] * self.loop_sparse_moe_frac))
+            act_idx = torch.topk(score, k_act, sorted=False).indices
+            flat_r = flat[act_idx]
+            topk_idx_r = topk_idx[act_idx]
+            topk_w_r = topk_w[act_idx]
+            keep_mask_r = keep_mask[act_idx] if keep_mask is not None else None
+        else:
+            flat_r, topk_idx_r, topk_w_r, keep_mask_r = flat, topk_idx, topk_w, keep_mask
+        out_r = torch.zeros_like(flat_r)
+        if self.grouped_moe and flat_r.is_cuda and hasattr(F, "grouped_mm") and torch.cuda.get_device_capability(flat_r.device) >= (9, 0):
             if self.top_k == 1:
-                ids = topk_idx.squeeze(-1)
+                ids = topk_idx_r.squeeze(-1)
                 order = torch.argsort(ids)
                 inv_order = torch.argsort(order)
-                x_sorted = flat[order].bfloat16()
+                x_sorted = flat_r[order].bfloat16()
                 counts = torch.bincount(ids, minlength=self.n_experts)
                 offs = counts.cumsum(0).to(torch.int32)
                 h1 = F.grouped_mm(x_sorted, self.experts.w1.bfloat16(), offs=offs)
                 h3 = F.grouped_mm(x_sorted, self.experts.w3.bfloat16(), offs=offs)
                 h_e = self._swiglu(h1, h3)
                 o_sorted = F.grouped_mm(h_e, self.experts.w2.bfloat16(), offs=offs)
-                out = (o_sorted[inv_order] * topk_w.squeeze(-1).unsqueeze(-1)).to(flat.dtype)
+                out_r = (o_sorted[inv_order] * topk_w_r.squeeze(-1).unsqueeze(-1)).to(flat_r.dtype)
             else:
-                ids = topk_idx.reshape(-1)
-                w_flat = topk_w.reshape(-1, 1)
-                flat_rep = flat.repeat_interleave(self.top_k, dim=0)
+                ids = topk_idx_r.reshape(-1)
+                w_flat = topk_w_r.reshape(-1, 1)
+                flat_rep = flat_r.repeat_interleave(self.top_k, dim=0)
                 order = torch.argsort(ids)
                 inv_order = torch.argsort(order)
                 x_sorted = flat_rep[order].bfloat16()
@@ -827,14 +841,14 @@ class AuxFreeSparseMoE(nn.Module):
                 h3 = F.grouped_mm(x_sorted, self.experts.w3.bfloat16(), offs=offs)
                 h_e = self._swiglu(h1, h3)
                 o_sorted = F.grouped_mm(h_e, self.experts.w2.bfloat16(), offs=offs)
-                out = (o_sorted[inv_order] * w_flat).view(flat.shape[0], self.top_k, D).sum(dim=1).to(flat.dtype)
+                out_r = (o_sorted[inv_order] * w_flat).view(flat_r.shape[0], self.top_k, D).sum(dim=1).to(flat_r.dtype)
         else:
             for ei in range(self.n_experts):
-                mask = (topk_idx == ei) & keep_mask if keep_mask is not None else (topk_idx == ei)
+                mask = (topk_idx_r == ei) & keep_mask_r if keep_mask_r is not None else (topk_idx_r == ei)
                 if not mask.any():
                     continue
                 tok_idx, k_pos = torch.where(mask)
-                xi = flat[tok_idx]
+                xi = flat_r[tok_idx]
                 if self.use_fp8 and xi.is_cuda and xi.shape[0] >= 16 and torch.cuda.get_device_capability(xi.device) >= (8, 9):
                     m_orig = xi.shape[0]
                     m_pad = ((m_orig + 15) // 16) * 16
@@ -843,10 +857,14 @@ class AuxFreeSparseMoE(nn.Module):
                     h3 = _FP8LinearFn.apply(xi_p, self.experts.w3[ei].t(), None)
                     h_e = self._swiglu(h1, h3)
                     o_e = _FP8LinearFn.apply(h_e, self.experts.w2[ei].t(), None)[:m_orig]
-                    out.index_add_(0, tok_idx, o_e * topk_w[tok_idx, k_pos].unsqueeze(-1))
+                    out_r.index_add_(0, tok_idx, o_e * topk_w_r[tok_idx, k_pos].unsqueeze(-1))
                 else:
                     h_e = self._swiglu(xi @ self.experts.w1[ei], xi @ self.experts.w3[ei])
-                    out.index_add_(0, tok_idx, (h_e @ self.experts.w2[ei]) * topk_w[tok_idx, k_pos].unsqueeze(-1))
+                    out_r.index_add_(0, tok_idx, (h_e @ self.experts.w2[ei]) * topk_w_r[tok_idx, k_pos].unsqueeze(-1))
+        if act_idx is not None:
+            out.index_copy_(0, act_idx, out_r)
+        else:
+            out = out_r
         if self.shared_expert:
             sh = self.sw2(self._swiglu(self.sw1(flat), self.sw3(flat)))
             if self.sh_gate is not None:
@@ -2395,6 +2413,7 @@ def main():
     ap.add_argument("--gdn-gate-thermostat", type=float, default=0.0)
     ap.add_argument("--attn-diff-gate", action="store_true")
     ap.add_argument("--res-norm-thermostat", type=float, default=0.0)
+    ap.add_argument("--loop-sparse-moe-frac", type=float, default=1.0)
     ap.add_argument("--qk-clip", type=float, default=0.0)
     ap.add_argument("--act-ckpt-every", type=int, default=1)
     ap.add_argument("--wsd-decay-frac", type=float, default=0.15)
@@ -2593,6 +2612,7 @@ def main():
     cfg.gdn_gate_thermostat = float(args.gdn_gate_thermostat)
     cfg.attn_diff_gate = bool(args.attn_diff_gate)
     cfg.res_norm_thermostat = float(args.res_norm_thermostat)
+    cfg.loop_sparse_moe_frac = float(args.loop_sparse_moe_frac)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     manifest_bytes = (Path(args.shards_dir) / "manifest.json").read_bytes()
     manifest = json.loads(manifest_bytes)
