@@ -1,0 +1,35 @@
+{
+  "experiment": "valres_canon_a1",
+  "arms": [
+    {
+      "name": "baseline",
+      "attn_value_residual": false,
+      "canon_a": false,
+      "elapsed_s": 1280.68,
+      "val_loss_p1": 7.1788,
+      "val_loss_p2": 7.1359,
+      "val_loss_p3": 7.1355,
+      "val_loss_p4": 7.1499
+    },
+    {
+      "name": "valres_only",
+      "attn_value_residual": true,
+      "canon_a": false,
+      "elapsed_s": 1276.56,
+      "val_loss_p1": 7.2522,
+      "val_loss_p2": 7.2469,
+      "val_loss_p3": 7.2797,
+      "val_loss_p4": 7.3232
+    },
+    {
+      "name": "valres_plus_canon_a",
+      "attn_value_residual": true,
+      "canon_a": true,
+      "elapsed_s": 1284.3,
+      "val_loss_p1": 7.2363,
+      "val_loss_p2": 7.2649,
+      "val_loss_p3": 7.3022,
+      "val_loss_p4": 7.3394
+    }
+  ]
+}

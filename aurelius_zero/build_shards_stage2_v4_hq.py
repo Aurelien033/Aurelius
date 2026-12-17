@@ -9,6 +9,7 @@ import json
 import os
 import random
 import re
+import sys
 import tempfile
 from pathlib import Path
 
@@ -21,24 +22,23 @@ PHASE_WEIGHTS_V4 = {
 
 SOURCES_V4 = {
     "web_hq": [
-        {"ds": "nvidia/ClimbMix", "cfg": "default", "split": "train"},
-        {"ds": "HuggingFaceFW/fineweb-edu", "cfg": "sample-10BT", "split": "train"},
+        {"ds": "HuggingFaceFW/fineweb-edu", "cfg": "sample-10BT", "split": "train", "skip": 300000},
+        {"ds": "HuggingFaceFW/fineweb-edu", "cfg": "sample-100BT", "split": "train", "skip": 50000},
     ],
     "code_real": [
-        {"ds": "HuggingFaceTB/stack-edu", "cfg": "Python", "split": "train"},
-        {"ds": "HuggingFaceTB/stack-edu", "cfg": "Rust", "split": "train"},
         {"ds": "open-r1/codeforces-cots", "cfg": "solutions", "split": "train"},
+        {"ds": "ajibawa-2023/Code-290k-ShareGPT", "cfg": "default", "split": "train"},
     ],
     "math_clean": [
-        {"ds": "HuggingFaceTB/finemath", "cfg": "finemath-4plus", "split": "train"},
-        {"ds": "nvidia/Nemotron-CC-Math", "cfg": "default", "split": "train"},
+        {"ds": "HuggingFaceTB/finemath", "cfg": "finemath-4plus", "split": "train", "skip": 80000},
+        {"ds": "open-r1/OpenR1-Math-220k", "cfg": "default", "split": "train"},
     ],
     "stem_textbooks": [
-        {"ds": "HuggingFaceTB/smollm-corpus", "cfg": "cosmopedia-v2", "split": "train"},
-        {"ds": "HuggingFaceTB/finemath", "cfg": "infiwebmath-4plus", "split": "train"},
+        {"ds": "HuggingFaceTB/smollm-corpus", "cfg": "cosmopedia-v2", "split": "train", "skip": 200000},
+        {"ds": "HuggingFaceTB/finemath", "cfg": "infiwebmath-4plus", "split": "train", "skip": 50000},
     ],
     "think_verified": [
-        {"ds": "open-thoughts/OpenThoughts3-1.2M", "cfg": "default", "split": "train"},
+        {"ds": "open-thoughts/OpenThoughts3-1.2M", "cfg": "default", "split": "train", "skip": 50000},
         {"ds": "bespokelabs/Bespoke-Stratos-17k", "cfg": "default", "split": "train"},
     ],
 }
@@ -153,6 +153,10 @@ def _extract_text(row: dict) -> str:
     sol = row.get("solution") or row.get("generation")
     if prob and sol:
         return f"Problem: {prob}\nSolution: {sol}"
+    prompt = row.get("prompt") or row.get("description")
+    gen = row.get("generation")
+    if prompt and gen:
+        return f"{prompt}\n{gen}"
     return row.get("text") or row.get("content") or row.get("code") or (str(prob) if prob else "")
 
 
@@ -176,7 +180,18 @@ def stream_v4_shards(args) -> dict:
             for src in SOURCES_V4[bucket_name]:
                 try:
                     ds = load_dataset(src["ds"], src["cfg"], split=src["split"], streaming=True)
+                    if src.get("skip", 0) > 0:
+                        ds = ds.skip(src["skip"])
+                    empty_streak = 0
                     for row in ds:
+                        txt = _extract_text(row)
+                        if not txt:
+                            empty_streak += 1
+                            if empty_streak >= 20:
+                                print(f"[v4_hq] skipping empty-text source {src['ds']}/{src['cfg']}", flush=True)
+                                break
+                            continue
+                        empty_streak = 0
                         yield row
                 except Exception as exc:
                     print(f"[v4_hq] skipping {src['ds']}/{src['cfg']}: {exc}", flush=True)
@@ -285,7 +300,9 @@ def main() -> None:
         return
     if args.stream:
         stream_v4_shards(args)
-        return
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(0)
     print(f"Configured V4 HQ builder (phase={args.phase}, target_tokens={args.target_tokens}); pass --smoke or --stream.")
 
 
