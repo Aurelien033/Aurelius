@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import array
+import gc
 import hashlib
 import json
 import os
@@ -289,18 +290,11 @@ def stream_v5_shards(args) -> dict:
     weights = PHASE_WEIGHTS_V5[args.phase]
     buckets = list(weights.keys())
 
-    # Round-robin iterators per bucket
-    bucket_iters: dict[str, list[tuple[dict, object, int]]] = {}
+    # Lazy 1-open-iterator-per-bucket round-robin state (<= 6 open streams total, <3 GiB RAM)
+    bucket_sources: dict[str, list[dict]] = {b: list(SOURCES_V5[b]) for b in buckets}
     bucket_rr: dict[str, int] = {b: 0 for b in buckets}
-    for b in buckets:
-        entries = []
-        for src in SOURCES_V5[b]:
-            try:
-                it = _open_source_iter(src)
-                entries.append([src, it, 0])
-            except Exception as exc:
-                print(f"[v5_hq] skipping {src['ds']}/{src.get('cfg') or src.get('data_dir')}: {exc}", flush=True)
-        bucket_iters[b] = entries
+    bucket_consumed: dict[str, dict[int, int]] = {b: {} for b in buckets}
+    bucket_active: dict[str, list | None] = {b: None for b in buckets}
 
     val_buf = array.array("H")
     tr_buf = array.array("H")
@@ -333,20 +327,42 @@ def stream_v5_shards(args) -> dict:
         print(f"[v5_hq] wrote {filename} ({len(buf):,} tokens, total={total_tokens:,})", flush=True)
 
     def _next_from_bucket(b: str):
-        entries = bucket_iters[b]
-        while entries:
-            idx = bucket_rr[b] % len(entries)
-            src, it, empty_streak = entries[idx]
-            bucket_rr[b] = (idx + 1) % len(entries)
+        srcs = bucket_sources[b]
+        while srcs:
+            if bucket_active[b] is None:
+                idx = bucket_rr[b] % len(srcs)
+                src = srcs[idx]
+                bucket_rr[b] = (idx + 1) % len(srcs)
+                try:
+                    src_with_skip = dict(src)
+                    src_with_skip["skip"] = int(src.get("skip", 0)) + int(bucket_consumed[b].get(idx, 0))
+                    it = _open_source_iter(src_with_skip)
+                    bucket_active[b] = [idx, src, it, 0, 0]
+                except Exception as exc:
+                    print(f"[v5_hq] skipping {src['ds']}/{src.get('cfg') or src.get('data_dir')}: {exc}", flush=True)
+                    srcs.pop(idx)
+                    continue
+
+            idx, src, it, docs_turn, empty_streak = bucket_active[b]
             try:
                 row = next(it)
             except StopIteration:
-                entries.pop(idx)
+                bucket_active[b] = None
+                srcs.pop(idx)
+                gc.collect()
                 continue
             except Exception as exc:
                 print(f"[v5_hq] stream error {src['ds']}: {exc}", flush=True)
-                entries.pop(idx)
+                bucket_active[b] = None
+                srcs.pop(idx)
+                gc.collect()
                 continue
+
+            bucket_consumed[b][idx] = bucket_consumed[b].get(idx, 0) + 1
+            bucket_active[b][3] += 1
+            if bucket_active[b][3] >= args.docs_per_source:
+                bucket_active[b] = None
+                gc.collect()
 
             if src.get("filter") == "eng_lid":
                 if row.get("full_doc_lid") != "eng_Latn" or float(row.get("full_doc_lid_score") or 0.0) < 0.8:
@@ -354,12 +370,16 @@ def stream_v5_shards(args) -> dict:
 
             txt = _extract_text(row)
             if not txt:
-                entries[idx][2] += 1
-                if entries[idx][2] >= 20:
-                    print(f"[v5_hq] skipping empty-text source {src['ds']}/{src.get('cfg')}", flush=True)
-                    entries.pop(idx)
+                if bucket_active[b] is not None:
+                    bucket_active[b][4] += 1
+                    if bucket_active[b][4] >= 20:
+                        print(f"[v5_hq] skipping empty-text source {src['ds']}/{src.get('cfg')}", flush=True)
+                        bucket_active[b] = None
+                        srcs.pop(idx)
+                        gc.collect()
                 continue
-            entries[idx][2] = 0
+            if bucket_active[b] is not None:
+                bucket_active[b][4] = 0
 
             min_c = int(src.get("min_chars", 0))
             if min_c > 0 and len(txt) < min_c:
@@ -370,7 +390,7 @@ def stream_v5_shards(args) -> dict:
             return txt
         return None
 
-    active_buckets = [b for b in buckets if bucket_iters[b]]
+    active_buckets = [b for b in buckets if bucket_sources[b]]
     while total_tokens < args.target_tokens and active_buckets:
         denom = max(1, total_tokens)
         b = max(active_buckets, key=lambda bk: weights[bk] - (tokens_by_bucket[bk] / denom))
@@ -431,6 +451,7 @@ def main() -> None:
     ap.add_argument("--target-tokens", type=int, default=200_000)
     ap.add_argument("--shard-tokens", type=int, default=50_000_000)
     ap.add_argument("--val-tokens", type=int, default=1_048_576)
+    ap.add_argument("--docs-per-source", type=int, default=500)
     ap.add_argument("--error-corr-frac", type=float, default=0.05)
     ap.add_argument("--reversal-frac", type=float, default=0.05)
     args = ap.parse_args()
