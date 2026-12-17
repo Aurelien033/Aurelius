@@ -132,7 +132,17 @@ PY_CHECK
   RESUME_OR_INIT="--init-from-safetensors $UPCYCLED_ST"
 fi
 
-echo "[stage2-leg${LEG_NUM}] Target=${TARGET_STEPS}/${TOTAL_STEPS} flags: $FLAGS $RESUME_OR_INIT"
+STAGE2_CURRICULUM="${STAGE2_CURRICULUM:-standard}"
+CURRICULUM_FLAGS=""
+if [ "$STAGE2_CURRICULUM" = "k1_to_k2" ]; then
+  if [ "$LEG_NUM" -le 4 ]; then
+    CURRICULUM_FLAGS="--loop-passes 1"
+  else
+    CURRICULUM_FLAGS="--loop-passes 2"
+  fi
+fi
+
+echo "[stage2-leg${LEG_NUM}] Target=${TARGET_STEPS}/${TOTAL_STEPS} curriculum=${STAGE2_CURRICULUM} flags: $FLAGS $CURRICULUM_FLAGS $RESUME_OR_INIT"
 if [ "${STAGE2_DRY_RUN_MEM_GATE:-0}" = "1" ] || [[ " $* " == *" --dry-run-mem-gate "* ]]; then
   echo "[stage2-dry-run] SHARDS_DIR=$SHARDS_DIR"
   echo "[stage2-dry-run] INIT_ST=$INIT_ST ACT_CKPT_EVERY=$STAGE2_ACT_CKPT_EVERY"
@@ -147,6 +157,7 @@ exec /home/aurelien033/.venvs/q35/bin/python -I -u /home/aurelien033/aurelius_ze
   --grad-accum "$STAGE2_GACC" \
   $LIGER_FLAG \
   $V2_FLAGS \
+  $CURRICULUM_FLAGS \
   --n-experts 28 \
   --parent-experts 23 \
   --freeze-parent-router \

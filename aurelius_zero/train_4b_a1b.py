@@ -136,6 +136,8 @@ class ModelConfig:
     attn_diff_gate: bool = False
     res_norm_thermostat: float = 0.0
     loop_sparse_moe_frac: float = 1.0
+    attn_value_residual: bool = False
+    canon_a: bool = False
 
 
 PRESETS = {
@@ -297,6 +299,9 @@ class CausalSelfAttn(nn.Module):
             self.diff_gate_proj = nn.Linear(cfg.d, self.nh, bias=True)
             nn.init.zeros_(self.diff_gate_proj.weight)
             nn.init.zeros_(self.diff_gate_proj.bias)
+        self.attn_value_residual = bool(cfg.attn_value_residual)
+        if self.attn_value_residual:
+            self.val_res_alpha = nn.Parameter(torch.zeros(self.nkv))
         self.sinks = nn.Parameter(torch.full((self.nh,), -20.0)) if cfg.attn_sink else None
         self.qn, self.kn = RMSNorm(self.hd), RMSNorm(self.hd)
         inv_freq = 1.0 / (500000.0 ** (torch.arange(0, self.hd, 2, dtype=torch.float32) / self.hd))
@@ -312,10 +317,16 @@ class CausalSelfAttn(nn.Module):
         lam = torch.tanh(self.diff_alpha).view(1, self.nh, 1, 1) * torch.sigmoid(self.diff_gate_proj(x)).transpose(1, 2).unsqueeze(-1)
         return y - lam.to(y.dtype) * y_sib
 
-    def forward(self, x, pos_ids=None, attn_mask=None, cu_seqlens=None):
+    def forward(self, x, pos_ids=None, attn_mask=None, cu_seqlens=None, v0=None, return_v=False):
         B, T, _ = x.shape
         q = self.qn(self.q(x).view(B, T, self.nh, self.hd)).transpose(1, 2)
         k = self.kn(self.k(x).view(B, T, self.nkv, self.hd)).transpose(1, 2)
+        v_raw = self.v(x).view(B, T, self.nkv, self.hd)
+        if self.attn_value_residual and v0 is not None:
+            g = torch.tanh(self.val_res_alpha).view(1, 1, self.nkv, 1).to(v_raw.dtype)
+            v_mix = (1.0 - g) * v_raw + g * v0.to(v_raw.dtype)
+        else:
+            v_mix = v_raw
         if pos_ids is not None:
             cos = self._rope_cos[0, 0, pos_ids].unsqueeze(1).to(q.dtype)
             sin = self._rope_sin[0, 0, pos_ids].unsqueeze(1).to(q.dtype)
@@ -351,7 +362,7 @@ class CausalSelfAttn(nn.Module):
             if self.qk_l2_clip_threshold > 0.0:
                 tau = self.qk_l2_clip_threshold
                 k_bth = k_bth * (tau / k_bth.float().norm(dim=-1, keepdim=True).clamp(min=tau)).to(k_bth.dtype)
-            v_bth = self.v(x).view(B, T, self.nkv, self.hd)
+            v_bth = v_mix
             if self.use_value_norm_no_gamma:
                 vf = v_bth.float()
                 v_bth = (vf * torch.rsqrt(vf.pow(2).mean(dim=-1, keepdim=True) + 1e-6)).to(v_bth.dtype)
@@ -368,9 +379,10 @@ class CausalSelfAttn(nn.Module):
                 y = self._apply_diff_gate(y, x)
             if self.o_gate is not None:
                 y = y * (2.0 * torch.sigmoid(self.o_gate(x)).transpose(1, 2).unsqueeze(-1))
-            return self.o(y.transpose(1, 2).contiguous().view(B, T, -1))
+            out = self.o(y.transpose(1, 2).contiguous().view(B, T, -1))
+            return (out, v_raw) if return_v else out
         k = k.repeat_interleave(self.nh // self.nkv, dim=1)
-        v = self.v(x).view(B, T, self.nkv, self.hd).transpose(1, 2).repeat_interleave(self.nh // self.nkv, dim=1)
+        v = v_mix.transpose(1, 2).repeat_interleave(self.nh // self.nkv, dim=1)
         if self.use_value_norm_no_gamma:
             vf = v.float()
             v = (vf * torch.rsqrt(vf.pow(2).mean(dim=-1, keepdim=True) + 1e-6)).to(v.dtype)
@@ -398,7 +410,8 @@ class CausalSelfAttn(nn.Module):
             y = self._apply_diff_gate(y, x)
         if self.o_gate is not None:
             y = y * (2.0 * torch.sigmoid(self.o_gate(x)).transpose(1, 2).unsqueeze(-1))
-        return self.o(y.transpose(1, 2).contiguous().view(B, T, -1))
+        out = self.o(y.transpose(1, 2).contiguous().view(B, T, -1))
+        return (out, v_raw) if return_v else out
 
 
 class ChunkGDN(nn.Module):
@@ -1020,8 +1033,20 @@ class AureliusZeroBlock(nn.Module):
                 self.kappa_surp = nn.Parameter(torch.zeros(1))
         if self.sage_clr:
             self.psi_esc = nn.Parameter(torch.zeros(1))
+        self.canon_a = bool(cfg.canon_a)
+        if self.canon_a:
+            self.canon_conv = nn.Conv1d(cfg.d, cfg.d, kernel_size=4, groups=cfg.d, bias=False)
+            self.canon_gate = nn.Parameter(torch.zeros(1))
 
-    def forward(self, x, pass_idx: int = 0, pos_ids=None, attn_mask=None, cu_seqlens=None, doc_ids=None, delta_z=None):
+    def _apply_canon(self, z: torch.Tensor) -> torch.Tensor:
+        if not self.canon_a:
+            return z
+        # Causal depthwise conv1d over sequence dimension [B, T, D]
+        zc = F.pad(z.transpose(1, 2), (3, 0))
+        conv_out = self.canon_conv(zc).transpose(1, 2)
+        return z + torch.tanh(self.canon_gate).to(z.dtype) * conv_out
+
+    def forward(self, x, pass_idx: int = 0, pos_ids=None, attn_mask=None, cu_seqlens=None, doc_ids=None, delta_z=None, v0=None, return_v=False):
         if self.use_xhc:
             # x is [B, T, 4, D]
             if self.n_passes > 1:
@@ -1029,10 +1054,17 @@ class AureliusZeroBlock(nn.Module):
                 x = x.clone()
                 x[:, :, 0, :] = x[:, :, 0, :] + self.pass_gate.to(x.dtype) * self.pass_emb.weight[p_idx].to(x.dtype)
             xin = self.xhc1.read(x)
+            xin_n1 = self._apply_canon(self.n1(xin))
+            v_out = None
             if self.is_attn:
-                my, aux = self.mix(self.n1(xin), pos_ids=pos_ids, attn_mask=attn_mask, cu_seqlens=cu_seqlens), x.new_zeros((), dtype=torch.float32)
+                mix_out = self.mix(xin_n1, pos_ids=pos_ids, attn_mask=attn_mask, cu_seqlens=cu_seqlens, v0=v0, return_v=return_v)
+                if return_v:
+                    my, v_out = mix_out
+                else:
+                    my = mix_out
+                aux = x.new_zeros((), dtype=torch.float32)
             else:
-                my, aux = self.mix(self.n1(xin), cu_seqlens=cu_seqlens, doc_ids=doc_ids, pos_ids=pos_ids)
+                my, aux = self.mix(xin_n1, cu_seqlens=cu_seqlens, doc_ids=doc_ids, pos_ids=pos_ids)
             if self.cp_dves and pass_idx > 0:
                 if self.is_attn:
                     u_dir = self.u_proj(my)
@@ -1062,15 +1094,21 @@ class AureliusZeroBlock(nn.Module):
             x = self.xhc2.write(x, moe_out)
             if self.moe._last_z_loss is not None:
                 aux = aux + self.moe._last_z_loss
-            return x, aux
+            return (x, aux, v_out) if return_v else (x, aux)
         if self.n_passes > 1:
             p_idx = min(pass_idx, self.n_passes - 1)
             x = x + self.pass_gate.to(x.dtype) * self.pass_emb.weight[p_idx].to(x.dtype)
+        x_n1 = self._apply_canon(self.n1(x))
+        v_out = None
         if self.is_attn:
-            my = self.mix(self.n1(x), pos_ids=pos_ids, attn_mask=attn_mask, cu_seqlens=cu_seqlens)
+            mix_out = self.mix(x_n1, pos_ids=pos_ids, attn_mask=attn_mask, cu_seqlens=cu_seqlens, v0=v0, return_v=return_v)
+            if return_v:
+                my, v_out = mix_out
+            else:
+                my = mix_out
             aux = x.new_zeros((), dtype=torch.float32)
         else:
-            my, aux = self.mix(self.n1(x), cu_seqlens=cu_seqlens, doc_ids=doc_ids, pos_ids=pos_ids)
+            my, aux = self.mix(x_n1, cu_seqlens=cu_seqlens, doc_ids=doc_ids, pos_ids=pos_ids)
         if self.cp_dves and pass_idx > 0:
             if self.is_attn:
                 my = my + self.beta_v.to(my.dtype) * self.u_proj(my) - self.alpha_diff.to(my.dtype) * (my - x)
@@ -1087,7 +1125,7 @@ class AureliusZeroBlock(nn.Module):
             esc_mask = (drift >= thresh).to(moe_out.dtype)
             moe_out = moe_out + self.psi_esc.to(moe_out.dtype) * esc_mask * moe_out
         x = x + moe_out
-        return x, aux
+        return (x, aux, v_out) if return_v else (x, aux)
 
 
 class EngramMemory(nn.Module):
@@ -1273,6 +1311,7 @@ class AureliusZeroLM(nn.Module):
         h_before_core = h
         p_last_h = None
         pass_h_list = []
+        v0_attn = None
         h_prelude_out = None
         prev_core_states = None
         cur_core_states = []
@@ -1302,10 +1341,14 @@ class AureliusZeroLM(nn.Module):
                 h_before_core = h
             dz = ((h[:, :, 0, :] if self.cfg.use_xhc else h) - h0_s0) if self.cfg.moe_thought_router else None
             blk = self.blocks[bi]
-            if self.act_ckpt and self.training and (step_bi % ckpt_every == 0):
-                h, aux = checkpoint(blk, h, p_idx, pos_ids, attn_mask, cu_seqlens, doc_ids, dz, use_reentrant=False)
+            if self.cfg.attn_value_residual and blk.is_attn and v0_attn is None:
+                h, aux, v0_attn = blk(h, pass_idx=p_idx, pos_ids=pos_ids, attn_mask=attn_mask, cu_seqlens=cu_seqlens, doc_ids=doc_ids, delta_z=dz, return_v=True)
             else:
-                h, aux = blk(h, pass_idx=p_idx, pos_ids=pos_ids, attn_mask=attn_mask, cu_seqlens=cu_seqlens, doc_ids=doc_ids, delta_z=dz)
+                v0_arg = v0_attn if (self.cfg.attn_value_residual and blk.is_attn) else None
+                if self.act_ckpt and self.training and (step_bi % ckpt_every == 0):
+                    h, aux = checkpoint(blk, h, p_idx, pos_ids, attn_mask, cu_seqlens, doc_ids, dz, v0_arg, use_reentrant=False)
+                else:
+                    h, aux = blk(h, pass_idx=p_idx, pos_ids=pos_ids, attn_mask=attn_mask, cu_seqlens=cu_seqlens, doc_ids=doc_ids, delta_z=dz, v0=v0_arg)
             if self.cfg.loop_damping_beta < 1.0 and self.cfg.loop_core > 0 and p_idx >= 1 and bi == (self.cfg.loop_prelude + self.cfg.loop_core - 1):
                 db = float(self.cfg.loop_damping_beta)
                 h = (1.0 - db) * h_before_core + db * h
@@ -1969,7 +2012,7 @@ _OPTIN_KEY_TOKENS = (
     "w_attnres", "eta_attnres", "beta_v", "alpha_diff", "u_proj", "kappa_surp",
     "psi_esc", "alpha_lat", "halt_head", "mtp_proj", "mtp_norm",
     "engram", "gdn2_erase", "gdn2_write", "o_gate", "sh_gate", "w_down", "w_up", "q_down", "q_up", "conv_q", "conv_k", "conv_v", "sinks",
-    "g_kda_", "mhc_", "dyn_k2_gate", "swa_", "pass_mlp_gain", "h0_anchor_gate", "recycle_", "ws_", "thought_proj", "co_cpar", "phase_", "snrl_", "kda_neg_gate", "dyn_p_thresh", "diff_alpha", "diff_gate_proj",
+    "g_kda_", "mhc_", "dyn_k2_gate", "swa_", "pass_mlp_gain", "h0_anchor_gate", "recycle_", "ws_", "thought_proj", "co_cpar", "phase_", "snrl_", "kda_neg_gate", "dyn_p_thresh", "diff_alpha", "diff_gate_proj", "val_res_alpha", "canon_",
 )
 
 
@@ -2414,6 +2457,8 @@ def main():
     ap.add_argument("--attn-diff-gate", action="store_true")
     ap.add_argument("--res-norm-thermostat", type=float, default=0.0)
     ap.add_argument("--loop-sparse-moe-frac", type=float, default=1.0)
+    ap.add_argument("--attn-value-residual", action="store_true")
+    ap.add_argument("--canon-a", action="store_true")
     ap.add_argument("--qk-clip", type=float, default=0.0)
     ap.add_argument("--act-ckpt-every", type=int, default=1)
     ap.add_argument("--wsd-decay-frac", type=float, default=0.15)
@@ -2613,6 +2658,8 @@ def main():
     cfg.attn_diff_gate = bool(args.attn_diff_gate)
     cfg.res_norm_thermostat = float(args.res_norm_thermostat)
     cfg.loop_sparse_moe_frac = float(args.loop_sparse_moe_frac)
+    cfg.attn_value_residual = bool(args.attn_value_residual)
+    cfg.canon_a = bool(args.canon_a)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     manifest_bytes = (Path(args.shards_dir) / "manifest.json").read_bytes()
     manifest = json.loads(manifest_bytes)

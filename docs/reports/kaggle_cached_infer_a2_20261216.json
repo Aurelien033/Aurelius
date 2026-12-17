@@ -1,0 +1,14 @@
+{
+  "BENCH_CACHE_CUDA_PASS": true,
+  "cached_parity": true,
+  "uncached_p2": {
+    "tok_per_s": 9.7,
+    "elapsed_s": 3.2977,
+    "calls": 32
+  },
+  "cached_p2": {
+    "tok_per_s": 16.56,
+    "elapsed_s": 1.9325
+  },
+  "speedup": 1.707
+}
