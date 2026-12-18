@@ -1,0 +1,32 @@
+{
+  "experiment": "foundry_k1k2_a1",
+  "arms": [
+    {
+      "name": "k2_full_500",
+      "steps_done": 500,
+      "elapsed_s": 1815.12,
+      "val_loss_p1": 4.4571,
+      "val_loss_p2": 4.4265,
+      "val_loss_p3": 4.4494,
+      "val_loss_p4": 4.485
+    },
+    {
+      "name": "k1_to_k2_500",
+      "steps_done": 500,
+      "elapsed_s": 1531.95,
+      "val_loss_p1": 4.6027,
+      "val_loss_p2": 4.5578,
+      "val_loss_p3": 4.5641,
+      "val_loss_p4": 4.5842
+    },
+    {
+      "name": "k1_to_k2_iso_time",
+      "steps_done": 613,
+      "elapsed_s": 1815.13,
+      "val_loss_p1": 4.3343,
+      "val_loss_p2": 4.2978,
+      "val_loss_p3": 4.3119,
+      "val_loss_p4": 4.3404
+    }
+  ]
+}
