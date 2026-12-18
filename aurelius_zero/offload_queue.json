@@ -1,0 +1,86 @@
+{
+  "config": {
+    "min_gpu_cu": 5.0,
+    "kaggle_max_concurrent_per_acct": 2,
+    "colab_max_concurrent_per_acct": 1,
+    "kaggle_quota_cooldown_s": 21600,
+    "colab_503_cooldown_s": 900
+  },
+  "kaggle_gpu": [
+    {
+      "id": "kaggle_foundry_synergy_a2_20261217",
+      "script": "/tmp/kaggle_foundry_synergy_a2/run_synergy.py",
+      "slug": "aurelius-foundry-synergy-a2-20261217"
+    },
+    {
+      "id": "kaggle_foundry_leh_zsc_a2_20261217",
+      "script": "/tmp/kaggle_foundry_leh_zsc_a2/run_leh_zsc.py",
+      "slug": "aurelius-foundry-leh-zsc-a2-20261217"
+    },
+    {
+      "id": "kaggle_foundry_grow_parity_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_grow_parity.py",
+      "slug": "aurelius-foundry-grow-parity-20261218"
+    },
+    {
+      "id": "kaggle_foundry_pccbxhc_gated_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_pccbxhc_gated.py",
+      "slug": "aurelius-foundry-pccbxhc-gated-20261218"
+    },
+    {
+      "id": "kaggle_foundry_muon_wd_sweep_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_muon_wd_sweep.py",
+      "slug": "aurelius-foundry-muon-wd-sweep-20261218"
+    }
+  ],
+  "colab_tpu": [
+    {
+      "id": "colab_tpu_k1k2_switch_sweep",
+      "suite": "k1k2_switch_sweep",
+      "preferred_acct": "1"
+    },
+    {
+      "id": "colab_tpu_ssbr_lr_sweep",
+      "suite": "ssbr_lr_sweep",
+      "preferred_acct": "2"
+    },
+    {
+      "id": "colab_tpu_pass_extrap_reg",
+      "suite": "pass_extrap_reg"
+    },
+    {
+      "id": "colab_tpu_v3_anneal_mix",
+      "suite": "v3_anneal_mix"
+    },
+    {
+      "id": "colab_tpu_muon_ns_steps_sweep",
+      "suite": "muon_ns_steps_sweep"
+    }
+  ],
+  "colab_gpu": [
+    {
+      "id": "colab_gpu_diloco_w1",
+      "shard_start": 0,
+      "shard_end": 10,
+      "gpus": "A100,L4,G4,T4"
+    },
+    {
+      "id": "colab_gpu_diloco_w2",
+      "shard_start": 10,
+      "shard_end": 20,
+      "gpus": "A100,L4,G4,T4"
+    },
+    {
+      "id": "colab_gpu_diloco_w3",
+      "shard_start": 20,
+      "shard_end": 30,
+      "gpus": "A100,L4,G4,T4"
+    },
+    {
+      "id": "colab_gpu_diloco_w4",
+      "shard_start": 30,
+      "shard_end": 40,
+      "gpus": "A100,L4,G4,T4"
+    }
+  ]
+}

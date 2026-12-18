@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""24/7 Multi-Fleet Offload & Credit-Aware Colab GPU Feeder Pipeline."""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+BASE_DIR = Path("/home/aurelien033/aurelius_zero")
+QUEUE_PATH = BASE_DIR / "offload_queue.json"
+RUNS_DIR = BASE_DIR / "runs" / "offload_pipeline"
+STATE_PATH = RUNS_DIR / "state.json"
+LOGS_DIR = RUNS_DIR / "logs"
+REPORTS_DIR = Path("/home/aurelien033/Aurelius/docs/reports")
+LOCK_PATH = Path("/tmp/aurelius_offload_pipeline.lock")
+
+KAGGLE_BIN = "/home/aurelien033/.venvs/q35/bin/kaggle"
+PY_BIN = "/home/aurelien033/.venvs/q35/bin/python"
+HF_TOKEN_PATH = Path("/home/aurelien033/.cache/huggingface/token")
+
+KAGGLE_ACCTS = {
+    "acct2": {
+        "user": "aurelius32",
+        "token_path": Path("/home/aurelien033/.kaggle_aurelius32/access_token"),
+        "dataset": "aurelius32/aurelius-zero-shards-500m",
+    },
+    "acct1": {
+        "user": "christienantonio",
+        "token_path": Path("/home/aurelien033/.kaggle/access_token"),
+        "dataset": "christienantonio/aurelius-zero-shards-350m-a1",
+    },
+}
+
+COLAB_ACCTS = {
+    "1": {"bin": "/home/aurelien033/.local/bin/colab1"},
+    "2": {"bin": "/home/aurelien033/.local/bin/colab2"},
+}
+
+
+def load_json(path: Path, default: dict) -> dict:
+    if path.exists():
+        return json.loads(path.read_text())
+    return default
+
+
+def save_json_atomic(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    os.replace(tmp, path)
+
+
+def pid_alive(pid: int | None) -> bool:
+    if not pid:
+        return False
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except OSError:
+        return False
+
+
+def kaggle_env(acct_key: str) -> dict[str, str]:
+    tok = KAGGLE_ACCTS[acct_key]["token_path"].read_text().strip()
+    env = os.environ.copy()
+    env["KAGGLE_API_TOKEN"] = tok
+    return env
+
+
+def parse_colab_usage(acct_key: str) -> tuple[float, int]:
+    try:
+        r = subprocess.run([COLAB_ACCTS[acct_key]["bin"], "usage"], capture_output=True, text=True, timeout=15)
+        txt = r.stdout + "\n" + r.stderr
+        m_bal = re.search(r"Current balance:\s*([0-9]+(?:\.[0-9]+)?)", txt)
+        m_asg = re.search(r"Active assignments:\s*([0-9]+)", txt)
+        bal = float(m_bal.group(1)) if m_bal else 0.0
+        asg = int(m_asg.group(1)) if m_asg else 0
+        return bal, asg
+    except Exception:
+        return 0.0, 0
+
+
+def reconcile_kaggle(queue: dict, state: dict, dry_run: bool) -> None:
+    now = time.time()
+    cfg = queue["config"]
+    k_jobs = state.setdefault("kaggle_jobs", {})
+    k_accts = state.setdefault("kaggle_accts", {})
+
+    # 1. Poll running Kaggle jobs
+    for jid, jinfo in list(k_jobs.items()):
+        if jinfo.get("status") != "running":
+            continue
+        acct = jinfo["acct"]
+        kref = jinfo["ref"]
+        r = subprocess.run([KAGGLE_BIN, "kernels", "status", kref], env=kaggle_env(acct), capture_output=True, text=True, timeout=30)
+        out = r.stdout + "\n" + r.stderr
+        if "COMPLETE" in out:
+            out_dir = Path(f"/tmp/{jid}_out")
+            out_dir.mkdir(parents=True, exist_ok=True)
+            subprocess.run([KAGGLE_BIN, "kernels", "output", kref, "-p", str(out_dir)], env=kaggle_env(acct), capture_output=True, text=True, timeout=60)
+            res_f = out_dir / "results.json"
+            if res_f.exists():
+                REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(res_f, REPORTS_DIR / f"{jid}.json")
+            jinfo["status"] = "completed"
+            jinfo["finished_at"] = now
+        elif "ERROR" in out or "CANCEL_ACKNOWLEDGED" in out:
+            out_dir = Path(f"/tmp/{jid}_out")
+            out_dir.mkdir(parents=True, exist_ok=True)
+            subprocess.run([KAGGLE_BIN, "kernels", "output", kref, "-p", str(out_dir)], env=kaggle_env(acct), capture_output=True, text=True, timeout=60)
+            logs = sorted(out_dir.glob("*.log"))
+            tail = logs[0].read_text(errors="replace").splitlines()[-20:] if logs else [out.strip()]
+            jinfo["status"] = "failed"
+            jinfo["finished_at"] = now
+            jinfo["error_tail"] = tail
+
+    # 2. Dispatch pending Kaggle jobs (acct2 first, then acct1)
+    for acct in ("acct2", "acct1"):
+        ainfo = k_accts.setdefault(acct, {})
+        if now < float(ainfo.get("quota_exhausted_until", 0.0)):
+            continue
+        active = sum(1 for j in k_jobs.values() if j.get("status") == "running" and j.get("acct") == acct)
+        while active < int(cfg["kaggle_max_concurrent_per_acct"]):
+            pending = [j for j in queue["kaggle_gpu"] if j["id"] not in k_jobs]
+            if not pending:
+                break
+            job = pending[0]
+            jid = job["id"]
+            if dry_run:
+                print(f"[dry-run] Would push Kaggle {jid} to {acct}")
+                break
+            user = KAGGLE_ACCTS[acct]["user"]
+            kref = f"{user}/{job['slug']}"
+            with tempfile.TemporaryDirectory(prefix=f"kpush_{jid}_") as td:
+                td_p = Path(td)
+                src_py = Path(job["script"])
+                shutil.copy2(src_py, td_p / src_py.name)
+                meta = {
+                    "id": kref,
+                    "title": job["slug"],
+                    "code_file": src_py.name,
+                    "language": "python",
+                    "kernel_type": "script",
+                    "is_private": True,
+                    "enable_gpu": True,
+                    "enable_tpu": False,
+                    "enable_internet": True,
+                    "dataset_sources": [KAGGLE_ACCTS[acct]["dataset"]],
+                    "competition_sources": [],
+                    "kernel_sources": [],
+                    "model_sources": [],
+                }
+                (td_p / "kernel-metadata.json").write_text(json.dumps(meta, indent=2) + "\n")
+                pr = subprocess.run([KAGGLE_BIN, "kernels", "push", "-p", str(td_p)], env=kaggle_env(acct), capture_output=True, text=True, timeout=60)
+                pout = pr.stdout + "\n" + pr.stderr
+                if "Maximum weekly GPU quota" in pout or "quota" in pout.lower():
+                    ainfo["quota_exhausted_until"] = now + float(cfg["kaggle_quota_cooldown_s"])
+                    break
+                if pr.returncode != 0:
+                    k_jobs[jid] = {"status": "failed", "acct": acct, "ref": kref, "error_tail": pout.splitlines()[-10:]}
+                    break
+                k_jobs[jid] = {"status": "running", "acct": acct, "ref": kref, "started_at": now}
+                active += 1
+
+
+def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
+    now = time.time()
+    cfg = queue["config"]
+    c_jobs = state.setdefault("colab_jobs", {})
+    c_accts = state.setdefault("colab_accts", {})
+
+    # 1. Reconcile running Colab jobs
+    for jid, jinfo in list(c_jobs.items()):
+        if jinfo.get("status") != "running":
+            continue
+        if pid_alive(jinfo.get("pid")):
+            continue
+        log_p = Path(jinfo["log_path"])
+        txt = log_p.read_text(errors="replace") if log_p.exists() else ""
+        res_line = [ln for ln in txt.splitlines() if ln.startswith("RESULT_JSON:")]
+        if res_line:
+            payload = json.loads(res_line[-1].split("RESULT_JSON:", 1)[1])
+            REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+            (REPORTS_DIR / f"{jid}.json").write_text(json.dumps(payload, indent=2) + "\n")
+            jinfo["status"] = "completed"
+            jinfo["finished_at"] = now
+        elif any(k in txt for k in ("HTTP 503", "capacity", "Backend rejected")):
+            c_accts.setdefault(jinfo["acct"], {})["cooldown_until"] = now + float(cfg["colab_503_cooldown_s"])
+            del c_jobs[jid]  # Re-queue as pending
+        else:
+            jinfo["status"] = "failed"
+            jinfo["finished_at"] = now
+            jinfo["error_tail"] = txt.splitlines()[-15:]
+
+    # 2. Query usage & dispatch
+    hf_tok = HF_TOKEN_PATH.read_text().strip() if HF_TOKEN_PATH.exists() else ""
+    for acct in ("1", "2"):
+        bal, asg = parse_colab_usage(acct)
+        ainfo = c_accts.setdefault(acct, {})
+        ainfo["balance_cu"] = bal
+        ainfo["active_assignments"] = asg
+        ainfo["checked_at"] = now
+
+        if asg > 0 or now < float(ainfo.get("cooldown_until", 0.0)):
+            continue
+        if any(j.get("status") == "running" and j.get("acct") == acct for j in c_jobs.values()):
+            continue
+
+        # Credit-aware upgrade: GPU training when balance >= min_gpu_cu
+        if bal >= float(cfg["min_gpu_cu"]):
+            pending_gpu = [j for j in queue["colab_gpu"] if j["id"] not in c_jobs]
+            if pending_gpu:
+                job = pending_gpu[0]
+                jid = job["id"]
+                if dry_run:
+                    print(f"[dry-run] Would launch Colab GPU {jid} on colab{acct} (bal={bal})")
+                    continue
+                LOGS_DIR.mkdir(parents=True, exist_ok=True)
+                log_p = LOGS_DIR / f"{jid}.log"
+                cmd = [
+                    PY_BIN, "-u", str(BASE_DIR / "run_colab_gpu_train.py"),
+                    "--job-id", jid, "--acct", acct, "--gpus", job["gpus"],
+                    "--shard-start", str(job["shard_start"]), "--shard-end", str(job["shard_end"]),
+                ]
+                with open(log_p, "w") as lf:
+                    proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
+                c_jobs[jid] = {"status": "running", "mode": "gpu", "acct": acct, "pid": proc.pid, "log_path": str(log_p), "started_at": now}
+                continue
+
+        # Free-tier TPU v5e-1 backlog
+        pending_tpu = [j for j in queue["colab_tpu"] if j["id"] not in c_jobs]
+        # Prefer matching preferred_acct first if available
+        pref = [j for j in pending_tpu if j.get("preferred_acct") == acct]
+        job = pref[0] if pref else (pending_tpu[0] if pending_tpu else None)
+        if job:
+            jid = job["id"]
+            if dry_run:
+                print(f"[dry-run] Would launch Colab TPU {jid} on colab{acct}")
+                continue
+            LOGS_DIR.mkdir(parents=True, exist_ok=True)
+            log_p = LOGS_DIR / f"{jid}.log"
+            cmd = [
+                COLAB_ACCTS[acct]["bin"], "run", "--tpu", "V5E1", "--timeout", "3600",
+            ]
+            if hf_tok:
+                cmd.extend(["--env", f"HF_TOKEN={hf_tok}"])
+            cmd.extend([
+                str(BASE_DIR / "colab_tpu_foundry.py"),
+                "--suite", job["suite"], "--job-id", jid, "--budget-s", "540",
+            ])
+            with open(log_p, "w") as lf:
+                proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
+            c_jobs[jid] = {"status": "running", "mode": "tpu", "acct": acct, "pid": proc.pid, "log_path": str(log_p), "started_at": now}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--once", action="store_true")
+    ap.add_argument("--status", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    args = ap.parse_args()
+
+    queue = load_json(QUEUE_PATH, {})
+    state = load_json(STATE_PATH, {})
+    if args.status:
+        print(json.dumps({"state": state, "queue_counts": {k: len(queue.get(k, [])) for k in ("kaggle_gpu", "colab_tpu", "colab_gpu")}}, indent=2))
+        return
+
+    with open(LOCK_PATH, "w") as lf:
+        fcntl.flock(lf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        reconcile_kaggle(queue, state, args.dry_run)
+        reconcile_colab(queue, state, args.dry_run)
+        if not args.dry_run:
+            save_json_atomic(STATE_PATH, state)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Credit-aware Colab GPU DiLoCo wrapper invoked by offload_pipeline.py when CU >= min_gpu_cu."""
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+
+def latest_ckpt() -> Path:
+    for run_dir in (
+        Path("/home/aurelien033/aurelius_zero/runs/stage2_v2_10b_loop2_xhc"),
+        Path("/home/aurelien033/aurelius_zero/runs/stage1_option_a_loop2_xhc"),
+    ):
+        if not run_dir.exists():
+            continue
+        final_st = run_dir / "ckpt_final" / "model.safetensors"
+        if final_st.is_file():
+            return final_st
+        ckpts = sorted(run_dir.glob("ckpt_step_*"), key=lambda p: int(p.name.split("_")[-1]))
+        for p in reversed(ckpts):
+            st = p / "model.safetensors"
+            if st.is_file():
+                return st
+    raise FileNotFoundError("No Aurelius Zero checkpoint found")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--job-id", required=True)
+    ap.add_argument("--acct", required=True, choices=["1", "2"])
+    ap.add_argument("--gpus", default="A100,L4,G4,T4")
+    ap.add_argument("--shard-start", type=int, default=0)
+    ap.add_argument("--shard-end", type=int, default=10)
+    ap.add_argument("--steps", type=int, default=7630)
+    args = ap.parse_args()
+
+    ckpt = latest_ckpt()
+    out_dir = Path("/home/aurelien033/aurelius_zero/diloco_branches") / args.job_id
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        sys.executable, "-u", "/home/aurelien033/aurelius_zero/run_colab_diloco_direct.py",
+        "--accts", args.acct,
+        "--gpus", args.gpus,
+        "--shard-range", f"{args.shard_start}:{args.shard_end}",
+        "--steps", str(args.steps),
+        "--init-ckpt", str(ckpt),
+        "--out-dir", str(out_dir),
+        "--max-rounds", "1",
+    ]
+    rc = subprocess.run(cmd).returncode
+    res = {
+        "job_id": args.job_id,
+        "acct": args.acct,
+        "rc": rc,
+        "init_ckpt": str(ckpt),
+        "out_dir": str(out_dir),
+    }
+    print("RESULT_JSON:" + json.dumps(res), flush=True)
+    sys.exit(rc)
+
+
+if __name__ == "__main__":
+    main()

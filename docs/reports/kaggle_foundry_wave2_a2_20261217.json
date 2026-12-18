@@ -1,0 +1,37 @@
+{
+  "experiment": "foundry_wave2_a2",
+  "arms": [
+    {
+      "name": "baseline",
+      "elapsed_s": 1889.25,
+      "val_loss_p1": 6.4106,
+      "val_loss_p2": 6.3897,
+      "val_loss_p3": 6.3948,
+      "val_loss_p4": 6.4095
+    },
+    {
+      "name": "dsp_gdn",
+      "elapsed_s": 1898.52,
+      "val_loss_p1": 6.4462,
+      "val_loss_p2": 6.4304,
+      "val_loss_p3": 6.4361,
+      "val_loss_p4": 6.4481
+    },
+    {
+      "name": "adaptive_ssbr",
+      "elapsed_s": 1887.76,
+      "val_loss_p1": 6.4014,
+      "val_loss_p2": 6.3675,
+      "val_loss_p3": 6.3639,
+      "val_loss_p4": 6.3697
+    },
+    {
+      "name": "lg_rho",
+      "elapsed_s": 1893.89,
+      "val_loss_p1": 6.4269,
+      "val_loss_p2": 6.383,
+      "val_loss_p3": 6.3777,
+      "val_loss_p4": 6.3813
+    }
+  ]
+}
