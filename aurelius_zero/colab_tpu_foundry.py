@@ -301,7 +301,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
         if stochastic_k:
             step_fns[3] = make_step_fn(3)
 
-        @jax.jit
+        @jax.jit(static_argnums=(3,))
         def eval_fn(p, x, y, k_eval):
             return loss_fn(p, x, y, k_eval, loop_beta, pass_gated_cayley, 2)
 

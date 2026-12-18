@@ -21,6 +21,11 @@
       "slug": "aurelius-foundry-leh-zsc-a2-20261217"
     },
     {
+      "id": "kaggle_foundry_cfp_loop_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_cfp_loop.py",
+      "slug": "aurelius-foundry-cfp-loop-20261218"
+    },
+    {
       "id": "kaggle_foundry_grow_parity_20261218",
       "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_grow_parity.py",
       "slug": "aurelius-foundry-grow-parity-20261218"
