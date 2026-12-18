@@ -1,0 +1,33 @@
+{
+  "experiment": "foundry_diloco_a2",
+  "arms": [
+    {
+      "name": "worker_a",
+      "val_loss_p1": 4.554,
+      "val_loss_p2": 4.5297,
+      "val_loss_p3": 4.5553,
+      "val_loss_p4": 4.591
+    },
+    {
+      "name": "worker_b",
+      "val_loss_p1": 4.6374,
+      "val_loss_p2": 4.6033,
+      "val_loss_p3": 4.6042,
+      "val_loss_p4": 4.6164
+    },
+    {
+      "name": "euclidean_diloco",
+      "val_loss_p1": 4.7865,
+      "val_loss_p2": 4.8256,
+      "val_loss_p3": 4.8858,
+      "val_loss_p4": 4.946
+    },
+    {
+      "name": "polar_cautious_diloco",
+      "val_loss_p1": 4.7922,
+      "val_loss_p2": 4.7974,
+      "val_loss_p3": 4.8352,
+      "val_loss_p4": 4.875
+    }
+  ]
+}
