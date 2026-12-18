@@ -118,9 +118,18 @@ def reconcile_kaggle(queue: dict, state: dict, dry_run: bool) -> None:
             subprocess.run([KAGGLE_BIN, "kernels", "output", kref, "-p", str(out_dir)], env=kaggle_env(acct), capture_output=True, text=True, timeout=60)
             logs = sorted(out_dir.glob("*.log"))
             tail = logs[0].read_text(errors="replace").splitlines()[-20:] if logs else [out.strip()]
-            jinfo["status"] = "failed"
-            jinfo["finished_at"] = now
-            jinfo["error_tail"] = tail
+            k_retries = state.setdefault("kaggle_retries", {})
+            n_try = int(k_retries.get(jid, 0)) + 1
+            max_k_retries = int(cfg.get("kaggle_max_retries", 2))
+            if n_try <= max_k_retries:
+                k_retries[jid] = n_try
+                state.setdefault("kaggle_retry_after", {})[jid] = now + 600
+                state.setdefault("kaggle_last_error", {})[jid] = tail
+                del k_jobs[jid]
+            else:
+                jinfo["status"] = "failed"
+                jinfo["finished_at"] = now
+                jinfo["error_tail"] = tail
 
     # 2. Dispatch pending Kaggle jobs (acct2 first, then acct1)
     for acct in ("acct2", "acct1"):
@@ -129,7 +138,8 @@ def reconcile_kaggle(queue: dict, state: dict, dry_run: bool) -> None:
             continue
         active = sum(1 for j in k_jobs.values() if j.get("status") == "running" and j.get("acct") == acct)
         while active < int(cfg["kaggle_max_concurrent_per_acct"]):
-            pending = [j for j in queue["kaggle_gpu"] if j["id"] not in k_jobs]
+            k_ra = state.get("kaggle_retry_after", {})
+            pending = [j for j in queue["kaggle_gpu"] if j["id"] not in k_jobs and now >= float(k_ra.get(j["id"], 0.0))]
             if not pending:
                 break
             job = pending[0]
@@ -194,11 +204,22 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
             jinfo["finished_at"] = now
         elif any(k in txt for k in ("HTTP 503", "capacity", "Backend rejected")):
             c_accts.setdefault(jinfo["acct"], {})["cooldown_until"] = now + float(cfg["colab_503_cooldown_s"])
-            del c_jobs[jid]  # Re-queue as pending
+            del c_jobs[jid]  # Re-queue as pending without burning a retry
         else:
-            jinfo["status"] = "failed"
-            jinfo["finished_at"] = now
-            jinfo["error_tail"] = txt.splitlines()[-15:]
+            c_retries = state.setdefault("colab_retries", {})
+            n_try = int(c_retries.get(jid, 0)) + 1
+            max_retries = int(cfg.get("max_retries", 3))
+            backoffs = cfg.get("retry_backoff_s", [300, 900, 1800])
+            if n_try <= max_retries:
+                c_retries[jid] = n_try
+                bo = float(backoffs[min(n_try - 1, len(backoffs) - 1)])
+                state.setdefault("colab_retry_after", {})[jid] = now + bo
+                state.setdefault("colab_last_error", {})[jid] = txt.splitlines()[-15:]
+                del c_jobs[jid]
+            else:
+                jinfo["status"] = "failed"
+                jinfo["finished_at"] = now
+                jinfo["error_tail"] = txt.splitlines()[-15:]
 
     # 2. Query usage & dispatch
     hf_tok = HF_TOKEN_PATH.read_text().strip() if HF_TOKEN_PATH.exists() else ""
@@ -236,7 +257,8 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
                 continue
 
         # Free-tier TPU v5e-1 backlog
-        pending_tpu = [j for j in queue["colab_tpu"] if j["id"] not in c_jobs]
+        c_ra = state.get("colab_retry_after", {})
+        pending_tpu = [j for j in queue["colab_tpu"] if j["id"] not in c_jobs and now >= float(c_ra.get(j["id"], 0.0))]
         # Prefer matching preferred_acct first if available
         pref = [j for j in pending_tpu if j.get("preferred_acct") == acct]
         job = pref[0] if pref else (pending_tpu[0] if pending_tpu else None)
@@ -252,10 +274,18 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
             ]
             if hf_tok:
                 cmd.extend(["--env", f"HF_TOKEN={hf_tok}"])
-            cmd.extend([
-                str(BASE_DIR / "colab_tpu_foundry.py"),
-                "--suite", job["suite"], "--job-id", jid, "--budget-s", "540",
-            ])
+            if job.get("script") == "colab_tpu_lora_diloco.py":
+                cmd.extend([
+                    str(BASE_DIR / "colab_tpu_lora_diloco.py"),
+                    "--job-id", jid,
+                    "--shard-start", str(job.get("shard_start", 0)),
+                    "--shard-end", str(job.get("shard_end", 4)),
+                ])
+            else:
+                cmd.extend([
+                    str(BASE_DIR / "colab_tpu_foundry.py"),
+                    "--suite", job["suite"], "--job-id", jid, "--budget-s", "540",
+                ])
             with open(log_p, "w") as lf:
                 proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
             c_jobs[jid] = {"status": "running", "mode": "tpu", "acct": acct, "pid": proc.pid, "log_path": str(log_p), "started_at": now}

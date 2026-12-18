@@ -4,7 +4,10 @@
     "kaggle_max_concurrent_per_acct": 2,
     "colab_max_concurrent_per_acct": 1,
     "kaggle_quota_cooldown_s": 21600,
-    "colab_503_cooldown_s": 900
+    "colab_503_cooldown_s": 900,
+    "max_retries": 3,
+    "retry_backoff_s": [300, 900, 1800],
+    "kaggle_max_retries": 2
   },
   "kaggle_gpu": [
     {
@@ -55,6 +58,18 @@
     {
       "id": "colab_tpu_muon_ns_steps_sweep",
       "suite": "muon_ns_steps_sweep"
+    },
+    {
+      "id": "colab_tpu_lora_diloco_r1",
+      "script": "colab_tpu_lora_diloco.py",
+      "shard_start": 0,
+      "shard_end": 4
+    },
+    {
+      "id": "colab_tpu_lora_diloco_r2",
+      "script": "colab_tpu_lora_diloco.py",
+      "shard_start": 4,
+      "shard_end": 8
     }
   ],
   "colab_gpu": [

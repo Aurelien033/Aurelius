@@ -187,13 +187,13 @@ def run_foundry(args: argparse.Namespace) -> dict:
         probs_r = jax.nn.softmax(logits_r.astype(jnp.float32), axis=-1)
         idx_r = jnp.argmax(probs_r, axis=-1)
         w_r = jnp.take_along_axis(probs_r, idx_r[..., None], axis=-1)[..., 0].astype(h.dtype)
-        # Batched expert MLP via gather
-        ew1 = bp["ew1"][idx_r]
-        ew2 = bp["ew2"][idx_r]
-        ew3 = bp["ew3"][idx_r]
-        g1 = jax.nn.silu(jnp.einsum("btd,bthd->bth", xm, ew1))
-        g2 = jnp.einsum("btd,bthd->bth", xm, ew2)
-        exp_out = jnp.einsum("bth,btdh->btd", g1 * g2, ew3) * w_r[..., None]
+        # Memory-efficient loop over experts (avoids 4D [B,T,h_exp,d] weight gather)
+        exp_out = jnp.zeros_like(xm)
+        for e in range(cfg.n_experts):
+            mask_e = (idx_r == e).astype(h.dtype)[..., None] * w_r[..., None]
+            g1_e = jax.nn.silu(xm @ bp["ew1"][e].T)
+            g2_e = xm @ bp["ew2"][e].T
+            exp_out = exp_out + ((g1_e * g2_e) @ bp["ew3"][e].T) * mask_e
         h = h.at[:, :, 0, :].add(sh + exp_out)
         if use_pass_gated_cayley and pass_idx < k_train:
             S = bp["cayley"][0] - bp["cayley"][0].T
@@ -202,26 +202,36 @@ def run_foundry(args: argparse.Namespace) -> dict:
             h = jnp.einsum("ij,btjd->btid", Q, h)
         return h
 
+    block_fwd_ckpt = jax.checkpoint(block_fwd, static_argnums=(2, 3, 4))
+
     def loss_fn(params, x, y, n_passes: int, loop_beta: float, pass_gated_cayley: bool, k_train: int):
         h0 = params["emb"][x]
         B, T, D = h0.shape
         h = jnp.zeros((B, T, 4, D), dtype=h0.dtype).at[:, :, 0, :].set(h0)
         p_end, c_end = cfg.loop_prelude, cfg.loop_prelude + cfg.loop_core
         for i in range(p_end):
-            h = block_fwd(h, params["blocks"][i], 0, False, k_train)
+            h = block_fwd_ckpt(h, params["blocks"][i], 0, False, k_train)
         for p_idx in range(n_passes):
             h_prev = h
             for i in range(p_end, c_end):
-                h = block_fwd(h, params["blocks"][i], p_idx, pass_gated_cayley, k_train)
+                h = block_fwd_ckpt(h, params["blocks"][i], p_idx, pass_gated_cayley, k_train)
             if loop_beta < 1.0 and p_idx >= 1:
                 h = (1.0 - loop_beta) * h_prev + loop_beta * h
         for i in range(c_end, cfg.n_layers):
-            h = block_fwd(h, params["blocks"][i], 0, False, k_train)
+            h = block_fwd_ckpt(h, params["blocks"][i], 0, False, k_train)
         out = rmsnorm(h[:, :, 0, :], params["norm"])
-        logits = (out @ params["head"].T).astype(jnp.float32)
-        log_p = jax.nn.log_softmax(logits, axis=-1)
-        nll = -jnp.take_along_axis(log_p, y[..., None], axis=-1)[..., 0]
-        return jnp.mean(nll)
+        c_sz = min(128, T)
+        n_c = T // c_sz
+        out_c = out.reshape(B, n_c, c_sz, D).transpose(1, 0, 2, 3)
+        y_c = y.reshape(B, n_c, c_sz).transpose(1, 0, 2)
+        def ce_chunk(acc, xy_c):
+            oc, yc = xy_c
+            logits = (oc @ params["head"].T).astype(jnp.float32)
+            log_p = jax.nn.log_softmax(logits, axis=-1)
+            nll = -jnp.take_along_axis(log_p, yc[..., None], axis=-1)[..., 0]
+            return acc + jnp.mean(nll), None
+        total_nll, _ = jax.lax.scan(ce_chunk, jnp.zeros((), dtype=jnp.float32), (out_c, y_c))
+        return total_nll / n_c
 
     def orth_update(g, steps=4, polar_express=False):
         if g.ndim < 2:
@@ -239,9 +249,21 @@ def run_foundry(args: argparse.Namespace) -> dict:
 
     def run_arm(name: str, tr_data: np.ndarray, val_sets: dict[str, np.ndarray], *, switch_frac=0.5, muon_lr=0.015, ssbr_eta=2e-3, adaptive_ssbr=True, ns_steps=4, polar_express=False, loop_beta=1.0, pass_gated_cayley=False, stochastic_k=False):
         params = init_params(42)
-        muon_m = jax.tree_util.tree_map(lambda p: jnp.zeros_like(p), params)
-        adam_m = jax.tree_util.tree_map(lambda p: jnp.zeros_like(p, dtype=jnp.float32), params)
-        adam_v = jax.tree_util.tree_map(lambda p: jnp.zeros_like(p, dtype=jnp.float32), params)
+        def is_muon_key(ps: str, pv) -> bool:
+            return pv.ndim >= 2 and ("emb" not in ps) and ("head" not in ps) and ("cayley" not in ps)
+
+        muon_m = jax.tree_util.tree_map_with_path(
+            lambda p, v: jnp.zeros_like(v) if is_muon_key("/".join(str(x) for x in p), v) else jnp.zeros((), dtype=jnp.bfloat16),
+            params,
+        )
+        adam_m = jax.tree_util.tree_map_with_path(
+            lambda p, v: jnp.zeros((), dtype=jnp.float32) if is_muon_key("/".join(str(x) for x in p), v) else jnp.zeros_like(v, dtype=jnp.float32),
+            params,
+        )
+        adam_v = jax.tree_util.tree_map_with_path(
+            lambda p, v: jnp.zeros((), dtype=jnp.float32) if is_muon_key("/".join(str(x) for x in p), v) else jnp.zeros_like(v, dtype=jnp.float32),
+            params,
+        )
 
         def make_step_fn(n_passes: int):
             @jax.jit
@@ -283,7 +305,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
         def eval_fn(p, x, y, k_eval):
             return loss_fn(p, x, y, k_eval, loop_beta, pass_gated_cayley, 2)
 
-        bs = 4 if args.self_test else 16
+        bs = 4 if args.self_test else 8
         budget = 4.0 if args.self_test else float(args.budget_s)
         t0 = time.time()
         step = 0
