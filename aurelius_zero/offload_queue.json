@@ -138,6 +138,11 @@
       "id": "kaggle_foundry_chained_stage3_suite_20261219",
       "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_chained_stage3_suite_20261219.py",
       "slug": "aurelius-foundry-chained-stage3-suite-20261219"
+    },
+    {
+      "id": "kaggle_foundry_spinor_relph_stochk_20261219",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_chained_spinor_relph_stochk_20261219.py",
+      "slug": "aurelius-foundry-spinor-relph-stochk-20261219"
     }
   ],
   "colab_tpu": [
