@@ -154,6 +154,7 @@ class ModelConfig:
     lg_rho_alpha: float = 0.0
     post_coda_aux: bool = False
     relph_symploop: bool = False
+    spinor_gdn: bool = False
 
 
 PRESETS = {
@@ -513,6 +514,51 @@ class ChunkGDN(nn.Module):
             self.dsp_gamma_b = nn.Parameter(torch.zeros(self.nh))
             self.dsp_gamma_a = nn.Parameter(torch.zeros(self.nh))
             self.dsp_w_nu = nn.Parameter(torch.ones(self.nh))
+        self.spinor_gdn = bool(cfg.spinor_gdn)
+        if self.spinor_gdn:
+            self.spinor_down = nn.Linear(cfg.d, 32, bias=False)
+            self.spinor_theta_up = nn.Linear(32, self.nh * (self.hd // 2), bias=False)
+            self.spinor_psi_up = nn.Linear(32, self.nh * (self.hd // 2), bias=False)
+            nn.init.zeros_(self.spinor_theta_up.weight)
+            nn.init.zeros_(self.spinor_psi_up.weight)
+            self.spinor_gamma_t = nn.Parameter(torch.zeros(1))
+            self.spinor_gamma_p = nn.Parameter(torch.zeros(1))
+
+    @staticmethod
+    def _rot2d_spinor(angle: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
+        c, s = torch.cos(angle), torch.sin(angle)
+        xf = x.float()
+        e, o = xf[..., 0::2], xf[..., 1::2]
+        out = torch.empty_like(xf)
+        out[..., 0::2] = e * c - o * s
+        out[..., 1::2] = e * s + o * c
+        return out.to(x.dtype)
+
+    def _compute_spinor_frames(self, x: torch.Tensor, doc_ids: torch.Tensor | None = None):
+        """Return FP32 (phi, omega, omega_prev) in [B, T, nh, hd//2] with doc resets."""
+        B, T, _ = x.shape
+        feat = F.silu(self.spinor_down(x))
+        theta = math.pi * torch.tanh(self.spinor_gamma_t).float() * torch.tanh(self.spinor_theta_up(feat).float())
+        psi = math.pi * torch.tanh(self.spinor_gamma_p).float() * torch.tanh(self.spinor_psi_up(feat).float())
+        theta = theta.view(B, T, self.nh, self.hd // 2).double()
+        psi = psi.view(B, T, self.nh, self.hd // 2).double()
+        two_pi = 2.0 * math.pi
+        phi_raw = torch.cumsum(theta, dim=1)
+        omega_raw = torch.cumsum(psi, dim=1)
+        if doc_ids is not None and T > 1:
+            seg_start = F.pad((doc_ids[:, 1:] != doc_ids[:, :-1]), (1, 0), value=True)
+            idx = torch.arange(T, device=x.device).unsqueeze(0).expand(B, T)
+            last_start = torch.cummax(torch.where(seg_start, idx, 0), dim=1).values
+            gather_idx = last_start.unsqueeze(-1).unsqueeze(-1).expand(B, T, self.nh, self.hd // 2)
+            phi_raw = phi_raw - torch.gather(phi_raw, 1, gather_idx)
+            omega_raw = omega_raw - torch.gather(omega_raw, 1, gather_idx)
+        phi = torch.remainder(phi_raw, two_pi).float()
+        omega = torch.remainder(omega_raw, two_pi).float()
+        omega_prev = F.pad(omega[:, :-1, :, :], (0, 0, 0, 0, 1, 0), value=0.0)
+        if doc_ids is not None and T > 1:
+            seg_start = F.pad((doc_ids[:, 1:] != doc_ids[:, :-1]), (1, 0), value=True).unsqueeze(-1).unsqueeze(-1)
+            omega_prev = torch.where(seg_start, torch.zeros_like(omega_prev), omega_prev)
+        return phi, omega, omega_prev
 
     def _apply_dsp_gdn(self, k: torch.Tensor, a_raw: torch.Tensor, b_raw: torch.Tensor, doc_ids=None, k_bht: bool = False):
         if not self.dsp_gdn:
@@ -578,6 +624,12 @@ class ChunkGDN(nn.Module):
                 k = F.normalize(k.float(), dim=-1, eps=1e-6).to(x.dtype)
             if self.gdn_data_phase:
                 q, k = self._apply_data_phase(q, k, x, doc_ids=doc_ids)
+            spinor_phi = None
+            if self.spinor_gdn:
+                spinor_phi, sp_omega, sp_omega_prev = self._compute_spinor_frames(x, doc_ids=doc_ids)
+                k = self._rot2d_spinor(-sp_omega_prev, k).contiguous()
+                v = self._rot2d_spinor(-spinor_phi, v).contiguous()
+                q = self._rot2d_spinor(-sp_omega, q).contiguous()
             if self.use_kdam:
                 q = (q * (2.0 * torch.sigmoid(self.q_up(F.silu(self.q_down(x))))).view(B, T, self.nh, self.hd)).contiguous()
                 v = (v * (2.0 * torch.sigmoid(self.w_up(F.silu(self.w_down(x))))).view(B, T, self.nh, self.hd)).contiguous()
@@ -607,6 +659,8 @@ class ChunkGDN(nn.Module):
                 y = y.view(B, T, self.nh, self.hd)
             else:
                 y, _ = _fla_chunk_gdn(q, k, v, g, beta, scale=1.0, use_qk_l2norm_in_kernel=(not (self.use_kdam or self.gdn2_decoupled)))
+            if spinor_phi is not None:
+                y = self._rot2d_spinor(spinor_phi, y)
             y = self.gn(y.to(x.dtype)) * F.silu(z)
             out_y = self.o_proj(y.reshape(B, T, D))
             if self.gdn_swa_window > 0:
@@ -674,6 +728,13 @@ class ChunkGDN(nn.Module):
         if self.kda_channel_decay:
             g_kda_delta = self.g_kda_up(F.silu(self.g_kda_down(x))).float().view(B, T, self.nh, self.hd).transpose(1, 2)
             k = k * torch.exp(-F.softplus(g_kda_delta) + math.log(2.0))
+        spinor_phi_t = None
+        if self.spinor_gdn:
+            sp_phi, sp_omega, sp_omega_prev = self._compute_spinor_frames(x, doc_ids=doc_ids)
+            spinor_phi_t = sp_phi.transpose(1, 2)
+            k = self._rot2d_spinor(-sp_omega_prev.transpose(1, 2), k)
+            v = self._rot2d_spinor(-spinor_phi_t, v)
+            q = self._rot2d_spinor(-sp_omega.transpose(1, 2), q)
         S = q.new_zeros((B, self.nh, self.hd, self.hd), dtype=torch.float32)
         outs, lint_acc = [], q.new_zeros((), dtype=torch.float32)
         hor_aux = q.new_zeros((), dtype=torch.float32)
@@ -741,7 +802,10 @@ class ChunkGDN(nn.Module):
             km = k.reshape(B * self.nh, T, self.hd)
             gram = torch.matmul(km.transpose(-1, -2), km) / max(1, T)
             aux = aux + self.orth_weight * ((gram - torch.eye(self.hd, device=q.device).unsqueeze(0)) ** 2).mean()
-        y = self.gn(torch.cat(outs, dim=2).to(x.dtype)) * F.silu(z)
+        y_cat = torch.cat(outs, dim=2)
+        if spinor_phi_t is not None:
+            y_cat = self._rot2d_spinor(spinor_phi_t, y_cat)
+        y = self.gn(y_cat.to(x.dtype)) * F.silu(z)
         out_y = self.o_proj(y.transpose(1, 2).contiguous().view(B, T, D))
         if self.gdn_swa_window > 0:
             sq = self.swa_q(x).view(B, T, self.swa_nh, self.swa_hd).transpose(1, 2)
@@ -1451,7 +1515,7 @@ class AureliusZeroLM(nn.Module):
         for name, m in self.named_modules():
             if isinstance(m, nn.Embedding):
                 nn.init.normal_(m.weight, 0.0, 0.02)
-            elif isinstance(m, nn.Linear) and not name.endswith(("w_up", "q_up", "halt_head", "o_gate", "sh_gate", "gdn2_erase", "gdn2_write", "engram_gate", "engram_out", "g_kda_up", "mhc_pre", "mhc_post", "mhc_log_h", "thought_proj", "ws_out", "ws_surp_proj", "co_cpar_out", "phase_up", "dyn_k2_gate", "diff_gate_proj")):
+            elif isinstance(m, nn.Linear) and not name.endswith(("w_up", "q_up", "halt_head", "o_gate", "sh_gate", "gdn2_erase", "gdn2_write", "engram_gate", "engram_out", "g_kda_up", "mhc_pre", "mhc_post", "mhc_log_h", "thought_proj", "ws_out", "ws_surp_proj", "co_cpar_out", "phase_up", "dyn_k2_gate", "diff_gate_proj", "spinor_theta_up", "spinor_psi_up")):
                 nn.init.normal_(m.weight, 0.0, res_std if name.endswith(("o", "o_proj", "sw2")) else 0.02)
             elif isinstance(m, BatchedExperts):
                 nn.init.normal_(m.w1, 0.0, 0.02); nn.init.normal_(m.w3, 0.0, 0.02); nn.init.normal_(m.w2, 0.0, res_std)
@@ -1984,8 +2048,8 @@ def _to_bf16_sr(t: torch.Tensor) -> torch.Tensor:
 class HybridMuonAdamW:
     def __init__(self, model: nn.Module, muon_lr=0.02, adam_lr=3e-4, momentum=0.95, adam_beta1: float = 0.9, adam_beta2=0.95, muon_wd: float = 0.0, adam_wd: float = 0.1, cpu_offload: bool = False, ns_steps: int = 5, fp8_muon_state: bool = False, adam_master: str = "off", muon_rms_scale: bool = False, polar_express: bool = False, normuon: bool = False, normuon_beta2: float = 0.95, cautious: bool = False, gate_lr_mult: float = 1.0, include_frozen_routers: bool = False, parent_router_lr_mult: float = 0.2, manifold_muon_core_cap: float = 0.0, manifold_muon_retract_rate: float = 0.05, manifold_power_iters: int = 3, core_block_range: tuple[int, int] = (4, 16), ssbr_eta: float = 0.0, ssbr_every: int = 10, adaptive_ssbr: bool = False, expert_equinorm_wd: float = 0.0, compile_orth: bool = False, muon_sr: bool = False):
         self.muon_params, adam_params, self.adam_vis_params, seen = [], [], [], set()
-        gate_params, router_params = [], []
-        adam_base_names, gate_names, router_names = [], [], []
+        gate_params, router_params, spinor_params = [], [], []
+        adam_base_names, gate_names, router_names, spinor_names = [], [], [], []
         self._model_param_specs, self.muon_names, self.adam_names = [], [], []
         if adam_master not in ("off", "norm", "norm-xhc", "selective", "all"):
             raise ValueError(f"Unknown Adam master policy {adam_master}")
@@ -2000,7 +2064,7 @@ class HybridMuonAdamW:
                 continue
             seen.add(id(p))
             self._model_param_specs.append((canon, p.ndim, tuple(p.shape)))
-            if p.ndim in (2, 3) and not any(k in name for k in ("emb", "head", "router", "pass_", "xhc", "log_h", "h_pre", "h_post", "o_gate", "sh_gate", "gdn2_erase", "gdn2_write", "engram", "a_proj", "b_proj", "conv_q", "conv_k", "conv_v", "g_kda_", "mhc_", "dyn_k2_gate", "pass_step_gate", "h0_anchor_gate", "ws_", "thought_proj", "swa_", "pass_mlp_gain", "recycle_", "kda_neg_gate", "canon_conv", "diff_gate_proj", "ouro_halt_head", "phase_down", "phase_up", "co_cpar", "u_proj", "mtp_proj")):
+            if p.ndim in (2, 3) and not any(k in name for k in ("emb", "head", "router", "pass_", "xhc", "log_h", "h_pre", "h_post", "o_gate", "sh_gate", "gdn2_erase", "gdn2_write", "engram", "a_proj", "b_proj", "conv_q", "conv_k", "conv_v", "g_kda_", "mhc_", "dyn_k2_gate", "pass_step_gate", "h0_anchor_gate", "ws_", "thought_proj", "swa_", "pass_mlp_gain", "recycle_", "kda_neg_gate", "canon_conv", "diff_gate_proj", "ouro_halt_head", "phase_down", "phase_up", "co_cpar", "u_proj", "mtp_proj", "spinor_")):
                 self.muon_params.append(p)
                 self.muon_names.append(canon)
             else:
@@ -2019,6 +2083,9 @@ class HybridMuonAdamW:
                 if include_frozen_routers and ("routers." in canon):
                     router_params.append(target_p)
                     router_names.append(canon)
+                elif "spinor_" in canon:
+                    spinor_params.append(target_p)
+                    spinor_names.append(canon)
                 elif gate_lr_mult != 1.0 and ("o_gate" in canon or "sh_gate" in canon):
                     gate_params.append(target_p)
                     gate_names.append(canon)
@@ -2062,12 +2129,12 @@ class HybridMuonAdamW:
         self.normuon = bool(normuon)
         self.normuon_beta2 = float(normuon_beta2)
         self.normuon_v = [torch.zeros(p.shape[:-1] + (1,), dtype=torch.float32, device=("cpu" if cpu_offload else p.device)) for p in self.muon_params] if self.normuon else []
-        all_adam = adam_params + gate_params + router_params
+        all_adam = adam_params + gate_params + router_params + spinor_params
         use_fused = bool((not cpu_offload) and all_adam and all(p.is_cuda for p in all_adam))
         adam_kw = dict(lr=adam_lr, betas=(adam_beta1, adam_beta2), weight_decay=adam_wd)
         if use_fused:
             adam_kw["fused"] = True
-        if gate_params or router_params:
+        if gate_params or router_params or spinor_params:
             groups = [{"params": adam_params, "lr": adam_lr, "lr_mult": 1.0, "group_name": "adam_base"}]
             self._adam_group_names = [list(adam_base_names)]
             if gate_params:
@@ -2076,6 +2143,9 @@ class HybridMuonAdamW:
             if router_params:
                 groups.append({"params": router_params, "lr": adam_lr * float(parent_router_lr_mult), "lr_mult": float(parent_router_lr_mult), "group_name": "parent_router"})
                 self._adam_group_names.append(list(router_names))
+            if spinor_params:
+                groups.append({"params": spinor_params, "lr": adam_lr * 0.1, "lr_mult": 0.1, "weight_decay": 0.0, "group_name": "spinor"})
+                self._adam_group_names.append(list(spinor_names))
             self.adam = torch.optim.AdamW(groups, **adam_kw)
         else:
             self._adam_group_names = [list(adam_base_names)]
@@ -2292,7 +2362,7 @@ class HybridMuonAdamW:
                 return
             old_adam = sd["adam"]
             old_pgs = old_adam.get("param_groups", [])
-            if len(old_pgs) != len(self._adam_group_names):
+            if len(old_pgs) > len(self._adam_group_names):
                 raise RuntimeError(
                     f"Opt-in graft param_group count mismatch: saved={len(old_pgs)} vs current={len(self._adam_group_names)}"
                 )
@@ -2300,9 +2370,19 @@ class HybridMuonAdamW:
             new_state = {}
             new_pgs = []
             next_id = 0
-            for gi, (old_pg, grp_names) in enumerate(zip(old_pgs, self._adam_group_names)):
-                old_ids = old_pg["params"]
+            for gi, grp_names in enumerate(self._adam_group_names):
                 cur_pg = self.adam.param_groups[gi]
+                if gi >= len(old_pgs):
+                    # Newly added opt-in group (e.g. spinor 0.1x rotor LR group): all params must be grafted.
+                    assert all(cname in graft for cname in grp_names), f"New group {gi} contains non-grafted params"
+                    new_ids = list(range(next_id, next_id + len(grp_names)))
+                    next_id += len(grp_names)
+                    new_pg = {k: v for k, v in cur_pg.items() if k != "params"}
+                    new_pg["params"] = new_ids
+                    new_pgs.append(new_pg)
+                    continue
+                old_pg = old_pgs[gi]
+                old_ids = old_pg["params"]
                 non_graft_ids = []
                 new_ids = []
                 for local_idx, cname in enumerate(grp_names):
@@ -2449,7 +2529,7 @@ _OPTIN_KEY_TOKENS = (
     "w_attnres", "eta_attnres", "beta_v", "alpha_diff", "u_proj", "kappa_surp",
     "psi_esc", "alpha_lat", "halt_head", "mtp_proj", "mtp_norm",
     "engram", "gdn2_erase", "gdn2_write", "o_gate", "sh_gate", "w_down", "w_up", "q_down", "q_up", "conv_q", "conv_k", "conv_v", "sinks",
-    "g_kda_", "mhc_", "dyn_k2_gate", "swa_", "pass_mlp_gain", "h0_anchor_gate", "recycle_", "ws_", "thought_proj", "co_cpar", "phase_", "snrl_", "kda_neg_gate", "dyn_p_thresh", "diff_alpha", "diff_gate_proj", "val_res_alpha", "canon_", "scal_", "cbxhc_", "dsp_", "relph_",
+    "g_kda_", "mhc_", "dyn_k2_gate", "swa_", "pass_mlp_gain", "h0_anchor_gate", "recycle_", "ws_", "thought_proj", "co_cpar", "phase_", "snrl_", "kda_neg_gate", "dyn_p_thresh", "diff_alpha", "diff_gate_proj", "val_res_alpha", "canon_", "scal_", "cbxhc_", "dsp_", "relph_", "spinor_",
 )
 
 
@@ -2952,7 +3032,48 @@ def run_test_resume():
     _, _, cu_alt, _ = _build_doc_metadata(alt_eos, eos_id=1, skip_attn_mask=True)
     assert cu_alt.numel() - 1 == 4, f"Expected >2048 transitions fallback to B=4 segments, got {cu_alt.numel() - 1}"
 
-    print(json.dumps({"RESUME_TEST_PASS": True, "d_loss": d_loss, "param_max_diff": p_diff, "loop_eval_K123": "PASS", "fp8_fallback_and_init_st": "PASS", "cpu_offload_max_diff": offload_max_diff, "ns_steps_3": "PASS", "fp8_muon_state_max_diff": fp8_muon_diff, "orig_mod_remap": "PASS", "topk1_ste_grad_ratio": round(topk1_ratio, 1), "manifest_pinning": "PASS", "rolling_resume_select": "PASS", "router_bias_fp32": "PASS", "gdn2_engram_zero_shock": round(zero_shock, 8), "cautious_opt_step": "PASS", "train_loop_passes_ckpt_compat": "PASS", "knapsack_ckpt_parity": "PASS", "pc_cbxhc_pass_gate": "PASS", "allow_optin_graft_resume": "PASS", "doc_metadata_eos_guard": "PASS"}, indent=2))
+    # Verify native Spinor-GDN zero-shock parity, gradient flow, and allow_optin_graft with 0.1x rotor LR group
+    with tempfile.TemporaryDirectory() as td_sp:
+        sp_dir = Path(td_sp) / "ckpt_sp_base"
+        cfg_sp0 = ModelConfig(d=64, n_layers=4, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32, vocab_size=256, seq_len=32, chunk_size=16, use_xhc=False, spinor_gdn=False)
+        cfg_sp1 = ModelConfig(d=64, n_layers=4, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32, vocab_size=256, seq_len=32, chunk_size=16, use_xhc=False, spinor_gdn=True)
+        torch.manual_seed(29)
+        ms0 = AureliusZeroLM(cfg_sp0).to(torch.bfloat16)
+        os0 = HybridMuonAdamW(ms0, muon_lr=0.01, adam_lr=3e-4, adam_master="selective")
+        for _ in range(2):
+            os0.zero_grad(); ms0.forward_loss(xz, yz).backward(); os0.step()
+        ms0.eval()
+        with torch.no_grad():
+            sp_base_loss = float(ms0.forward_loss(xz, yz).item())
+        save_ckpt(sp_dir, ms0, os0, step=2, shard_idx=0, tok_off=0)
+        ms1 = AureliusZeroLM(cfg_sp1).to(torch.bfloat16)
+        os1 = HybridMuonAdamW(ms1, muon_lr=0.01, adam_lr=3e-4, adam_master="selective")
+        load_ckpt(sp_dir, ms1, os1, allow_optin_graft=True)
+        ms1.eval()
+        with torch.no_grad():
+            sp_graft_diff = abs(float(ms1.forward_loss(xz, yz).item()) - sp_base_loss)
+        assert sp_graft_diff == 0.0, f"Expected spinor zero-shock diff 0.0, got {sp_graft_diff}"
+        ms1.train()
+        for _ in range(2):
+            os1.zero_grad()
+            l_sp = ms1.forward_loss(xz, yz)
+            assert torch.isfinite(l_sp)
+            l_sp.backward()
+            os1.step()
+        sp_gdn = ms1.blocks[0].mix
+        with torch.no_grad():
+            sp_gdn.spinor_gamma_t.fill_(0.2)
+            sp_gdn.spinor_gamma_p.fill_(0.2)
+            nn.init.normal_(sp_gdn.spinor_theta_up.weight, std=0.05)
+            nn.init.normal_(sp_gdn.spinor_psi_up.weight, std=0.05)
+        os1.zero_grad()
+        l_sp2 = ms1.forward_loss(xz, yz)
+        l_sp2.backward()
+        assert sp_gdn.spinor_gamma_t.grad is not None and torch.isfinite(sp_gdn.spinor_gamma_t.grad).all()
+        assert sp_gdn.spinor_gamma_p.grad is not None and torch.isfinite(sp_gdn.spinor_gamma_p.grad).all()
+        assert any(pg.get("group_name") == "spinor" and abs(pg["lr"] - 3e-5) < 1e-8 for pg in os1.adam.param_groups)
+
+    print(json.dumps({"RESUME_TEST_PASS": True, "d_loss": d_loss, "param_max_diff": p_diff, "loop_eval_K123": "PASS", "fp8_fallback_and_init_st": "PASS", "cpu_offload_max_diff": offload_max_diff, "ns_steps_3": "PASS", "fp8_muon_state_max_diff": fp8_muon_diff, "orig_mod_remap": "PASS", "topk1_ste_grad_ratio": round(topk1_ratio, 1), "manifest_pinning": "PASS", "rolling_resume_select": "PASS", "router_bias_fp32": "PASS", "gdn2_engram_zero_shock": round(zero_shock, 8), "cautious_opt_step": "PASS", "train_loop_passes_ckpt_compat": "PASS", "knapsack_ckpt_parity": "PASS", "pc_cbxhc_pass_gate": "PASS", "allow_optin_graft_resume": "PASS", "doc_metadata_eos_guard": "PASS", "spinor_gdn_zero_shock_graft": "PASS"}, indent=2))
 
 
 def main():
@@ -3106,6 +3227,7 @@ def main():
     ap.add_argument("--gdn-horizon-max", type=float, default=0.995)
     ap.add_argument("--allow-shard-switch", action="store_true")
     ap.add_argument("--relph-symploop", action="store_true")
+    ap.add_argument("--spinor-gdn", action="store_true")
     ap.add_argument("--allow-optin-graft", action="store_true")
     args = ap.parse_args()
 
@@ -3283,6 +3405,7 @@ def main():
     cfg.lg_rho_alpha = float(args.lg_rho_alpha)
     cfg.post_coda_aux = bool(args.post_coda_aux)
     cfg.relph_symploop = bool(args.relph_symploop)
+    cfg.spinor_gdn = bool(args.spinor_gdn)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda":
         torch.set_float32_matmul_precision("high")

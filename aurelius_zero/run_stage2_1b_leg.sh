@@ -159,7 +159,7 @@ if [ -n "${STAGE2_ACT_CKPT_FRAC:-}" ]; then
 fi
 STAGE2_LEG5_PROMOTIONS="${STAGE2_LEG5_PROMOTIONS:-1}"
 if [ "$LEG_NUM" -ge 5 ] && [ "$STAGE2_LEG5_PROMOTIONS" = "1" ]; then
-  CURRICULUM_FLAGS="$CURRICULUM_FLAGS --pc-cbxhc --allow-optin-graft"
+  CURRICULUM_FLAGS="$CURRICULUM_FLAGS --relph-symploop --allow-optin-graft"
 fi
 
 echo "[stage2-leg${LEG_NUM}] Target=${TARGET_STEPS}/${TOTAL_STEPS} curriculum=${STAGE2_CURRICULUM} flags: $FLAGS $CURRICULUM_FLAGS $RESUME_OR_INIT"
@@ -225,7 +225,7 @@ exec /home/aurelien033/.venvs/q35/bin/python -I -u /home/aurelien033/aurelius_ze
   --muon-wd 0.005 \
   --adam-wd 0.03 \
   --ns-steps 4 \
-  --ns-steps-cooldown 10 \
+  --ns-steps-cooldown 4 \
   --lr-schedule wsd \
   --warmup-steps 500 \
   --val-every 250 \

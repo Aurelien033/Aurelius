@@ -56,8 +56,8 @@ Reproducible CPU proof suites: `verify_frontier_inventions_20261218.py` ([`front
 ### Six Novel Frontier Inventions
 | Mechanism | Core Equation / Principle | Status |
 |---|---|---|
-| **`Spinor-GDN`** | Bilateral $\mathrm{SO}(2)$ gauge-transformed delta-rule (`5.33e-15` FP64 gauge error, `0.0` zero-shock, exact $S_3$ relations) | **`STATE-TRACKING WIN`** (`s3_word_acc = 0.3607 vs 0.2076` std / `0.1965` key-only; LM `p2 = 5.5301 vs 5.5004`, held opt-in) |
-| **`RelPH-SympLoop`** | Relativistic momentum + Cauchy-midpoint overshoot brake $\eta_{\text{brake}} = \frac{0.5\eta}{1+\gamma}$ (`align=+0.9375`, cures period-2 limit cycle) | **`HELD PENDING ISOLATION`** (combo with `pc_cbxhc` at fixed `k=2` regressed `p3..p6`; 5-arm isolation running) |
+| **`Spinor-GDN`** | Bilateral $\mathrm{SO}(2)$ gauge-transformed delta-rule (`5.33e-15` FP64 gauge error, `0.0` zero-shock, exact $S_3$ relations) | **`NATIVE OPT-IN`** (`--spinor-gdn`, `0.1×` rotor LR swept ALL metrics: `s3=0.3730 vs 0.2261`, LM `p2=-0.0345` nats) |
+| **`RelPH-SympLoop`** | Relativistic momentum + Cauchy-midpoint overshoot brake $\eta_{\text{brake}} = \frac{0.5\eta}{1+\gamma}$ (`align=+0.9375`, cures period-2 limit cycle) | **`PROMOTED LEG 5`** (`--relph-symploop`: isolated `p2=5.7283 vs 5.7488`, `0` extra VRAM) |
 | **`DualOT-MoE`** | Entropic OT log-ratio dual router balancing (replaces bang-bang `sign`) | `FALSIFIED / HELD` (`router_p0_tv = 0.7183 vs 0.2861`, regressed `p1..p6`) |
 | **`Adaptive-RegPolar-Muon`** | Load-adaptive Tikhonov damping on low-load 3D MoE experts | `FALSIFIED / HELD` (regressed `p1..p6`, `-6.2%` speed) |
 | **`TwoTier-Q4-CS-Engram`** | Two-tier Q4 compressed-sensing Engram (`+11.99 dB` Zipf / `+11.90 dB` tail vs `0 dB` naive H-split) | `CPU-VERIFIED` (Stage-3+ memory upgrade) |

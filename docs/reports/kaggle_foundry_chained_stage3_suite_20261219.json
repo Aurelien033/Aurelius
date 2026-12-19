@@ -1,0 +1,59 @@
+{
+  "experiment": "foundry_chained_stage3_suite",
+  "stage_a_opd_anchor_sweep": [
+    {
+      "name": "opd_p1w_0.25",
+      "p1_weight": 0.25,
+      "steps_done": 64,
+      "elapsed_s": 240.72,
+      "val_loss_p1": 7.1013,
+      "val_loss_p2": 7.112,
+      "val_loss_p3": 7.132,
+      "p1_p3_top1_agree": 0.9502
+    },
+    {
+      "name": "opd_p1w_0.5",
+      "p1_weight": 0.5,
+      "steps_done": 64,
+      "elapsed_s": 240.87,
+      "val_loss_p1": 6.991,
+      "val_loss_p2": 7.0125,
+      "val_loss_p3": 7.0413,
+      "p1_p3_top1_agree": 0.9939
+    },
+    {
+      "name": "opd_p1w_0.75",
+      "p1_weight": 0.75,
+      "steps_done": 64,
+      "elapsed_s": 241.18,
+      "val_loss_p1": 7.1525,
+      "val_loss_p2": 7.1763,
+      "val_loss_p3": 7.1659,
+      "p1_p3_top1_agree": 0.9993
+    }
+  ],
+  "stage_b_spinor_lr_scale": [
+    {
+      "name": "std_gdn",
+      "steps_done": 64,
+      "elapsed_s": 242.2,
+      "z3_mod3_acc": 0.3384,
+      "s3_word_acc": 0.2261,
+      "val_loss_p1": 6.0627,
+      "val_loss_p2": 6.0541,
+      "val_loss_p3": 6.07,
+      "val_loss_p4": 6.0911
+    },
+    {
+      "name": "spinor_gdn_01x_lr",
+      "steps_done": 62,
+      "elapsed_s": 240.38,
+      "z3_mod3_acc": 0.3394,
+      "s3_word_acc": 0.373,
+      "val_loss_p1": 6.0289,
+      "val_loss_p2": 6.0196,
+      "val_loss_p3": 6.0357,
+      "val_loss_p4": 6.0565
+    }
+  ]
+}
