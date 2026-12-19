@@ -1,0 +1,44 @@
+{
+  "ckpt": "/home/aurelien033/aurelius_zero/runs/stage1_option_a_loop2_xhc/ckpt_final/model.safetensors",
+  "pass_scaling": {
+    "val_loss_p1": 3.3664,
+    "val_ppl_p1": 28.97,
+    "val_loss_p2": 2.8329,
+    "val_ppl_p2": 16.99,
+    "val_loss_p3": 2.9645,
+    "val_ppl_p3": 19.39,
+    "val_loss_p4": 3.2029,
+    "val_ppl_p4": 24.6
+  },
+  "recall": {
+    "recall_d16_acc": 0.75,
+    "recall_d16_prob": 0.211102,
+    "recall_d64_acc": 0.25,
+    "recall_d64_prob": 0.053113,
+    "recall_d256_acc": 0.25,
+    "recall_d256_prob": 0.006347
+  },
+  "geometry": {
+    "core_mean_cond": 38331.02,
+    "core_mean_erank": 1413.96,
+    "moe_mean_norm_cv": 0.3854
+  },
+  "probes": {
+    "exact_recall": {
+      "completion": " ALPHA-9472-OMEGA.\n\nThe key is the first part of the key.",
+      "trigram_repeat_rate": 0.0
+    },
+    "arithmetic": {
+      "completion": "\n\n37 *24 = 992 +19 = 997.\n\nThen add 19: 997 +19",
+      "trigram_repeat_rate": 0.0
+    },
+    "python_code": {
+      "completion": "\nwhile lo <= hi:\n    mid = (lo + hi) // 2\n    if is_possible(arr",
+      "trigram_repeat_rate": 0.0
+    },
+    "prose": {
+      "completion": " that they are more efficient and more efficient than traditional transformer designs.\nThe advantages of looped transfor",
+      "trigram_repeat_rate": 0.0
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "experiment": "foundry_leh_zsc_a2",
+  "leh": [
+    {
+      "lam": 0.002,
+      "p1_exit_frac": 0.362,
+      "avg_k": 2.276,
+      "val_loss": 5.108,
+      "fixed_p3_loss": 5.0871
+    },
+    {
+      "lam": 0.005,
+      "p1_exit_frac": 0.4977,
+      "avg_k": 2.005,
+      "val_loss": 5.1166,
+      "fixed_p3_loss": 5.0871
+    },
+    {
+      "lam": 0.01,
+      "p1_exit_frac": 0.707,
+      "avg_k": 1.586,
+      "val_loss": 5.1358,
+      "fixed_p3_loss": 5.0871
+    }
+  ],
+  "zsc_parity": true,
+  "uncached_p3_tok_s": 9.97,
+  "cached_p3_tok_s": 15.41,
+  "cached_speedup": 1.546
+}

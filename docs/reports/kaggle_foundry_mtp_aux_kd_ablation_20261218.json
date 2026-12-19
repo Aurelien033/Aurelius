@@ -1,0 +1,35 @@
+{
+  "experiment": "foundry_mtp_aux_kd_ablation",
+  "arms": [
+    {
+      "name": "full_mtp_aux_kd",
+      "steps_done": 114,
+      "elapsed_s": 451.68,
+      "tok_per_s": 1033.8,
+      "val_loss_p1": 5.4798,
+      "val_loss_p2": 5.4815,
+      "val_loss_p3": 5.499,
+      "val_loss_p4": 5.5182
+    },
+    {
+      "name": "mtp_aux_no_kd",
+      "steps_done": 116,
+      "elapsed_s": 453.03,
+      "tok_per_s": 1048.8,
+      "val_loss_p1": 5.5161,
+      "val_loss_p2": 5.5055,
+      "val_loss_p3": 5.5188,
+      "val_loss_p4": 5.5363
+    },
+    {
+      "name": "aux_only_fast",
+      "steps_done": 120,
+      "elapsed_s": 450.33,
+      "tok_per_s": 1091.5,
+      "val_loss_p1": 5.4571,
+      "val_loss_p2": 5.455,
+      "val_loss_p3": 5.467,
+      "val_loss_p4": 5.4833
+    }
+  ]
+}

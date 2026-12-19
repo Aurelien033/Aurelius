@@ -1,0 +1,38 @@
+{
+  "experiment": "foundry_muon_sr_postcoda",
+  "arms": [
+    {
+      "name": "base_det_precoda",
+      "steps_done": 119,
+      "elapsed_s": 452.91,
+      "pre_cool_p2": 5.5913,
+      "val_loss_p1": 5.4557,
+      "val_loss_p2": 5.4585,
+      "val_loss_p3": 5.4801,
+      "val_loss_p4": 5.5003,
+      "cooldown_drop": 0.1328
+    },
+    {
+      "name": "muon_sr_bf16",
+      "steps_done": 119,
+      "elapsed_s": 453.75,
+      "pre_cool_p2": 5.5913,
+      "val_loss_p1": 5.4608,
+      "val_loss_p2": 5.4631,
+      "val_loss_p3": 5.4837,
+      "val_loss_p4": 5.5047,
+      "cooldown_drop": 0.1282
+    },
+    {
+      "name": "muon_sr_postcoda",
+      "steps_done": 119,
+      "elapsed_s": 453.61,
+      "pre_cool_p2": 5.5913,
+      "val_loss_p1": 5.4632,
+      "val_loss_p2": 5.466,
+      "val_loss_p3": 5.4868,
+      "val_loss_p4": 5.5088,
+      "cooldown_drop": 0.1253
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "experiment": "foundry_finegrained_split",
+  "arms": [
+    {
+      "name": "coarse_E12_k1_h384_ssaste",
+      "steps_done": 116,
+      "elapsed_s": 451.53,
+      "tok_per_s": 1052.3,
+      "val_loss_p1": 5.4713,
+      "val_loss_p2": 5.4811,
+      "val_loss_p3": 5.513,
+      "val_loss_p4": 5.5462
+    },
+    {
+      "name": "fine_E24_k2_h192_softmax",
+      "steps_done": 117,
+      "elapsed_s": 450.56,
+      "tok_per_s": 1063.6,
+      "val_loss_p1": 5.475,
+      "val_loss_p2": 5.498,
+      "val_loss_p3": 5.5382,
+      "val_loss_p4": 5.576
+    },
+    {
+      "name": "fine_E24_k2_h192_sigmoid",
+      "steps_done": 117,
+      "elapsed_s": 450.29,
+      "tok_per_s": 1064.3,
+      "val_loss_p1": 5.5083,
+      "val_loss_p2": 5.5194,
+      "val_loss_p3": 5.5515,
+      "val_loss_p4": 5.5818
+    }
+  ]
+}

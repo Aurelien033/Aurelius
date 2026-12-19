@@ -1,0 +1,42 @@
+{
+  "experiment": "colab_tpu_ssbr_lr_sweep",
+  "suite": "ssbr_lr_sweep",
+  "arms": [
+    {
+      "name": "base_no_ssbr",
+      "steps_done": 16698,
+      "elapsed_s": 540.02,
+      "val_loss_p1": 6.1021,
+      "val_loss_p2": 5.8297,
+      "val_loss_p3": 5.7633,
+      "val_loss_p4": 5.7977
+    },
+    {
+      "name": "ssbr_015_2e3",
+      "steps_done": 10380,
+      "elapsed_s": 540.01,
+      "val_loss_p1": 5.0,
+      "val_loss_p2": 4.9241,
+      "val_loss_p3": 4.9781,
+      "val_loss_p4": 5.1081
+    },
+    {
+      "name": "ssbr_020_2e3",
+      "steps_done": 10332,
+      "elapsed_s": 540.0,
+      "val_loss_p1": 4.9294,
+      "val_loss_p2": 4.7622,
+      "val_loss_p3": 4.7922,
+      "val_loss_p4": 4.9141
+    },
+    {
+      "name": "ssbr_015_4e3",
+      "steps_done": 10395,
+      "elapsed_s": 540.03,
+      "val_loss_p1": 5.0768,
+      "val_loss_p2": 4.9261,
+      "val_loss_p3": 4.921,
+      "val_loss_p4": 4.9999
+    }
+  ]
+}

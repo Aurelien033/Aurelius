@@ -1,0 +1,49 @@
+{
+  "experiment": "foundry_fox_gqa_ctm_sync",
+  "arms": [
+    {
+      "name": "baseline_gqa",
+      "steps_done": 90,
+      "elapsed_s": 271.25,
+      "tok_per_s": 1359.0,
+      "val_loss_p1": 5.6089,
+      "val_loss_p2": 5.594,
+      "val_loss_p3": 5.6172,
+      "val_loss_p4": 5.6476,
+      "val_loss_1024_p2": 5.167
+    },
+    {
+      "name": "fox_gqa",
+      "steps_done": 90,
+      "elapsed_s": 270.64,
+      "tok_per_s": 1362.1,
+      "val_loss_p1": 5.6275,
+      "val_loss_p2": 5.6123,
+      "val_loss_p3": 5.6281,
+      "val_loss_p4": 5.6529,
+      "val_loss_1024_p2": 5.161
+    },
+    {
+      "name": "ctm_sync_readout",
+      "steps_done": 93,
+      "elapsed_s": 272.53,
+      "tok_per_s": 1397.8,
+      "val_loss_p1": 5.5939,
+      "val_loss_p2": 5.5772,
+      "val_loss_p3": 5.5984,
+      "val_loss_p4": 5.627,
+      "val_loss_1024_p2": 5.1462
+    },
+    {
+      "name": "fox_gqa_plus_ctm_sync",
+      "steps_done": 93,
+      "elapsed_s": 272.58,
+      "tok_per_s": 1397.5,
+      "val_loss_p1": 5.611,
+      "val_loss_p2": 5.6097,
+      "val_loss_p3": 5.6413,
+      "val_loss_p4": 5.6816,
+      "val_loss_1024_p2": 5.1666
+    }
+  ]
+}

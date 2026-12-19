@@ -1,0 +1,32 @@
+{
+  "experiment": "foundry_muon_wd_sweep",
+  "arms": [
+    {
+      "name": "wd_002_eq03",
+      "steps_done": 234,
+      "elapsed_s": 702.7,
+      "val_loss_p1": 4.9408,
+      "val_loss_p2": 4.948,
+      "val_loss_p3": 4.9758,
+      "val_loss_p4": 5.0084
+    },
+    {
+      "name": "wd_005_eq05",
+      "steps_done": 234,
+      "elapsed_s": 700.03,
+      "val_loss_p1": 4.9049,
+      "val_loss_p2": 4.9267,
+      "val_loss_p3": 4.9627,
+      "val_loss_p4": 5.0048
+    },
+    {
+      "name": "wd_010_eq05",
+      "steps_done": 235,
+      "elapsed_s": 703.73,
+      "val_loss_p1": 4.9148,
+      "val_loss_p2": 4.9365,
+      "val_loss_p3": 4.9725,
+      "val_loss_p4": 5.0134
+    }
+  ]
+}

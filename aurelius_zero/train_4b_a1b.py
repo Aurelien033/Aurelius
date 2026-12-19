@@ -68,6 +68,7 @@ class ModelConfig:
     loop_prelude: int = 0
     loop_core: int = 0
     loop_passes: int = 1
+    train_loop_passes: int = 0
     topk1_ste: bool = False
     attn_head_gate: bool = False
     shared_token_gate: bool = False
@@ -83,6 +84,7 @@ class ModelConfig:
     mtp_weight: float = 0.0
     aux_ce_weight: float = 0.0
     self_kd_weight: float = 0.0
+    self_kd_stride: int = 1
     loop_passes_min: int = 0
     rms_vis_scale: bool = False
     xhc_break_sym: bool = False
@@ -140,11 +142,18 @@ class ModelConfig:
     attn_value_residual: bool = False
     canon_a: bool = False
     act_ckpt_frac: float = -1.0
+    act_ckpt_policy: str = "uniform"
+    act_ckpt_gdn_ms: float = 95.93
+    act_ckpt_gdn_mem: float = 6.468
+    act_ckpt_gqa_ms: float = 57.28
+    act_ckpt_gqa_mem: float = 4.169
     scal_loop: bool = False
     scal_contract_w: float = 0.0
     pc_cbxhc: bool = False
     dsp_gdn: bool = False
     lg_rho_alpha: float = 0.0
+    post_coda_aux: bool = False
+    relph_symploop: bool = False
 
 
 PRESETS = {
@@ -280,7 +289,8 @@ def apply_rotary_emb(x, cos, sin):
 def _build_doc_metadata(idx: torch.Tensor, eos_id: int = 1, skip_attn_mask: bool = False):
     B, T = idx.shape
     is_eos = idx == eos_id
-    doc_starts = F.pad(is_eos[:, :-1].long(), (1, 0))
+    # Collapse consecutive EOS runs so a new document starts only on EOS -> non-EOS transitions.
+    doc_starts = F.pad((is_eos[:, :-1] & (~is_eos[:, 1:])).long(), (1, 0))
     doc_ids = torch.cumsum(doc_starts, dim=1)
     t_idx = torch.arange(T, device=idx.device, dtype=torch.long).unsqueeze(0).expand(B, T)
     start_pos = torch.where(doc_starts.bool(), t_idx, torch.zeros_like(t_idx))
@@ -291,10 +301,13 @@ def _build_doc_metadata(idx: torch.Tensor, eos_id: int = 1, skip_attn_mask: bool
         causal = torch.tril(torch.ones((T, T), device=idx.device, dtype=torch.bool)).unsqueeze(0).unsqueeze(0)
         same_doc = doc_ids[:, None, :, None] == doc_ids[:, None, None, :]
         attn_mask = same_doc & causal
-    eos_ends = torch.nonzero(is_eos.reshape(-1), as_tuple=False).squeeze(-1) + 1
+    doc_boundaries = torch.nonzero(doc_starts.reshape(-1), as_tuple=False).squeeze(-1)
     row_ends = torch.arange(T, (B + 1) * T, T, device=idx.device, dtype=torch.long)
-    all_ends = torch.cat([torch.zeros(1, device=idx.device, dtype=torch.long), eos_ends, row_ends])
+    all_ends = torch.cat([torch.zeros(1, device=idx.device, dtype=torch.long), doc_boundaries, row_ends])
     cu_seqlens = torch.unique(all_ends, sorted=True).to(torch.int32)
+    # Hard CUDA gridY safety guard: keep N * HV <= 32,768 < 65,535 for HV = 16.
+    if cu_seqlens.numel() - 1 > 2048:
+        cu_seqlens = torch.arange(0, (B + 1) * T, T, device=idx.device, dtype=torch.int32)
     return pos_ids, attn_mask, cu_seqlens, doc_ids
 
 
@@ -339,8 +352,8 @@ class CausalSelfAttn(nn.Module):
     def _apply_diff_gate(self, y: torch.Tensor, x: torch.Tensor) -> torch.Tensor:
         g = self.nh // self.nkv
         B, _, T, hd = y.shape
-        y_g = y.view(B, self.nkv, g, T, hd)
-        y_sib = ((y_g.sum(dim=2, keepdim=True) - y_g) / float(g - 1)).view(B, self.nh, T, hd)
+        y_g = y.reshape(B, self.nkv, g, T, hd)
+        y_sib = ((y_g.sum(dim=2, keepdim=True) - y_g) / float(g - 1)).reshape(B, self.nh, T, hd)
         lam = torch.tanh(self.diff_alpha).view(1, self.nh, 1, 1) * torch.sigmoid(self.diff_gate_proj(x)).transpose(1, 2).unsqueeze(-1)
         return y - lam.to(y.dtype) * y_sib
 
@@ -632,7 +645,10 @@ class ChunkGDN(nn.Module):
                     target_g = torch.linspace(math.log(0.50), math.log(self.gdn_horizon_max), self.nh, device=g.device, dtype=torch.float32)
                     hor_aux = hor_aux + self.gdn_multi_horizon_reg * (g_head_mean - target_g).pow(2).mean()
             if self.training and self.gdn_gate_thermostat > 0.0:
-                hor_aux = hor_aux + self.gdn_gate_thermostat * (F.relu(a_raw.abs() - 6.0).pow(2).mean() + F.relu(b_raw.abs() - 6.0).pow(2).mean())
+                hor_aux = hor_aux + self.gdn_gate_thermostat * (
+                    F.smooth_l1_loss(F.relu(a_raw.abs() - 6.0), torch.zeros_like(a_raw), beta=2.0)
+                    + F.smooth_l1_loss(F.relu(b_raw.abs() - 6.0), torch.zeros_like(b_raw), beta=2.0)
+                )
             return out_y, hor_aux
 
         q = F.normalize(q_lin.view(B, T, self.nh, self.hd).transpose(1, 2).float(), dim=-1, eps=1e-6)
@@ -669,7 +685,10 @@ class ChunkGDN(nn.Module):
                 target_g = torch.linspace(math.log(0.50), math.log(self.gdn_horizon_max), self.nh, device=g.device, dtype=torch.float32)
                 hor_aux = hor_aux + self.gdn_multi_horizon_reg * (g_head_mean - target_g).pow(2).mean()
         if self.training and self.gdn_gate_thermostat > 0.0:
-            hor_aux = hor_aux + self.gdn_gate_thermostat * (F.relu(a_raw.abs() - 6.0).pow(2).mean() + F.relu(b_raw.abs() - 6.0).pow(2).mean())
+            hor_aux = hor_aux + self.gdn_gate_thermostat * (
+                F.smooth_l1_loss(F.relu(a_raw.abs() - 6.0), torch.zeros_like(a_raw), beta=2.0)
+                + F.smooth_l1_loss(F.relu(b_raw.abs() - 6.0), torch.zeros_like(b_raw), beta=2.0)
+            )
         eye = torch.eye(self.c_size, device=q.device, dtype=torch.float32)
         tril_m = torch.tril(torch.ones(self.c_size, self.c_size, device=q.device, dtype=torch.bool))
         s_tril = torch.tril(torch.ones(self.c_size, self.c_size, device=q.device, dtype=torch.bool), diagonal=-1)
@@ -812,7 +831,7 @@ class AuxFreeSparseMoE(nn.Module):
         logits = self.routers[p_idx](flat).float()
         if self.moe_thought_router and delta_z is not None:
             logits = logits + self.thought_proj(delta_z.reshape(-1, D)).float()
-        if self.training and self.router_z_loss > 0.0:
+        if self.training and self.router_z_loss > 0.0 and not self.freeze_parent_router:
             self._last_z_loss = self.router_z_loss * logits.logsumexp(dim=-1).pow(2).mean()
         else:
             self._last_z_loss = None
@@ -841,16 +860,17 @@ class AuxFreeSparseMoE(nn.Module):
                 counts = F.one_hot(parent_idx.reshape(-1), num_classes=self.n_parent).sum(dim=0).float()
                 self._pending_counts[p_idx].add_(counts)
         if self.n_extra > 0:
-            centered = logits - logits.mean(dim=-1, keepdim=True)
-            p_flat = parent_idx.squeeze(-1)
-            ids = p_flat
-            for r in range(self.n_extra):
-                p_id = self.split_parent[p_idx, r]
-                axis = self.split_axis[p_idx, r]
-                cut = self.split_cut[p_idx, r]
-                child = self.split_child[p_idx, r]
-                ids = torch.where((ids == p_id) & (centered[:, axis] > cut), child, ids)
-            topk_idx = ids.unsqueeze(-1)
+            with torch.no_grad():
+                centered = logits.detach() - logits.detach().mean(dim=-1, keepdim=True)
+                ids = parent_idx.squeeze(-1)
+                sp = self.split_parent[p_idx]
+                sa = self.split_axis[p_idx]
+                sc = self.split_cut[p_idx]
+                sch = self.split_child[p_idx]
+                vals = centered.index_select(1, sa)
+                for r in range(self.n_extra):
+                    ids = torch.where((ids == sp[r]) & (vals[:, r] > sc[r]), sch[r], ids)
+                topk_idx = ids.unsqueeze(-1)
         else:
             topk_idx = parent_idx
         out = torch.zeros_like(flat)
@@ -931,21 +951,26 @@ class AuxFreeSparseMoE(nn.Module):
                 k2_parent = top2_idx[:, 1]
                 k2_w = torch.gather(probs, -1, k2_parent.unsqueeze(-1)).to(out.dtype)
                 if self.n_extra > 0:
-                    k2_ids = k2_parent
-                    for r in range(self.n_extra):
-                        p_id = self.split_parent[p_idx, r]
-                        axis = self.split_axis[p_idx, r]
-                        cut = self.split_cut[p_idx, r]
-                        child = self.split_child[p_idx, r]
-                        k2_ids = torch.where((k2_ids == p_id) & (centered[:, axis] > cut), child, k2_ids)
+                    with torch.no_grad():
+                        k2_centered = logits.detach() - logits.detach().mean(dim=-1, keepdim=True)
+                        k2_ids = k2_parent
+                        sp = self.split_parent[p_idx]
+                        sa = self.split_axis[p_idx]
+                        sc = self.split_cut[p_idx]
+                        sch = self.split_child[p_idx]
+                        k2_vals = k2_centered.index_select(1, sa)
+                        for r in range(self.n_extra):
+                            k2_ids = torch.where((k2_ids == sp[r]) & (k2_vals[:, r] > sc[r]), sch[r], k2_ids)
                 else:
                     k2_ids = k2_parent
                 p_thresh = self.dyn_p_thresh[p_idx]
                 uncertain_bool = raw_prob.squeeze(-1) < p_thresh
                 if self.training:
                     with torch.no_grad():
-                        self._pending_k2_sum[p_idx].add_(uncertain_bool.float().mean())
+                        k2_frac_t = uncertain_bool.float().mean()
+                        self._pending_k2_sum[p_idx].add_(k2_frac_t)
                         self._pending_k2_n[p_idx].add_(1.0)
+                        self._last_k2_t = k2_frac_t.detach()
                 uncertain = uncertain_bool.unsqueeze(-1).to(out.dtype)
                 if self.grouped_moe and flat.is_cuda and hasattr(F, "grouped_mm") and _cuda_cap_ge(flat.device, 9, 0):
                     u_idx = torch.nonzero(uncertain_bool, as_tuple=False).squeeze(-1)
@@ -1044,7 +1069,7 @@ class xHCSinkhorn(nn.Module):
 
     def read(self, streams, pass_idx: int = 0):
         hp_base = self.h_pre
-        if self.pc_cbxhc:
+        if self.pc_cbxhc and pass_idx < 2:
             p = min(pass_idx, self.cbxhc_S.shape[0] - 1)
             hp_base = hp_base + torch.tanh(self.cbxhc_beta_rw) * self.cbxhc_u[p]
         if not self.dynamic_mhc:
@@ -1056,7 +1081,7 @@ class xHCSinkhorn(nn.Module):
     def write(self, streams, delta, pass_idx: int = 0):
         hp_post_base = self.h_post
         Q = None
-        if self.pc_cbxhc:
+        if self.pc_cbxhc and pass_idx < 2:
             p = min(pass_idx, self.cbxhc_S.shape[0] - 1)
             hp_post_base = hp_post_base + torch.tanh(self.cbxhc_beta_rw) * self.cbxhc_v[p]
             S_p = self.cbxhc_S[p].float()
@@ -1270,11 +1295,78 @@ class CrossPassAttnResCtrl(nn.Module):
         return self.co_cpar_out(F.silu(self.w_h(hs_n)) * self.w_m(m_n))
 
 
+def _compute_knapsack_ckpt_mask(
+    exec_plan: list[tuple[int, int]],
+    blocks: nn.ModuleList,
+    ckpt_frac: float,
+    gdn_ms: float,
+    gdn_mem: float,
+    gqa_ms: float,
+    gqa_mem: float,
+) -> tuple[bool, ...]:
+    """Exact 0/1 Knapsack DP selecting which blocks to leave uncheckpointed to maximize saved recompute_ms."""
+    n = len(exec_plan)
+    if n == 0 or ckpt_frac >= 1.0:
+        return (True,) * n
+    if ckpt_frac <= 0.0:
+        return (False,) * n
+    naive_unckpt = [i for i in range(n) if not (int((i + 1) * ckpt_frac) > int(i * ckpt_frac))]
+    items = [(gqa_mem, gqa_ms) if blocks[bi].is_attn else (gdn_mem, gdn_ms) for bi, _ in exec_plan]
+    budget_gib = sum(items[i][0] for i in naive_unckpt)
+    unit = 0.01  # 0.01 GiB quantization
+    cap = max(0, int(round(budget_gib / unit)))
+    weights = [max(1, int(round(m / unit))) for m, _ in items]
+    values = [float(v) for _, v in items]
+    dp = [0.0] * (cap + 1)
+    keep = [[False] * (cap + 1) for _ in range(n)]
+    for i in range(n):
+        w_i, v_i = weights[i], values[i]
+        if w_i > cap:
+            continue
+        for c in range(cap, w_i - 1, -1):
+            cand = dp[c - w_i] + v_i
+            if cand > dp[c]:
+                dp[c] = cand
+                keep[i][c] = True
+    unckpt = set()
+    c = cap
+    for i in range(n - 1, -1, -1):
+        if keep[i][c]:
+            unckpt.add(i)
+            c -= weights[i]
+    return tuple(i not in unckpt for i in range(n))
+
+
+def _relph_apply_step(
+    h: torch.Tensor,
+    h_prev: torch.Tensor,
+    p_state: torch.Tensor,
+    gamma: torch.Tensor,
+    eta: torch.Tensor,
+    c_val: float = 2.0,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Relativistic momentum + Cauchy-midpoint overshoot brake for looped core passes."""
+    f = h - h_prev
+    f_n2 = f.float().pow(2).sum(dim=-1, keepdim=True)
+    p_n2 = p_state.float().pow(2).sum(dim=-1, keepdim=True)
+    dot = (p_state.float() * f.float()).sum(dim=-1, keepdim=True)
+    align = dot / (torch.sqrt(p_n2 * f_n2) + 1e-6)
+    g_k = torch.sigmoid(gamma).float()
+    e_k = F.softplus(eta).float()
+    f_eff = f.float() * torch.rsqrt(1.0 + f_n2 / (4.0 * c_val * c_val))
+    p_mom = g_k * p_state.float() + e_k * f_eff
+    p_brk = (0.5 * e_k / (1.0 + g_k)) * f_eff
+    p_next = torch.where(align < 0.0, p_brk, p_mom)
+    v = p_next * torch.rsqrt(1.0 + p_next.pow(2).sum(dim=-1, keepdim=True) / (c_val * c_val))
+    return (h_prev.float() + v).to(h.dtype), p_next.to(h.dtype)
+
+
 class AureliusZeroLM(nn.Module):
     def __init__(self, cfg: ModelConfig, act_ckpt: bool = False):
         super().__init__()
         self.cfg = cfg
         self.act_ckpt = act_ckpt
+        self._ckpt_mask_cache: dict = {}
         self.emb = nn.Embedding(cfg.vocab_size, cfg.d)
         self.blocks = nn.ModuleList()
         shared = None
@@ -1339,6 +1431,10 @@ class AureliusZeroLM(nn.Module):
             self.scal_gamma_damp = nn.Parameter(torch.zeros(1))
             self.scal_c0 = nn.Parameter(torch.tensor([-2.0]))
             self.scal_nu = nn.Parameter(torch.zeros(1))
+        if cfg.relph_symploop and cfg.loop_core > 0:
+            self.relph_gamma = nn.Parameter(torch.full((1,), -1.5))
+            self.relph_eta = nn.Parameter(torch.full((1,), -0.5))
+            self.relph_blend = nn.Parameter(torch.zeros(1))
         if cfg.cp_dves or cfg.stream_attnres_only:
             self.w_attnres = nn.Parameter(torch.zeros(cfg.d))
             self.eta_attnres = nn.Parameter(torch.zeros(1))
@@ -1383,9 +1479,13 @@ class AureliusZeroLM(nn.Module):
             c_end = p_end + self.cfg.loop_core
             if eval_passes is not None:
                 n_passes = eval_passes
+            elif self.training and self.cfg.train_loop_passes > 0:
+                n_passes = int(self.cfg.train_loop_passes)
             elif self.training and self.cfg.loop_stochastic_k:
                 max_k = max(self.cfg.loop_passes, self.cfg.loop_max_passes)
-                if max_k <= 2:
+                if self.cfg.loop_passes == 1 and max_k <= 1:
+                    n_passes = 1
+                elif max_k <= 2:
                     n_passes = 2 if float(torch.rand(1).item()) < 0.75 else 1
                 elif max_k == 3:
                     u = float(torch.rand(1).item())
@@ -1409,6 +1509,7 @@ class AureliusZeroLM(nn.Module):
         use_attnres = bool(self.cfg.cp_dves or self.cfg.stream_attnres_only)
         h_hist = [h[:, :, 0, :] if self.cfg.use_xhc else h] if use_attnres else None
         p1_h = None
+        p1_h_full = None
         anchor_rms = None
         ckpt_every = max(1, int(self.cfg.act_ckpt_every))
         engram_bi = max(0, (self.cfg.loop_prelude // 2) - 1) if self.cfg.loop_prelude > 0 else 0
@@ -1418,6 +1519,7 @@ class AureliusZeroLM(nn.Module):
         h_before_core = h
         p_last_h = None
         pass_h_list = []
+        pass_h_full_list = []
         v0_attn = None
         scal_prev_s0 = None
         scal_prev2_s0 = None
@@ -1427,7 +1529,21 @@ class AureliusZeroLM(nn.Module):
         cur_core_states = []
         h_snrl_start = None
         snrl_vel = None
+        relph_h_prev = None
+        relph_p = None
         ws_state = self.ws_init.expand(h.shape[0], -1, -1).to(h.dtype) if self.cfg.workspace_slots > 0 else None
+        ckpt_frac = float(getattr(self.cfg, "act_ckpt_frac", -1.0))
+        ckpt_mask = None
+        if self.act_ckpt and self.training and 0.0 <= ckpt_frac <= 1.0 and getattr(self.cfg, "act_ckpt_policy", "uniform") == "knapsack":
+            cache_key = (len(exec_plan), round(ckpt_frac, 4), self.cfg.act_ckpt_gdn_ms, self.cfg.act_ckpt_gdn_mem, self.cfg.act_ckpt_gqa_ms, self.cfg.act_ckpt_gqa_mem)
+            ckpt_mask = self._ckpt_mask_cache.get(cache_key)
+            if ckpt_mask is None:
+                ckpt_mask = _compute_knapsack_ckpt_mask(
+                    exec_plan, self.blocks, ckpt_frac,
+                    self.cfg.act_ckpt_gdn_ms, self.cfg.act_ckpt_gdn_mem,
+                    self.cfg.act_ckpt_gqa_ms, self.cfg.act_ckpt_gqa_mem,
+                )
+                self._ckpt_mask_cache[cache_key] = ckpt_mask
         for step_bi, (bi, p_idx) in enumerate(exec_plan):
             if self.cfg.co_cpar and self.cfg.loop_core > 0 and p_idx >= 1:
                 if bi == self.cfg.loop_prelude and h_prelude_out is not None:
@@ -1458,8 +1574,9 @@ class AureliusZeroLM(nn.Module):
                 h, aux, v0_attn = blk(h, pass_idx=p_idx, pos_ids=pos_ids, attn_mask=attn_mask, cu_seqlens=cu_seqlens, doc_ids=doc_ids, delta_z=dz, return_v=True)
             else:
                 v0_arg = v0_attn if (self.cfg.attn_value_residual and blk.is_attn) else None
-                ckpt_frac = float(getattr(self.cfg, "act_ckpt_frac", -1.0))
-                if 0.0 <= ckpt_frac <= 1.0:
+                if ckpt_mask is not None:
+                    do_ckpt = ckpt_mask[step_bi]
+                elif 0.0 <= ckpt_frac <= 1.0:
                     do_ckpt = (int((step_bi + 1) * ckpt_frac) > int(step_bi * ckpt_frac))
                 else:
                     do_ckpt = (step_bi % ckpt_every == 0)
@@ -1546,6 +1663,7 @@ class AureliusZeroLM(nn.Module):
                 h_hist.append(h[:, :, 0, :] if self.cfg.use_xhc else h)
             if step_bi == p1_end_step:
                 p1_h = h[:, :, 0, :] if self.cfg.use_xhc else h
+                p1_h_full = h
             if self.cfg.loop_core > 0 and bi == (self.cfg.loop_prelude + self.cfg.loop_core - 1):
                 if self.cfg.loop_snrl and h_snrl_start is not None:
                     hs_cur = h[:, :, 0, :] if self.cfg.use_xhc else h
@@ -1570,7 +1688,25 @@ class AureliusZeroLM(nn.Module):
                         else:
                             h = h + corr
                         snrl_vel = (mu * restart * v_prev.float() + delta_p.float()).to(h.dtype)
+                if self.cfg.relph_symploop:
+                    h_cur_rp = h[:, :, 0, :] if self.cfg.use_xhc else h
+                    if p_idx == 0:
+                        relph_h_prev = h_cur_rp.detach()
+                        relph_p = torch.zeros_like(relph_h_prev)
+                    elif relph_h_prev is not None:
+                        h_new_rp, p_new_rp = _relph_apply_step(
+                            h_cur_rp, relph_h_prev, relph_p, self.relph_gamma, self.relph_eta
+                        )
+                        delta_rp = torch.tanh(self.relph_blend).to(h.dtype) * (h_new_rp - h_cur_rp)
+                        if self.cfg.use_xhc:
+                            h = h.clone()
+                            h[:, :, 0, :] = h[:, :, 0, :] + delta_rp
+                        else:
+                            h = h + delta_rp
+                        relph_h_prev = (h[:, :, 0, :] if self.cfg.use_xhc else h).detach()
+                        relph_p = p_new_rp.detach()
                 pass_h_list.append(h[:, :, 0, :] if self.cfg.use_xhc else h)
+                pass_h_full_list.append(h)
             if self.cfg.co_cpar and self.cfg.loop_core > 0 and self.cfg.loop_prelude <= bi < self.cfg.loop_prelude + self.cfg.loop_core:
                 cur_core_states.append(h[:, :, 0, :] if self.cfg.use_xhc else h)
                 if bi == self.cfg.loop_prelude + self.cfg.loop_core - 1:
@@ -1585,6 +1721,20 @@ class AureliusZeroLM(nn.Module):
             aux_tot = aux_tot + self.cfg.xhc_orth_weight * (gram - eye).pow(2).mean()
         if self.cfg.use_xhc:
             h = h[:, :, 0, :]
+        if self.cfg.post_coda_aux and self.cfg.loop_core > 0:
+            coda_start = self.cfg.loop_prelude + self.cfg.loop_core
+            def _run_coda(h_in: torch.Tensor) -> torch.Tensor:
+                hc = h_in
+                for c_bi in range(coda_start, self.cfg.n_layers):
+                    if self.act_ckpt and self.training:
+                        hc, _ = checkpoint(self.blocks[c_bi], hc, 0, pos_ids, attn_mask, cu_seqlens, doc_ids, None, None, use_reentrant=False)
+                    else:
+                        hc, _ = self.blocks[c_bi](hc, pass_idx=0, pos_ids=pos_ids, attn_mask=attn_mask, cu_seqlens=cu_seqlens, doc_ids=doc_ids)
+                return hc[:, :, 0, :] if self.cfg.use_xhc else hc
+            if p1_h_full is not None:
+                p1_h = _run_coda(p1_h_full)
+            if len(pass_h_full_list) >= 2:
+                pass_h_list = [_run_coda(ph) for ph in pass_h_full_list[:-1]] + [pass_h_list[-1]]
         if use_attnres and h_hist:
             ctx_res = None
             if _fla_fused_attnres is not None and h.is_cuda:
@@ -1738,22 +1888,38 @@ class AureliusZeroLM(nn.Module):
 
         if (not fused_aux_kd) and self.training and (self.cfg.aux_ce_weight > 0.0 or self.cfg.self_kd_weight > 0.0) and p1_h is not None and n_passes >= 2:
             p1_flat = self.norm(p1_h).reshape(-1, self.cfg.d)
-            aux_sum = p1_flat.new_zeros((), dtype=torch.float32)
-            kd_sum = p1_flat.new_zeros((), dtype=torch.float32)
-            for s in range(0, total, chunk_tokens):
-                e = min(total, s + chunk_tokens)
-                l_p1 = self.head(p1_flat[s:e]).float()
-                if self.cfg.aux_ce_weight > 0.0:
-                    aux_sum = aux_sum + F.cross_entropy(l_p1, flat_t[s:e], ignore_index=-100, reduction="sum")
-                if self.cfg.self_kd_weight > 0.0:
-                    l_fin = self.head(flat_h[s:e]).float().detach()
-                    mask = (flat_t[s:e] != -100).float()
-                    kl_tok = F.kl_div(F.log_softmax(l_p1, dim=-1), F.softmax(l_fin, dim=-1), reduction="none").sum(dim=-1)
-                    kd_sum = kd_sum + (kl_tok * mask).sum()
             if self.cfg.aux_ce_weight > 0.0:
+                if use_liger:
+                    aux_sum = flce(p1_flat, flat_t, self.head.weight) if flce is self._fla_flce else flce(self.head.weight, p1_flat, flat_t)
+                else:
+                    aux_sum = p1_flat.new_zeros((), dtype=torch.float32)
+                    for s in range(0, total, chunk_tokens):
+                        e = min(total, s + chunk_tokens)
+                        aux_sum = aux_sum + F.cross_entropy(self.head(p1_flat[s:e]).float(), flat_t[s:e], ignore_index=-100, reduction="sum")
                 loss = loss + self.cfg.aux_ce_weight * (aux_sum / valid)
             if self.cfg.self_kd_weight > 0.0:
-                loss = loss + self.cfg.self_kd_weight * (kd_sum / valid)
+                def _kd_chunk(h_p1_c: torch.Tensor, h_fin_c: torch.Tensor, t_c: torch.Tensor, w_head: torch.Tensor) -> torch.Tensor:
+                    l_p1 = F.linear(h_p1_c, w_head).float()
+                    with torch.no_grad():
+                        p_fin = F.softmax(F.linear(h_fin_c, w_head).float(), dim=-1)
+                    mask = (t_c != -100).float()
+                    kl_tok = F.kl_div(F.log_softmax(l_p1, dim=-1), p_fin, reduction="none").sum(dim=-1)
+                    return (kl_tok * mask).sum()
+
+                kd_stride = max(1, int(self.cfg.self_kd_stride))
+                p1_kd = p1_flat[::kd_stride] if kd_stride > 1 else p1_flat
+                fin_kd = flat_h[::kd_stride].detach() if kd_stride > 1 else flat_h.detach()
+                t_kd = flat_t[::kd_stride] if kd_stride > 1 else flat_t
+                kd_n = p1_kd.shape[0]
+                kd_sum = p1_flat.new_zeros((), dtype=torch.float32)
+                for s in range(0, kd_n, chunk_tokens):
+                    e = min(kd_n, s + chunk_tokens)
+                    if self.act_ckpt and kd_n > chunk_tokens:
+                        kd_sum = kd_sum + checkpoint(_kd_chunk, p1_kd[s:e], fin_kd[s:e], t_kd[s:e], self.head.weight, use_reentrant=False)
+                    else:
+                        kd_sum = kd_sum + _kd_chunk(p1_kd[s:e], fin_kd[s:e], t_kd[s:e], self.head.weight)
+                kd_denom = valid / float(kd_stride) if kd_stride > 1 else valid
+                loss = loss + self.cfg.self_kd_weight * (kd_sum / kd_denom)
 
         return loss
 
@@ -1803,10 +1969,23 @@ def polar_express_5(G, steps=5):
     return X.squeeze(0) if is_2d else X
 
 
+def _to_bf16_sr(t: torch.Tensor) -> torch.Tensor:
+    """Unbiased float32 -> bfloat16 stochastic rounding (sign-magnitude symmetric)."""
+    x = t.float().contiguous()
+    if x.numel() == 0:
+        return x.bfloat16()
+    max_bf16 = 3.3895313892515355e38
+    x = x.clamp(-max_bf16, max_bf16)
+    u16 = torch.randint(0, 1 << 16, x.shape, device=x.device, dtype=torch.int32)
+    rounded = ((x.view(torch.int32) + u16) & ~0xFFFF).view(torch.float32)
+    return rounded.bfloat16()
+
+
 class HybridMuonAdamW:
-    def __init__(self, model: nn.Module, muon_lr=0.02, adam_lr=3e-4, momentum=0.95, adam_beta1: float = 0.9, adam_beta2=0.95, muon_wd: float = 0.0, adam_wd: float = 0.1, cpu_offload: bool = False, ns_steps: int = 5, fp8_muon_state: bool = False, adam_master: str = "off", muon_rms_scale: bool = False, polar_express: bool = False, normuon: bool = False, normuon_beta2: float = 0.95, cautious: bool = False, gate_lr_mult: float = 1.0, include_frozen_routers: bool = False, parent_router_lr_mult: float = 0.2, manifold_muon_core_cap: float = 0.0, manifold_muon_retract_rate: float = 0.05, manifold_power_iters: int = 3, core_block_range: tuple[int, int] = (4, 16), ssbr_eta: float = 0.0, ssbr_every: int = 10, adaptive_ssbr: bool = False, expert_equinorm_wd: float = 0.0, compile_orth: bool = False):
+    def __init__(self, model: nn.Module, muon_lr=0.02, adam_lr=3e-4, momentum=0.95, adam_beta1: float = 0.9, adam_beta2=0.95, muon_wd: float = 0.0, adam_wd: float = 0.1, cpu_offload: bool = False, ns_steps: int = 5, fp8_muon_state: bool = False, adam_master: str = "off", muon_rms_scale: bool = False, polar_express: bool = False, normuon: bool = False, normuon_beta2: float = 0.95, cautious: bool = False, gate_lr_mult: float = 1.0, include_frozen_routers: bool = False, parent_router_lr_mult: float = 0.2, manifold_muon_core_cap: float = 0.0, manifold_muon_retract_rate: float = 0.05, manifold_power_iters: int = 3, core_block_range: tuple[int, int] = (4, 16), ssbr_eta: float = 0.0, ssbr_every: int = 10, adaptive_ssbr: bool = False, expert_equinorm_wd: float = 0.0, compile_orth: bool = False, muon_sr: bool = False):
         self.muon_params, adam_params, self.adam_vis_params, seen = [], [], [], set()
         gate_params, router_params = [], []
+        adam_base_names, gate_names, router_names = [], [], []
         self._model_param_specs, self.muon_names, self.adam_names = [], [], []
         if adam_master not in ("off", "norm", "norm-xhc", "selective", "all"):
             raise ValueError(f"Unknown Adam master policy {adam_master}")
@@ -1821,7 +2000,7 @@ class HybridMuonAdamW:
                 continue
             seen.add(id(p))
             self._model_param_specs.append((canon, p.ndim, tuple(p.shape)))
-            if p.ndim in (2, 3) and not any(k in name for k in ("emb", "head", "router", "pass_", "xhc", "log_h", "h_pre", "h_post", "o_gate", "sh_gate", "gdn2_erase", "gdn2_write", "engram", "a_proj", "b_proj", "conv_q", "conv_k", "conv_v", "g_kda_", "mhc_", "dyn_k2_gate", "pass_step_gate", "h0_anchor_gate", "ws_", "thought_proj", "swa_", "pass_mlp_gain", "recycle_", "kda_neg_gate")):
+            if p.ndim in (2, 3) and not any(k in name for k in ("emb", "head", "router", "pass_", "xhc", "log_h", "h_pre", "h_post", "o_gate", "sh_gate", "gdn2_erase", "gdn2_write", "engram", "a_proj", "b_proj", "conv_q", "conv_k", "conv_v", "g_kda_", "mhc_", "dyn_k2_gate", "pass_step_gate", "h0_anchor_gate", "ws_", "thought_proj", "swa_", "pass_mlp_gain", "recycle_", "kda_neg_gate", "canon_conv", "diff_gate_proj", "ouro_halt_head", "phase_down", "phase_up", "co_cpar", "u_proj", "mtp_proj")):
                 self.muon_params.append(p)
                 self.muon_names.append(canon)
             else:
@@ -1839,10 +2018,13 @@ class HybridMuonAdamW:
                     self.adam_vis_params.append(p)
                 if include_frozen_routers and ("routers." in canon):
                     router_params.append(target_p)
+                    router_names.append(canon)
                 elif gate_lr_mult != 1.0 and ("o_gate" in canon or "sh_gate" in canon):
                     gate_params.append(target_p)
+                    gate_names.append(canon)
                 else:
                     adam_params.append(target_p)
+                    adam_base_names.append(canon)
                 self.adam_names.append(canon)
         self.muon_lr, self.momentum, self.muon_wd, self.cpu_offload, self.ns_steps, self.fp8_muon_state = muon_lr, momentum, float(muon_wd), cpu_offload, ns_steps, fp8_muon_state
         base_orth = polar_express_5 if polar_express else newton_schulz_5
@@ -1853,7 +2035,7 @@ class HybridMuonAdamW:
                 self._orth_fn = base_orth
         else:
             self._orth_fn = base_orth
-        self.muon_rms_scale, self.polar_express, self.cautious = bool(muon_rms_scale), bool(polar_express), bool(cautious)
+        self.muon_rms_scale, self.polar_express, self.cautious, self.muon_sr = bool(muon_rms_scale), bool(polar_express), bool(cautious), bool(muon_sr)
         self.manifold_muon_core_cap = float(manifold_muon_core_cap)
         self.ssbr_eta = float(ssbr_eta)
         self.ssbr_every = max(1, int(ssbr_every))
@@ -1887,12 +2069,16 @@ class HybridMuonAdamW:
             adam_kw["fused"] = True
         if gate_params or router_params:
             groups = [{"params": adam_params, "lr": adam_lr, "lr_mult": 1.0, "group_name": "adam_base"}]
+            self._adam_group_names = [list(adam_base_names)]
             if gate_params:
                 groups.append({"params": gate_params, "lr": adam_lr * float(gate_lr_mult), "lr_mult": float(gate_lr_mult), "group_name": "gate"})
+                self._adam_group_names.append(list(gate_names))
             if router_params:
                 groups.append({"params": router_params, "lr": adam_lr * float(parent_router_lr_mult), "lr_mult": float(parent_router_lr_mult), "group_name": "parent_router"})
+                self._adam_group_names.append(list(router_names))
             self.adam = torch.optim.AdamW(groups, **adam_kw)
         else:
+            self._adam_group_names = [list(adam_base_names)]
             self.adam = torch.optim.AdamW(adam_params, **adam_kw)
 
     def zero_grad(self):
@@ -1941,13 +2127,59 @@ class HybridMuonAdamW:
                     r_scale = torch.rsqrt(v_dev + 1e-8)
                     r_scale = r_scale / r_scale.mean().clamp(min=1e-6)
                     upd = (upd.float() * r_scale).to(upd.dtype)
-                if self.muon_wd > 0.0:
-                    p.mul_(1.0 - self.muon_lr * lr_scale * self.muon_wd)
                 if self.cautious:
                     mask = (upd.float() * g.float() > 0).to(upd.dtype)
-                    mask = mask / mask.mean().clamp(min=1e-3)
+                    if p.ndim == 3:
+                        mask = mask / mask.mean(dim=(-2, -1), keepdim=True).clamp(min=1e-3)
+                    else:
+                        mask = mask / mask.mean().clamp(min=1e-3)
                     upd = upd * mask
-                scale = (0.2 * math.sqrt(max(p.shape[-2], p.shape[-1]))) if self.muon_rms_scale else (max(1.0, p.shape[-2] / p.shape[-1]) ** 0.5)
+                aspect = (p.shape[-1] / p.shape[-2]) if p.ndim == 3 else (p.shape[-2] / p.shape[-1])
+                scale = (0.2 * math.sqrt(max(p.shape[-2], p.shape[-1]))) if self.muon_rms_scale else (max(1.0, aspect) ** 0.5)
+                if self.muon_sr and p.dtype == torch.bfloat16:
+                    pf = p.float()
+                    if self.muon_wd > 0.0:
+                        pf.mul_(1.0 - self.muon_lr * lr_scale * self.muon_wd)
+                    pf.add_(upd.float(), alpha=-self.muon_lr * lr_scale * scale)
+                    if self.expert_equinorm_wd > 0.0 and p.ndim == 3 and p.shape[0] > 1:
+                        en = pf.flatten(1).norm(dim=1)
+                        en_mean = en.mean().clamp(min=1e-6)
+                        ratio = (en / en_mean).pow(2) - 1.0
+                        decay = (self.muon_lr * lr_scale * self.expert_equinorm_wd * ratio).clamp(-0.02, 0.02)
+                        pf.mul_((1.0 - decay).view(-1, 1, 1))
+                    if self.ssbr_eta > 0.0 and self._is_core_2d[i] and (self._step_count % self.ssbr_every == 0):
+                        P = self._orth_fn(pf.bfloat16(), steps=5).float()
+                        if self.adaptive_ssbr:
+                            sigma_bar = (pf * P).sum() / (P.pow(2).sum() + 1e-8)
+                            e_w = (pf - sigma_bar * P).norm() / (pf.norm() + 1e-8)
+                            eta_eff = self.ssbr_eta * (e_w / 0.35).clamp(0.25, 2.0)
+                            pf.sub_(eta_eff * (pf - sigma_bar * P))
+                        else:
+                            rms_p = pf.pow(2).mean().sqrt().clamp(min=1e-8)
+                            rms_P = P.pow(2).mean().sqrt().clamp(min=1e-8)
+                            pf.mul_(1.0 - self.ssbr_eta).add_(P * (rms_p / rms_P), alpha=self.ssbr_eta)
+                    if self.manifold_muon_core_cap > 0.0 and self._is_core_2d[i] and (self._step_count % self.ssbr_every == 0):
+                        v = self._core_power_v.get(i)
+                        if v is None or v.device != pf.device:
+                            v = torch.randn(pf.shape[1], 1, device=pf.device, dtype=torch.float32)
+                            v = v / (v.norm() + 1e-12)
+                        for _ in range(self.manifold_power_iters):
+                            u_pow = pf @ v
+                            u_pow = u_pow / (u_pow.norm() + 1e-12)
+                            v = pf.T @ u_pow
+                            v = v / (v.norm() + 1e-12)
+                        self._core_power_v[i] = v
+                        sn = (pf @ v).norm()
+                        scale_t = torch.where(
+                            sn > self.manifold_muon_core_cap,
+                            1.0 - self.manifold_muon_retract_rate * (1.0 - self.manifold_muon_core_cap / sn.clamp_min(1e-6)),
+                            sn.new_ones(()),
+                        )
+                        pf.mul_(scale_t)
+                    p.copy_(_to_bf16_sr(pf))
+                    continue
+                if self.muon_wd > 0.0:
+                    p.mul_(1.0 - self.muon_lr * lr_scale * self.muon_wd)
                 p.add_(upd.to(p.dtype), alpha=-self.muon_lr * lr_scale * scale)
                 if self.expert_equinorm_wd > 0.0 and p.ndim == 3 and p.shape[0] > 1:
                     en = p.float().flatten(1).norm(dim=1)
@@ -1968,7 +2200,7 @@ class HybridMuonAdamW:
                         rms_P = P.pow(2).mean().sqrt().clamp(min=1e-8)
                         P = P * (rms_p / rms_P)
                         p.mul_(1.0 - self.ssbr_eta).add_(P.to(p.dtype), alpha=self.ssbr_eta)
-                if self.manifold_muon_core_cap > 0.0 and self._is_core_2d[i]:
+                if self.manifold_muon_core_cap > 0.0 and self._is_core_2d[i] and (self._step_count % self.ssbr_every == 0):
                     pf = p.float()
                     v = self._core_power_v.get(i)
                     if v is None or v.device != pf.device:
@@ -2021,20 +2253,25 @@ class HybridMuonAdamW:
             result["adam_masters"] = {k: m.detach().cpu().clone() for k, (_, m) in self._masters.items()}
         return result
 
-    def load_state_dict(self, sd):
+    def load_state_dict(self, sd, grafted_keys: set[str] | None = None):
+        graft = set(grafted_keys or ())
+        if graft:
+            muon_overlap = graft & set(self.muon_names)
+            assert not muon_overlap, f"Cannot graft Muon params mid-run: {sorted(muon_overlap)[:5]}"
         saved = sd.get("adam_masters")
         if self.normuon and "normuon_v" in sd:
             for v_dst, v_src in zip(self.normuon_v, sd["normuon_v"]):
                 v_dst.copy_(v_src.to(v_dst.device))
         if saved is not None or "master_policy" in sd:
+            expected_masters = set(self._masters) - graft
             if (saved is None or sd.get("master_policy") != self.adam_master
-                    or set(saved) != set(self._masters)):
+                    or set(saved) != expected_masters):
                 raise ValueError("Resume requires the original --adam-master policy and parameter set")
         with torch.no_grad():
             for k, (p, master) in self._masters.items():
                 # load_ckpt restores visible model weights first. Old checkpoints
                 # cannot recover precision discarded by their previous optimizer.
-                if saved is None:
+                if saved is None or k in graft:
                     master.copy_(p)
                 else:
                     v = saved[k]
@@ -2050,7 +2287,50 @@ class HybridMuonAdamW:
                 b.copy_(sb.to(b.device))
             if "muon_scales" in sd:
                 self.muon_scales = [float(s) for s in sd["muon_scales"]]
-            self.adam.load_state_dict(sd["adam"])
+            if not graft:
+                self.adam.load_state_dict(sd["adam"])
+                return
+            old_adam = sd["adam"]
+            old_pgs = old_adam.get("param_groups", [])
+            if len(old_pgs) != len(self._adam_group_names):
+                raise RuntimeError(
+                    f"Opt-in graft param_group count mismatch: saved={len(old_pgs)} vs current={len(self._adam_group_names)}"
+                )
+            old_state = old_adam.get("state", {})
+            new_state = {}
+            new_pgs = []
+            next_id = 0
+            for gi, (old_pg, grp_names) in enumerate(zip(old_pgs, self._adam_group_names)):
+                old_ids = old_pg["params"]
+                cur_pg = self.adam.param_groups[gi]
+                non_graft_ids = []
+                new_ids = []
+                for local_idx, cname in enumerate(grp_names):
+                    new_id = next_id
+                    next_id += 1
+                    new_ids.append(new_id)
+                    if cname not in graft:
+                        non_graft_ids.append((local_idx, new_id))
+                if len(non_graft_ids) != len(old_ids):
+                    raise RuntimeError(
+                        f"Opt-in graft group {gi} size mismatch: old={len(old_ids)} vs non_graft_new={len(non_graft_ids)}"
+                    )
+                for old_id, (local_idx, new_id) in zip(old_ids, non_graft_ids):
+                    if old_id in old_state:
+                        st_entry = old_state[old_id]
+                        p_target = cur_pg["params"][local_idx]
+                        for sk in ("exp_avg", "exp_avg_sq"):
+                            if sk in st_entry and tuple(st_entry[sk].shape) != tuple(p_target.shape):
+                                raise RuntimeError(
+                                    f"Opt-in graft shape mismatch at {grp_names[local_idx]}[{sk}]: "
+                                    f"{tuple(st_entry[sk].shape)} vs {tuple(p_target.shape)}"
+                                )
+                        new_state[new_id] = st_entry
+                new_pg = dict(old_pg)
+                new_pg["params"] = new_ids
+                new_pgs.append(new_pg)
+            self.adam.load_state_dict({"state": new_state, "param_groups": new_pgs})
+            print(f"[resume] allow-optin-graft: grafted {len(graft)} fresh zero-shock Adam opt-in params", flush=True)
             return
 
         # Legacy migration: checkpoints saved before a_proj/b_proj/conv_* were excluded from Muon.
@@ -2169,11 +2449,11 @@ _OPTIN_KEY_TOKENS = (
     "w_attnres", "eta_attnres", "beta_v", "alpha_diff", "u_proj", "kappa_surp",
     "psi_esc", "alpha_lat", "halt_head", "mtp_proj", "mtp_norm",
     "engram", "gdn2_erase", "gdn2_write", "o_gate", "sh_gate", "w_down", "w_up", "q_down", "q_up", "conv_q", "conv_k", "conv_v", "sinks",
-    "g_kda_", "mhc_", "dyn_k2_gate", "swa_", "pass_mlp_gain", "h0_anchor_gate", "recycle_", "ws_", "thought_proj", "co_cpar", "phase_", "snrl_", "kda_neg_gate", "dyn_p_thresh", "diff_alpha", "diff_gate_proj", "val_res_alpha", "canon_", "scal_", "cbxhc_", "dsp_",
+    "g_kda_", "mhc_", "dyn_k2_gate", "swa_", "pass_mlp_gain", "h0_anchor_gate", "recycle_", "ws_", "thought_proj", "co_cpar", "phase_", "snrl_", "kda_neg_gate", "dyn_p_thresh", "diff_alpha", "diff_gate_proj", "val_res_alpha", "canon_", "scal_", "cbxhc_", "dsp_", "relph_",
 )
 
 
-def _remap_state_dict(sd: dict, model: nn.Module, allow_missing_optin: bool = False) -> dict:
+def _remap_state_dict(sd: dict, model: nn.Module, allow_missing_optin: bool = False, return_missing: bool = False):
     canon = {k.replace("._orig_mod.", "."): v for k, v in sd.items()}
     remapped = {}
     missing = []
@@ -2191,6 +2471,8 @@ def _remap_state_dict(sd: dict, model: nn.Module, allow_missing_optin: bool = Fa
         print(f"[init-from-safetensors] initialized {len(missing)} zero-init opt-in keys fresh", flush=True)
     else:
         assert not missing, f"Missing keys when loading state_dict: {missing[:5]} (total {len(missing)})"
+    if return_missing:
+        return remapped, missing
     return remapped
 
 
@@ -2281,9 +2563,15 @@ def _prune_after_restore(out_dir: Path, restored: Path, keep: int):
             shutil.rmtree(p)
 
 
-def load_ckpt(ckpt_dir: Path, model: AureliusZeroLM, opt: HybridMuonAdamW, expected_data_meta: dict | None = None, allow_shard_switch: bool = False):
+def load_ckpt(ckpt_dir: Path, model: AureliusZeroLM, opt: HybridMuonAdamW, expected_data_meta: dict | None = None, allow_shard_switch: bool = False, allow_optin_graft: bool = False):
     sd = st_load_file(str(ckpt_dir / "model.safetensors"))
-    model.load_state_dict(_remap_state_dict(sd, model), strict=False)
+    if allow_optin_graft:
+        remapped, missing = _remap_state_dict(sd, model, allow_missing_optin=True, return_missing=True)
+        grafted_keys = {k.replace("._orig_mod.", ".") for k in missing}
+    else:
+        remapped = _remap_state_dict(sd, model)
+        grafted_keys = set()
+    model.load_state_dict(remapped, strict=False)
     model.head.weight = model.emb.weight
     _restore_fp32_router_buffers(model)
     st = _resume_state(ckpt_dir)
@@ -2296,7 +2584,10 @@ def load_ckpt(ckpt_dir: Path, model: AureliusZeroLM, opt: HybridMuonAdamW, expec
                     switched = True
                 else:
                     raise RuntimeError(f"Missing or mismatched {key} on resume: {ckpt_dir}")
-    opt.load_state_dict(st["opt"])
+    if grafted_keys:
+        opt.load_state_dict(st["opt"], grafted_keys=grafted_keys)
+    else:
+        opt.load_state_dict(st["opt"])
     if switched:
         print(f"[resume] shard switch allowed: manifest changed, resetting shard_idx=0 tok_off=0", flush=True)
         return int(st["step"]), 0, 0
@@ -2538,7 +2829,130 @@ def run_test_resume():
         sink_mods = [mod for mod in m_sink.modules() if isinstance(mod, CausalSelfAttn)]
         assert sink_mods and all(mod.sinks.grad is not None and torch.isfinite(mod.sinks.grad).all() for mod in sink_mods)
 
-    print(json.dumps({"RESUME_TEST_PASS": True, "d_loss": d_loss, "param_max_diff": p_diff, "loop_eval_K123": "PASS", "fp8_fallback_and_init_st": "PASS", "cpu_offload_max_diff": offload_max_diff, "ns_steps_3": "PASS", "fp8_muon_state_max_diff": fp8_muon_diff, "orig_mod_remap": "PASS", "topk1_ste_grad_ratio": round(topk1_ratio, 1), "manifest_pinning": "PASS", "rolling_resume_select": "PASS", "router_bias_fp32": "PASS", "gdn2_engram_zero_shock": round(zero_shock, 8), "cautious_opt_step": "PASS"}, indent=2))
+    # Verify _to_bf16_sr unbiasedness on small updates (1e-5 added to 1.0)
+    torch.manual_seed(0)
+    sr_trials = torch.stack([_to_bf16_sr(torch.full((256,), 1.0 + 1e-5, dtype=torch.float32)).float() for _ in range(1000)])
+    sr_mean_shift = float(sr_trials.mean().item()) - 1.0
+    assert 2e-6 < sr_mean_shift < 3e-5, f"_to_bf16_sr unbiasedness check failed: shift={sr_mean_shift}"
+
+    # Verify post_coda_aux=True forward/backward finiteness
+    cfg_pca = ModelConfig(d=64, n_layers=6, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32, vocab_size=256, seq_len=32, chunk_size=16, use_xhc=True, loop_prelude=1, loop_core=4, loop_passes=2, aux_ce_weight=0.1, self_kd_weight=0.1, post_coda_aux=True)
+    m_pca = AureliusZeroLM(cfg_pca)
+    l_pca = m_pca.forward_loss(xz, yz)
+    assert torch.isfinite(l_pca)
+    l_pca.backward()
+
+    # Verify train_loop_passes=1 -> 2 checkpoint compatibility
+    with tempfile.TemporaryDirectory() as tlp_tmp:
+        tlp_dir = Path(tlp_tmp) / "ckpt_tlp"
+        cfg_tlp1 = ModelConfig(d=64, n_layers=6, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32, vocab_size=256, seq_len=32, chunk_size=16, use_xhc=True, loop_prelude=1, loop_core=4, loop_passes=2, train_loop_passes=1)
+        m_tlp1 = AureliusZeroLM(cfg_tlp1)
+        opt_tlp1 = HybridMuonAdamW(m_tlp1, muon_lr=0.01, adam_lr=3e-4)
+        m_tlp1.train()
+        opt_tlp1.zero_grad()
+        l_tlp1 = m_tlp1.forward_loss(xz, yz)
+        assert torch.isfinite(l_tlp1)
+        l_tlp1.backward()
+        assert m_tlp1.blocks[1].moe.routers[1].weight.grad is None, "routers[1] should not receive grad when train_loop_passes=1"
+        save_ckpt(tlp_dir, m_tlp1, opt_tlp1, 1, 0, 0)
+        cfg_tlp2 = ModelConfig(d=64, n_layers=6, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32, vocab_size=256, seq_len=32, chunk_size=16, use_xhc=True, loop_prelude=1, loop_core=4, loop_passes=2, train_loop_passes=2)
+        m_tlp2 = AureliusZeroLM(cfg_tlp2)
+        opt_tlp2 = HybridMuonAdamW(m_tlp2, muon_lr=0.01, adam_lr=3e-4)
+        load_ckpt(tlp_dir, m_tlp2, opt_tlp2)
+        m_tlp2.train()
+        opt_tlp2.zero_grad()
+        l_tlp2 = m_tlp2.forward_loss(xz, yz)
+        assert torch.isfinite(l_tlp2)
+        l_tlp2.backward()
+        assert m_tlp2.blocks[1].moe.routers[1].weight.grad is not None and torch.isfinite(m_tlp2.blocks[1].moe.routers[1].weight.grad).all()
+
+    # Verify Knapsack-DP activation checkpointing selection & exact numerical parity vs uniform
+    cfg_kn = ModelConfig(d=64, n_layers=8, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32, vocab_size=256, seq_len=32, chunk_size=16, use_xhc=True, loop_prelude=2, loop_core=4, loop_passes=2, act_ckpt_frac=0.5, act_ckpt_policy="knapsack")
+    cfg_un = ModelConfig(d=64, n_layers=8, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32, vocab_size=256, seq_len=32, chunk_size=16, use_xhc=True, loop_prelude=2, loop_core=4, loop_passes=2, act_ckpt_frac=0.5, act_ckpt_policy="uniform")
+    torch.manual_seed(7)
+    m_un = AureliusZeroLM(cfg_un, act_ckpt=True)
+    m_kn = AureliusZeroLM(cfg_kn, act_ckpt=True)
+    m_kn.load_state_dict(m_un.state_dict())
+    # Verify DP prioritizes higher ms/GiB density (GQA=200ms/1.0GiB > GDN=50ms/1.0GiB)
+    test_plan = [(i, 0) for i in range(8)]
+    test_mask = _compute_knapsack_ckpt_mask(test_plan, m_kn.blocks, 0.5, gdn_ms=50.0, gdn_mem=1.0, gqa_ms=200.0, gqa_mem=1.0)
+    unckpt_gqa = sum(1 for i, ck in enumerate(test_mask) if (not ck) and m_kn.blocks[i].is_attn)
+    assert unckpt_gqa == 2, f"Expected Knapsack DP to leave both high-density GQA blocks unckpt, got {unckpt_gqa}"
+    m_un.train(); m_kn.train()
+    l_un = m_un.forward_loss(xz, yz); l_un.backward()
+    l_kn = m_kn.forward_loss(xz, yz); l_kn.backward()
+    kn_loss_diff = abs(float(l_kn.item()) - float(l_un.item()))
+    kn_grad_diff = max(
+        float((a.grad - b.grad).abs().max().item())
+        for a, b in zip(m_un.parameters(), m_kn.parameters())
+        if a.grad is not None and b.grad is not None
+    )
+    assert kn_loss_diff < 1e-6 and kn_grad_diff < 1e-5, f"Knapsack parity failed: loss={kn_loss_diff}, grad={kn_grad_diff}"
+
+    # Verify PC-CBxHC pass_idx >= 2 gate leaves pass_idx=2 unchanged when cbxhc_alpha_rot != 0
+    xhc_gate = xHCSinkhorn(4, pc_cbxhc=True, n_passes=2, role_plane=(0, 1))
+    with torch.no_grad():
+        xhc_gate.cbxhc_alpha_rot.fill_(0.5)
+        xhc_gate.cbxhc_beta_rw.fill_(0.5)
+        xhc_gate.cbxhc_u.fill_(0.3)
+        xhc_gate.cbxhc_v.fill_(0.3)
+    xhc_base = xHCSinkhorn(4, pc_cbxhc=False)
+    xhc_base.load_state_dict({k: v for k, v in xhc_gate.state_dict().items() if "cbxhc_" not in k}, strict=True)
+    st_test = torch.randn(1, 4, 4, 16)
+    dl_test = torch.randn(1, 4, 16)
+    assert torch.equal(xhc_gate.read(st_test, pass_idx=2), xhc_base.read(st_test, pass_idx=2)), "PC-CBxHC gate failed on read(pass_idx=2)"
+    assert torch.equal(xhc_gate.write(st_test, dl_test, pass_idx=2), xhc_base.write(st_test, dl_test, pass_idx=2)), "PC-CBxHC gate failed on write(pass_idx=2)"
+    assert not torch.equal(xhc_gate.read(st_test, pass_idx=0), xhc_base.read(st_test, pass_idx=0)), "Expected PC-CBxHC active at pass_idx=0"
+
+    # Verify mid-run allow_optin_graft=True resume (pc_cbxhc + relph_symploop onto base selective-master ckpt)
+    with tempfile.TemporaryDirectory() as td_g:
+        g_dir = Path(td_g) / "ckpt_base"
+        cfg_g0 = ModelConfig(d=64, n_layers=8, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32, vocab_size=256, seq_len=32, chunk_size=16, use_xhc=True, loop_prelude=2, loop_core=4, loop_passes=2, pc_cbxhc=False, relph_symploop=False)
+        cfg_g1 = ModelConfig(d=64, n_layers=8, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32, vocab_size=256, seq_len=32, chunk_size=16, use_xhc=True, loop_prelude=2, loop_core=4, loop_passes=2, pc_cbxhc=True, relph_symploop=True)
+        torch.manual_seed(19)
+        mg0 = AureliusZeroLM(cfg_g0).to(torch.bfloat16)
+        _restore_fp32_router_buffers(mg0)
+        og0 = HybridMuonAdamW(mg0, muon_lr=0.01, adam_lr=3e-4, adam_master="selective")
+        for _ in range(2):
+            og0.zero_grad()
+            lg0 = mg0.forward_loss(xz, yz)
+            lg0.backward()
+            og0.step()
+        mg0.eval()
+        with torch.no_grad():
+            base_g_loss = float(mg0.forward_loss(xz, yz).item())
+        save_ckpt(g_dir, mg0, og0, step=2, shard_idx=0, tok_off=0)
+        mg1 = AureliusZeroLM(cfg_g1).to(torch.bfloat16)
+        _restore_fp32_router_buffers(mg1)
+        og1 = HybridMuonAdamW(mg1, muon_lr=0.01, adam_lr=3e-4, adam_master="selective")
+        load_ckpt(g_dir, mg1, og1, allow_optin_graft=True)
+        mg1.eval()
+        with torch.no_grad():
+            graft_g_diff = abs(float(mg1.forward_loss(xz, yz).item()) - base_g_loss)
+        assert graft_g_diff == 0.0, f"Expected zero-shock graft diff 0.0, got {graft_g_diff}"
+        mg1.train()
+        for _ in range(2):
+            og1.zero_grad()
+            lg1 = mg1.forward_loss(xz, yz)
+            assert torch.isfinite(lg1)
+            lg1.backward()
+            og1.step()
+        # Check gradients reached grafted params on final backward
+        assert mg1.relph_blend.grad is not None and torch.isfinite(mg1.relph_blend.grad).all()
+        assert mg1.blocks[0].xhc1.cbxhc_alpha_rot.grad is not None and torch.isfinite(mg1.blocks[0].xhc1.cbxhc_alpha_rot.grad).all()
+
+    # Verify _build_doc_metadata consecutive-EOS collapse and CUDA gridY <= 2048 cap
+    eos_run = torch.full((16, 2048), 5, dtype=torch.long)
+    eos_run[0, :1500] = 1
+    eos_run[1, :] = 1
+    eos_run[2:, :1900] = 1
+    _, _, cu_run, _ = _build_doc_metadata(eos_run, eos_id=1, skip_attn_mask=True)
+    assert cu_run.numel() - 1 <= 32, f"Expected consecutive EOS collapse <= 32 segments, got {cu_run.numel() - 1}"
+    alt_eos = torch.tensor([1, 5] * 1024, dtype=torch.long).unsqueeze(0).expand(4, 2048).contiguous()
+    _, _, cu_alt, _ = _build_doc_metadata(alt_eos, eos_id=1, skip_attn_mask=True)
+    assert cu_alt.numel() - 1 == 4, f"Expected >2048 transitions fallback to B=4 segments, got {cu_alt.numel() - 1}"
+
+    print(json.dumps({"RESUME_TEST_PASS": True, "d_loss": d_loss, "param_max_diff": p_diff, "loop_eval_K123": "PASS", "fp8_fallback_and_init_st": "PASS", "cpu_offload_max_diff": offload_max_diff, "ns_steps_3": "PASS", "fp8_muon_state_max_diff": fp8_muon_diff, "orig_mod_remap": "PASS", "topk1_ste_grad_ratio": round(topk1_ratio, 1), "manifest_pinning": "PASS", "rolling_resume_select": "PASS", "router_bias_fp32": "PASS", "gdn2_engram_zero_shock": round(zero_shock, 8), "cautious_opt_step": "PASS", "train_loop_passes_ckpt_compat": "PASS", "knapsack_ckpt_parity": "PASS", "pc_cbxhc_pass_gate": "PASS", "allow_optin_graft_resume": "PASS", "doc_metadata_eos_guard": "PASS"}, indent=2))
 
 
 def main():
@@ -2553,6 +2967,7 @@ def main():
     ap.add_argument("--compile", action="store_true")
     ap.add_argument("--test-resume", action="store_true")
     ap.add_argument("--loop-passes", type=int, default=None)
+    ap.add_argument("--train-loop-passes", type=int, default=0)
     ap.add_argument("--eval-passes", type=int, default=None)
     ap.add_argument("--vocab-size", type=int, default=None)
     ap.add_argument("--seq-len", type=int, default=0)
@@ -2622,9 +3037,12 @@ def main():
     ap.add_argument("--dsp-gdn", action="store_true")
     ap.add_argument("--adaptive-ssbr", action="store_true")
     ap.add_argument("--lg-rho-alpha", type=float, default=0.0)
+    ap.add_argument("--muon-sr", action="store_true")
+    ap.add_argument("--post-coda-aux", action="store_true")
     ap.add_argument("--qk-clip", type=float, default=0.0)
     ap.add_argument("--act-ckpt-every", type=int, default=1)
     ap.add_argument("--act-ckpt-frac", type=float, default=-1.0)
+    ap.add_argument("--act-ckpt-policy", choices=("uniform", "knapsack"), default="uniform")
     ap.add_argument("--d", type=int, default=None)
     ap.add_argument("--n-layers", type=int, default=None)
     ap.add_argument("--n-heads", type=int, default=None)
@@ -2638,6 +3056,7 @@ def main():
     ap.add_argument("--mtp-weight", type=float, default=0.0)
     ap.add_argument("--aux-ce", type=float, default=0.0)
     ap.add_argument("--self-kd", type=float, default=0.0)
+    ap.add_argument("--self-kd-stride", type=int, default=1)
     ap.add_argument("--loop-passes-min", type=int, default=0)
     ap.add_argument("--rms-vis-scale", action="store_true")
     ap.add_argument("--xhc-break-sym", action="store_true")
@@ -2686,6 +3105,8 @@ def main():
     ap.add_argument("--attn-logit-softcap", type=float, default=0.0)
     ap.add_argument("--gdn-horizon-max", type=float, default=0.995)
     ap.add_argument("--allow-shard-switch", action="store_true")
+    ap.add_argument("--relph-symploop", action="store_true")
+    ap.add_argument("--allow-optin-graft", action="store_true")
     args = ap.parse_args()
 
     if args.test_resume:
@@ -2745,6 +3166,7 @@ def main():
         cfg.act_ckpt_every = int(args.act_ckpt_every)
     if args.act_ckpt_frac >= 0.0:
         cfg.act_ckpt_frac = float(args.act_ckpt_frac)
+    cfg.act_ckpt_policy = str(args.act_ckpt_policy)
     if args.vocab_size is not None:
         cfg.vocab_size = args.vocab_size
     if args.n_experts is not None:
@@ -2757,6 +3179,8 @@ def main():
         cfg.shared_expert = True
     if args.loop_passes is not None:
         cfg.loop_passes = args.loop_passes
+    if args.train_loop_passes > 0:
+        cfg.train_loop_passes = int(args.train_loop_passes)
     if args.cp_dves:
         cfg.cp_dves = True
     if args.stream_attnres_only:
@@ -2775,6 +3199,7 @@ def main():
         cfg.aux_ce_weight = float(args.aux_ce)
     if args.self_kd > 0.0:
         cfg.self_kd_weight = float(args.self_kd)
+    cfg.self_kd_stride = max(1, int(args.self_kd_stride))
     if args.loop_passes_min > 0:
         cfg.loop_passes_min = int(args.loop_passes_min)
     if args.seq_len > 0:
@@ -2856,6 +3281,8 @@ def main():
     cfg.pc_cbxhc = bool(args.pc_cbxhc)
     cfg.dsp_gdn = bool(args.dsp_gdn)
     cfg.lg_rho_alpha = float(args.lg_rho_alpha)
+    cfg.post_coda_aux = bool(args.post_coda_aux)
+    cfg.relph_symploop = bool(args.relph_symploop)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda":
         torch.set_float32_matmul_precision("high")
@@ -2891,11 +3318,11 @@ def main():
             m.blocks[i] = torch.compile(m.blocks[i])
     include_frozen_routers = bool(args.freeze_parent_router and args.unfreeze_parent_router_step > 0)
     core_range = (cfg.loop_prelude, cfg.loop_prelude + cfg.loop_core) if cfg.loop_core > 0 else (0, 0)
-    opt = HybridMuonAdamW(m, muon_lr=args.lr_muon, adam_lr=args.lr_adam, momentum=args.muon_momentum, adam_beta1=args.adam_beta1, adam_beta2=args.adam_beta2, muon_wd=args.muon_wd, adam_wd=args.adam_wd, cpu_offload=args.cpu_opt_offload, ns_steps=args.ns_steps, fp8_muon_state=args.fp8_muon_state, adam_master=args.adam_master, muon_rms_scale=args.muon_rms_scale, polar_express=args.polar_express, normuon=args.normuon, cautious=args.cautious, gate_lr_mult=args.gate_lr_mult, include_frozen_routers=include_frozen_routers, parent_router_lr_mult=args.parent_router_lr_mult, manifold_muon_core_cap=args.manifold_muon_core_cap, manifold_muon_retract_rate=args.manifold_muon_retract_rate, core_block_range=core_range, ssbr_eta=args.ssbr_eta, ssbr_every=args.ssbr_every, adaptive_ssbr=args.adaptive_ssbr, expert_equinorm_wd=args.expert_equinorm_wd, compile_orth=bool(args.compile and device == "cuda"))
+    opt = HybridMuonAdamW(m, muon_lr=args.lr_muon, adam_lr=args.lr_adam, momentum=args.muon_momentum, adam_beta1=args.adam_beta1, adam_beta2=args.adam_beta2, muon_wd=args.muon_wd, adam_wd=args.adam_wd, cpu_offload=args.cpu_opt_offload, ns_steps=args.ns_steps, fp8_muon_state=args.fp8_muon_state, adam_master=args.adam_master, muon_rms_scale=args.muon_rms_scale, polar_express=args.polar_express, normuon=args.normuon, cautious=args.cautious, gate_lr_mult=args.gate_lr_mult, include_frozen_routers=include_frozen_routers, parent_router_lr_mult=args.parent_router_lr_mult, manifold_muon_core_cap=args.manifold_muon_core_cap, manifold_muon_retract_rate=args.manifold_muon_retract_rate, core_block_range=core_range, ssbr_eta=args.ssbr_eta, ssbr_every=args.ssbr_every, adaptive_ssbr=args.adaptive_ssbr, expert_equinorm_wd=args.expert_equinorm_wd, compile_orth=bool(args.compile and device == "cuda"), muon_sr=args.muon_sr)
 
     start_step, shard_idx, tok_off = 0, 0, 0
     if rc is not None:
-        start_step, shard_idx, tok_off = load_ckpt(rc, m, opt, expected_data_meta=data_meta, allow_shard_switch=args.allow_shard_switch)
+        start_step, shard_idx, tok_off = load_ckpt(rc, m, opt, expected_data_meta=data_meta, allow_shard_switch=args.allow_shard_switch, allow_optin_graft=args.allow_optin_graft)
         if not args.resume_floor <= start_step < args.steps:
             raise RuntimeError(f"Out-of-range restored step {start_step}")
         for pg in opt.adam.param_groups:
@@ -3000,7 +3427,7 @@ def main():
                 muon_finite = math.isfinite(float(m_gn.item()))
         else:
             gn = float(torch.nn.utils.clip_grad_norm_(m.parameters(), 1.0).item())
-        cur_rb_lr = 0.0 if (args.lr_schedule == "wsd" and step >= int(0.85 * args.total_steps)) else args.router_bias_lr
+        cur_rb_lr = 0.0 if (args.lr_schedule == "wsd" and step >= int((1.0 - args.wsd_decay_frac) * args.total_steps)) else args.router_bias_lr
         m.update_router_biases(lr=cur_rb_lr)
         opt.step(lr_scale=lr_scale, ns_steps=cur_ns_steps, muon_grad_finite=muon_finite)
         if args.qk_clip > 0.0:
@@ -3041,6 +3468,8 @@ def main():
                 alphas = [torch.exp(-F.softplus(blk.mix.a_proj.bias.float())).median().item() for blk in m.blocks if isinstance(blk.mix, ChunkGDN)]
                 if alphas:
                     rec["gdn_alpha_med"] = round(sum(alphas) / len(alphas), 4)
+                    aw_norms = [blk.mix.a_proj.weight.float().norm(dim=1).mean().item() for blk in m.blocks if isinstance(blk.mix, ChunkGDN)]
+                    rec["gdn_aw_norm"] = round(sum(aw_norms) / len(aw_norms), 3)
                 rb_stds = [blk.moe.router_bias.float().std().item() for blk in m.blocks if hasattr(blk.moe, "router_bias")]
                 if rb_stds:
                     rec["rb_std"] = round(sum(rb_stds) / len(rb_stds), 4)
@@ -3049,7 +3478,7 @@ def main():
                     if s23:
                         rec["xhc_s23_diff"] = round(sum(s23) / len(s23), 5)
                 if cfg.moe_dynamic_top_p > 0.0:
-                    k2_vals = [float(getattr(blk.moe, "_last_k2_frac", 0.0)) for blk in m.blocks]
+                    k2_vals = [float(blk.moe._last_k2_t.item()) if getattr(blk.moe, "_last_k2_t", None) is not None else 0.0 for blk in m.blocks]
                     rec["moe_avg_k"] = round(1.0 + sum(k2_vals) / max(1, len(k2_vals)), 3)
                 if cfg.loop_core > 0 and (step + 1) % (2 * args.val_every) == 0:
                     for ep in (1, 3):

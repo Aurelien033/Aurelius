@@ -1,0 +1,50 @@
+{
+  "experiment": "colab_tpu_k1k2_switch_sweep",
+  "suite": "k1k2_switch_sweep",
+  "arms": [
+    {
+      "name": "switch_0.00",
+      "steps_done": 9576,
+      "elapsed_s": 540.03,
+      "val_loss_p1": 5.0539,
+      "val_loss_p2": 4.8461,
+      "val_loss_p3": 4.9545,
+      "val_loss_p4": 5.1916,
+      "val_loss_p5": 5.5014,
+      "val_loss_p6": 5.8351
+    },
+    {
+      "name": "switch_0.35",
+      "steps_done": 9850,
+      "elapsed_s": 540.13,
+      "val_loss_p1": 5.0053,
+      "val_loss_p2": 4.8947,
+      "val_loss_p3": 4.9778,
+      "val_loss_p4": 5.148,
+      "val_loss_p5": 5.3669,
+      "val_loss_p6": 5.613
+    },
+    {
+      "name": "switch_0.50",
+      "steps_done": 10400,
+      "elapsed_s": 540.18,
+      "val_loss_p1": 5.0662,
+      "val_loss_p2": 4.9322,
+      "val_loss_p3": 4.9475,
+      "val_loss_p4": 5.0554,
+      "val_loss_p5": 5.2374,
+      "val_loss_p6": 5.4649
+    },
+    {
+      "name": "switch_0.70",
+      "steps_done": 11000,
+      "elapsed_s": 540.06,
+      "val_loss_p1": 5.1442,
+      "val_loss_p2": 5.0409,
+      "val_loss_p3": 5.0737,
+      "val_loss_p4": 5.1765,
+      "val_loss_p5": 5.3456,
+      "val_loss_p6": 5.558
+    }
+  ]
+}

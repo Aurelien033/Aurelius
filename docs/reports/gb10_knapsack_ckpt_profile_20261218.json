@@ -1,0 +1,656 @@
+{
+  "timestamp_utc": "2026-12-18T20:58:09Z",
+  "device": "NVIDIA GB10",
+  "torch_version": "2.14.0+cu130",
+  "elapsed_s": 218.91,
+  "vram_limit_gib": 2.0,
+  "max_peak_gib": 2.8241,
+  "within_vram_limit": false,
+  "profiles": [
+    {
+      "name": "legs_1_4_seq2048",
+      "seq_len": 2048,
+      "probe_mbs": 2,
+      "target_mbs": 16,
+      "scale_factor": 8.0,
+      "k_passes": 1,
+      "n_blocks": 20,
+      "n_warmup": 1,
+      "n_trials": 4,
+      "max_peak_gib": 1.8009,
+      "parity": {
+        "gdn": {
+          "y_max_abs_diff": 0.0,
+          "x_grad_max_abs_diff": 0.0
+        },
+        "gqa": {
+          "y_max_abs_diff": 0.0,
+          "x_grad_max_abs_diff": 0.0078125
+        }
+      },
+      "gdn": {
+        "fwd_ms": 146.0446,
+        "fwd_ckpt_ms": 85.9027,
+        "bwd_nockpt_ms": 142.4988,
+        "bwd_ckpt_ms": 238.4252,
+        "total_nockpt_ms": 288.5434,
+        "total_ckpt_ms": 324.3279,
+        "recompute_ms": 95.9263,
+        "peak_nockpt_mb": 1844.116,
+        "peak_ckpt_mb": 1844.116,
+        "retained_nockpt_mb": 891.874,
+        "retained_ckpt_mb": 64.0,
+        "saved_mem_mb": 827.874,
+        "ms_per_gib": 118.6517,
+        "scaled_recompute_ms": 767.4108,
+        "scaled_saved_mem_mb": 6622.988,
+        "scaled_total_nockpt_ms": 2308.3475,
+        "raw_bwd_nockpt_ms": [
+          137.5642,
+          155.6122,
+          142.9217,
+          142.0759
+        ],
+        "raw_bwd_ckpt_ms": [
+          271.8365,
+          217.9143,
+          215.9299,
+          258.936
+        ],
+        "raw_peak_nockpt_mb": [
+          1844.116,
+          1844.116,
+          1844.116,
+          1844.116
+        ],
+        "raw_peak_ckpt_mb": [
+          1844.116,
+          1844.116,
+          1844.116,
+          1844.116
+        ],
+        "raw_retained_nockpt_mb": [
+          891.874,
+          891.874,
+          891.874,
+          891.874
+        ],
+        "raw_retained_ckpt_mb": [
+          64.0,
+          64.0,
+          64.0,
+          64.0
+        ]
+      },
+      "gqa": {
+        "fwd_ms": 83.3728,
+        "fwd_ckpt_ms": 59.3704,
+        "bwd_nockpt_ms": 113.902,
+        "bwd_ckpt_ms": 171.1836,
+        "total_nockpt_ms": 197.2748,
+        "total_ckpt_ms": 230.554,
+        "recompute_ms": 57.2817,
+        "peak_nockpt_mb": 1515.806,
+        "peak_ckpt_mb": 1515.806,
+        "retained_nockpt_mb": 597.618,
+        "retained_ckpt_mb": 64.0,
+        "saved_mem_mb": 533.617,
+        "ms_per_gib": 109.9223,
+        "scaled_recompute_ms": 458.2533,
+        "scaled_saved_mem_mb": 4268.938,
+        "scaled_total_nockpt_ms": 1578.1984,
+        "raw_bwd_nockpt_ms": [
+          95.1501,
+          127.6328,
+          114.861,
+          112.9429
+        ],
+        "raw_bwd_ckpt_ms": [
+          182.3396,
+          149.6511,
+          180.991,
+          161.3763
+        ],
+        "raw_peak_nockpt_mb": [
+          1515.806,
+          1515.806,
+          1515.806,
+          1515.806
+        ],
+        "raw_peak_ckpt_mb": [
+          1515.806,
+          1515.806,
+          1515.806,
+          1515.806
+        ],
+        "raw_retained_nockpt_mb": [
+          597.618,
+          597.618,
+          597.618,
+          597.618
+        ],
+        "raw_retained_ckpt_mb": [
+          64.0,
+          64.0,
+          64.0,
+          64.0
+        ]
+      },
+      "knapsack": {
+        "n_blocks": 20,
+        "n_gdn": 15,
+        "n_gqa": 5,
+        "naive_act_ckpt_frac": 0.7,
+        "naive_n_unckpt_gdn": 5,
+        "naive_n_unckpt_gqa": 1,
+        "naive_budget_mb": 37383.878,
+        "naive_saved_ms": 4295.307,
+        "naive_recomp_paid_ms": 9507.121,
+        "naive_total_step_ms": 52023.326,
+        "naive_saved_ms_per_mb": 0.114897,
+        "naive_ckpt_mask": [
+          false,
+          true,
+          true,
+          false,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          false,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true
+        ],
+        "n_unckpt_gdn": 5,
+        "n_unckpt_gqa": 1,
+        "knapsack_used_mb": 37383.878,
+        "knapsack_saved_ms": 4295.307,
+        "knapsack_recomp_paid_ms": 9507.121,
+        "knapsack_total_step_ms": 52023.326,
+        "saved_ms_per_mb": 0.114897,
+        "gain_ms_per_mb": 0.0,
+        "gain_ms": 0.0,
+        "projected_step_pct_gain": 0.0,
+        "dp_1d_crosscheck_saved_ms": 4295.307,
+        "ckpt_mask": [
+          false,
+          true,
+          true,
+          false,
+          false,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true
+        ],
+        "ckpt_mask_str": "01100111011101110111"
+      }
+    },
+    {
+      "name": "legs_5_6_seq4096",
+      "seq_len": 4096,
+      "probe_mbs": 1,
+      "target_mbs": 8,
+      "scale_factor": 8.0,
+      "k_passes": 2,
+      "n_blocks": 32,
+      "n_warmup": 1,
+      "n_trials": 4,
+      "max_peak_gib": 1.8009,
+      "parity": {
+        "gdn": {
+          "y_max_abs_diff": NaN,
+          "x_grad_max_abs_diff": NaN
+        },
+        "gqa": {
+          "y_max_abs_diff": 0.0,
+          "x_grad_max_abs_diff": 0.015625
+        }
+      },
+      "gdn": {
+        "fwd_ms": 142.9411,
+        "fwd_ckpt_ms": 98.9286,
+        "bwd_nockpt_ms": 161.6835,
+        "bwd_ckpt_ms": 230.6356,
+        "total_nockpt_ms": 304.6246,
+        "total_ckpt_ms": 329.5642,
+        "recompute_ms": 68.9522,
+        "peak_nockpt_mb": 1844.081,
+        "peak_ckpt_mb": 1844.081,
+        "retained_nockpt_mb": 891.839,
+        "retained_ckpt_mb": 64.0,
+        "saved_mem_mb": 827.838,
+        "ms_per_gib": 85.2908,
+        "scaled_recompute_ms": 551.6173,
+        "scaled_saved_mem_mb": 6622.707,
+        "scaled_total_nockpt_ms": 2436.9965,
+        "raw_bwd_nockpt_ms": [
+          170.5915,
+          136.5216,
+          168.3231,
+          155.0438
+        ],
+        "raw_bwd_ckpt_ms": [
+          209.54,
+          212.4495,
+          248.8217,
+          255.5375
+        ],
+        "raw_peak_nockpt_mb": [
+          1844.081,
+          1844.081,
+          1844.081,
+          1844.081
+        ],
+        "raw_peak_ckpt_mb": [
+          1844.081,
+          1844.081,
+          1844.081,
+          1844.081
+        ],
+        "raw_retained_nockpt_mb": [
+          891.839,
+          891.839,
+          891.839,
+          891.839
+        ],
+        "raw_retained_ckpt_mb": [
+          64.0,
+          64.0,
+          64.0,
+          64.0
+        ]
+      },
+      "gqa": {
+        "fwd_ms": 102.842,
+        "fwd_ckpt_ms": 69.4091,
+        "bwd_nockpt_ms": 98.4637,
+        "bwd_ckpt_ms": 159.633,
+        "total_nockpt_ms": 201.3057,
+        "total_ckpt_ms": 229.0421,
+        "recompute_ms": 61.1694,
+        "peak_nockpt_mb": 1515.806,
+        "peak_ckpt_mb": 1515.806,
+        "retained_nockpt_mb": 597.618,
+        "retained_ckpt_mb": 64.0,
+        "saved_mem_mb": 533.617,
+        "ms_per_gib": 117.3827,
+        "scaled_recompute_ms": 489.3549,
+        "scaled_saved_mem_mb": 4268.938,
+        "scaled_total_nockpt_ms": 1610.4455,
+        "raw_bwd_nockpt_ms": [
+          99.755,
+          97.1723,
+          96.8462,
+          120.0702
+        ],
+        "raw_bwd_ckpt_ms": [
+          160.7662,
+          158.4999,
+          146.5222,
+          163.2179
+        ],
+        "raw_peak_nockpt_mb": [
+          1515.806,
+          1515.806,
+          1515.806,
+          1515.806
+        ],
+        "raw_peak_ckpt_mb": [
+          1515.806,
+          1515.806,
+          1515.806,
+          1515.806
+        ],
+        "raw_retained_nockpt_mb": [
+          597.618,
+          597.618,
+          597.618,
+          597.618
+        ],
+        "raw_retained_ckpt_mb": [
+          64.0,
+          64.0,
+          64.0,
+          64.0
+        ]
+      },
+      "knapsack": {
+        "n_blocks": 32,
+        "n_gdn": 24,
+        "n_gqa": 8,
+        "naive_act_ckpt_frac": 0.8,
+        "naive_n_unckpt_gdn": 6,
+        "naive_n_unckpt_gqa": 1,
+        "naive_budget_mb": 44005.18,
+        "naive_saved_ms": 3799.059,
+        "naive_recomp_paid_ms": 13354.596,
+        "naive_total_step_ms": 84726.076,
+        "naive_saved_ms_per_mb": 0.086332,
+        "naive_ckpt_mask": [
+          false,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true
+        ],
+        "n_unckpt_gdn": 2,
+        "n_unckpt_gqa": 7,
+        "knapsack_used_mb": 43127.98,
+        "knapsack_saved_ms": 4528.719,
+        "knapsack_recomp_paid_ms": 12624.935,
+        "knapsack_total_step_ms": 83996.416,
+        "saved_ms_per_mb": 0.105007,
+        "gain_ms_per_mb": 0.018674,
+        "gain_ms": 729.66,
+        "projected_step_pct_gain": 0.8612,
+        "dp_1d_crosscheck_saved_ms": 4528.719,
+        "ckpt_mask": [
+          false,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          false,
+          false,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true
+        ],
+        "ckpt_mask_str": "01101110111011100110111011101111"
+      }
+    },
+    {
+      "name": "legs_7_8_seq8192",
+      "seq_len": 8192,
+      "probe_mbs": 1,
+      "target_mbs": 4,
+      "scale_factor": 4.0,
+      "k_passes": 2,
+      "n_blocks": 32,
+      "n_warmup": 1,
+      "n_trials": 4,
+      "max_peak_gib": 2.8241,
+      "parity": {
+        "gdn": {
+          "y_max_abs_diff": NaN,
+          "x_grad_max_abs_diff": NaN
+        },
+        "gqa": {
+          "y_max_abs_diff": 0.0,
+          "x_grad_max_abs_diff": 0.015625
+        }
+      },
+      "gdn": {
+        "fwd_ms": 292.9994,
+        "fwd_ckpt_ms": 150.2185,
+        "bwd_nockpt_ms": 240.8991,
+        "bwd_ckpt_ms": 414.2288,
+        "total_nockpt_ms": 533.8985,
+        "total_ckpt_ms": 564.4473,
+        "recompute_ms": 173.3297,
+        "peak_nockpt_mb": 2891.921,
+        "peak_ckpt_mb": 2891.918,
+        "retained_nockpt_mb": 1783.628,
+        "retained_ckpt_mb": 128.0,
+        "saved_mem_mb": 1655.627,
+        "ms_per_gib": 107.2038,
+        "scaled_recompute_ms": 693.3188,
+        "scaled_saved_mem_mb": 6622.51,
+        "scaled_total_nockpt_ms": 2135.594,
+        "raw_bwd_nockpt_ms": [
+          244.6981,
+          243.0136,
+          238.7845,
+          237.0611
+        ],
+        "raw_bwd_ckpt_ms": [
+          433.492,
+          410.7049,
+          416.5762,
+          411.8813
+        ],
+        "raw_peak_nockpt_mb": [
+          2891.921,
+          2891.921,
+          2891.921,
+          2891.921
+        ],
+        "raw_peak_ckpt_mb": [
+          2891.918,
+          2891.918,
+          2891.918,
+          2891.918
+        ],
+        "raw_retained_nockpt_mb": [
+          1783.628,
+          1783.628,
+          1783.628,
+          1783.628
+        ],
+        "raw_retained_ckpt_mb": [
+          128.0,
+          128.0,
+          128.0,
+          128.0
+        ]
+      },
+      "gqa": {
+        "fwd_ms": 183.4168,
+        "fwd_ckpt_ms": 122.731,
+        "bwd_nockpt_ms": 183.8384,
+        "bwd_ckpt_ms": 263.5728,
+        "total_nockpt_ms": 367.2553,
+        "total_ckpt_ms": 386.3038,
+        "recompute_ms": 79.7343,
+        "peak_nockpt_mb": 2269.458,
+        "peak_ckpt_mb": 2269.456,
+        "retained_nockpt_mb": 1195.219,
+        "retained_ckpt_mb": 128.0,
+        "saved_mem_mb": 1067.219,
+        "ms_per_gib": 76.5053,
+        "scaled_recompute_ms": 318.9372,
+        "scaled_saved_mem_mb": 4268.875,
+        "scaled_total_nockpt_ms": 1469.021,
+        "raw_bwd_nockpt_ms": [
+          194.755,
+          208.0889,
+          171.7507,
+          172.9219
+        ],
+        "raw_bwd_ckpt_ms": [
+          310.2742,
+          260.3106,
+          257.5553,
+          266.8349
+        ],
+        "raw_peak_nockpt_mb": [
+          2269.458,
+          2269.458,
+          2269.458,
+          2269.458
+        ],
+        "raw_peak_ckpt_mb": [
+          2269.456,
+          2269.456,
+          2269.456,
+          2269.456
+        ],
+        "raw_retained_nockpt_mb": [
+          1195.219,
+          1195.219,
+          1195.219,
+          1195.219
+        ],
+        "raw_retained_ckpt_mb": [
+          128.0,
+          128.0,
+          128.0,
+          128.0
+        ]
+      },
+      "knapsack": {
+        "n_blocks": 32,
+        "n_gdn": 24,
+        "n_gqa": 8,
+        "naive_act_ckpt_frac": 0.8,
+        "naive_n_unckpt_gdn": 6,
+        "naive_n_unckpt_gqa": 1,
+        "naive_budget_mb": 44003.935,
+        "naive_saved_ms": 4478.85,
+        "naive_recomp_paid_ms": 14712.299,
+        "naive_total_step_ms": 77718.723,
+        "naive_saved_ms_per_mb": 0.101783,
+        "naive_ckpt_mask": [
+          false,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true
+        ],
+        "n_unckpt_gdn": 6,
+        "n_unckpt_gqa": 1,
+        "knapsack_used_mb": 44003.935,
+        "knapsack_saved_ms": 4478.85,
+        "knapsack_recomp_paid_ms": 14712.299,
+        "knapsack_total_step_ms": 77718.723,
+        "saved_ms_per_mb": 0.101783,
+        "gain_ms_per_mb": 0.0,
+        "gain_ms": 0.0,
+        "projected_step_pct_gain": 0.0,
+        "dp_1d_crosscheck_saved_ms": 4478.85,
+        "ckpt_mask": [
+          false,
+          true,
+          true,
+          false,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          false,
+          true,
+          true,
+          true,
+          true,
+          true
+        ],
+        "ckpt_mask_str": "01101011110111110111101111011111"
+      }
+    }
+  ]
+}

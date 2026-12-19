@@ -1,0 +1,70 @@
+{
+  "experiment": "foundry_relph_dualot_regpolar_pilot",
+  "arms": [
+    {
+      "name": "baseline_euler_bb_pe5",
+      "steps_done": 90,
+      "elapsed_s": 272.41,
+      "tok_per_s": 1353.3,
+      "val_loss_p1": 5.6097,
+      "val_loss_p2": 5.6035,
+      "val_loss_p3": 5.6232,
+      "val_loss_p4": 5.6509,
+      "val_loss_p5": 5.6796,
+      "val_loss_p6": 5.708,
+      "router_p0_tv": 0.2861
+    },
+    {
+      "name": "relph_symploop",
+      "steps_done": 90,
+      "elapsed_s": 272.95,
+      "tok_per_s": 1350.6,
+      "val_loss_p1": 5.609,
+      "val_loss_p2": 5.6007,
+      "val_loss_p3": 5.619,
+      "val_loss_p4": 5.6431,
+      "val_loss_p5": 5.6676,
+      "val_loss_p6": 5.6912,
+      "router_p0_tv": 0.2758
+    },
+    {
+      "name": "dualot_moe_eta015",
+      "steps_done": 90,
+      "elapsed_s": 272.6,
+      "tok_per_s": 1352.3,
+      "val_loss_p1": 5.6639,
+      "val_loss_p2": 5.6495,
+      "val_loss_p3": 5.6606,
+      "val_loss_p4": 5.6789,
+      "val_loss_p5": 5.6989,
+      "val_loss_p6": 5.7187,
+      "router_p0_tv": 0.7183
+    },
+    {
+      "name": "adaptive_regpolar_muon",
+      "steps_done": 84,
+      "elapsed_s": 270.94,
+      "tok_per_s": 1269.9,
+      "val_loss_p1": 5.7212,
+      "val_loss_p2": 5.7062,
+      "val_loss_p3": 5.7148,
+      "val_loss_p4": 5.7311,
+      "val_loss_p5": 5.7501,
+      "val_loss_p6": 5.7694,
+      "router_p0_tv": 0.2699
+    },
+    {
+      "name": "combined_relph_dualot_regpolar",
+      "steps_done": 85,
+      "elapsed_s": 271.99,
+      "tok_per_s": 1280.1,
+      "val_loss_p1": 5.7503,
+      "val_loss_p2": 5.7356,
+      "val_loss_p3": 5.7411,
+      "val_loss_p4": 5.7516,
+      "val_loss_p5": 5.7642,
+      "val_loss_p6": 5.7771,
+      "router_p0_tv": 0.6724
+    }
+  ]
+}

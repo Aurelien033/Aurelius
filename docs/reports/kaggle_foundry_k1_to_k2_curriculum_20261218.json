@@ -1,0 +1,35 @@
+{
+  "experiment": "foundry_k1_to_k2_curriculum",
+  "arms": [
+    {
+      "name": "pure_k2",
+      "steps_done": 117,
+      "elapsed_s": 452.1,
+      "tok_per_s": 1060.0,
+      "val_loss_p1": 5.4923,
+      "val_loss_p2": 5.495,
+      "val_loss_p3": 5.5175,
+      "val_loss_p4": 5.5408
+    },
+    {
+      "name": "k1_50pct_then_k2",
+      "steps_done": 149,
+      "elapsed_s": 451.39,
+      "tok_per_s": 1352.1,
+      "val_loss_p1": 5.23,
+      "val_loss_p2": 5.2248,
+      "val_loss_p3": 5.2362,
+      "val_loss_p4": 5.2526
+    },
+    {
+      "name": "k1_75pct_then_k2",
+      "steps_done": 165,
+      "elapsed_s": 453.48,
+      "tok_per_s": 1490.3,
+      "val_loss_p1": 5.1241,
+      "val_loss_p2": 5.1266,
+      "val_loss_p3": 5.1614,
+      "val_loss_p4": 5.2092
+    }
+  ]
+}

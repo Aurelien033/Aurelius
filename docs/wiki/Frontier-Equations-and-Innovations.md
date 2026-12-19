@@ -48,3 +48,30 @@ Derived from Thinking Machines Lab's 2025–Dec 2026 research (*Inkling 2 Mini*,
 - **`BatchedLoRAExperts` (`train_stage3_opd.py`):** Wraps `BatchedExperts` (`w1, w2, w3`) at `r=1` (`5.16M` params / `9.84 MB` BF16), unlocking `3.52B` routed MoE params in Stage-3A/3B.
 - **Adaptive Leviathan $\gamma^*(\alpha, c)$ (`serve_zero_spec.py`):** Online EMA $\hat{\alpha}$ selects $\gamma^* = \arg\max_\gamma \frac{1-\alpha^{\gamma+1}}{(1-\alpha)(c\gamma+1)}$ (`1.541×` measured CUDA BF16 speedup).
 - **GB10 `273 GB/s` Throughput Fixes (`train_4b_a1b.py`):** `muon_grad_finite` sync-free step, `fused=True` AdamW, `chunk_tokens=2048` with fused `aux_ce`/`self_kd`, and `int32` non-blocking H2D transfers.
+
+## 2026-12-18 (Frontier Inventions & Global AI-Lab Morphs)
+
+Reproducible CPU proof suites: `verify_frontier_inventions_20261218.py` ([`frontier_inventions_math_verify_20261218.json`](../reports/frontier_inventions_math_verify_20261218.json), `ALL_FRONTIER_PROOFS_PASS: true`) and `verify_lab_morphs_20261218.py` ([`lab_morphs_math_verify_20261218.json`](../reports/lab_morphs_math_verify_20261218.json), `ALL_LAB_MORPH_PROOFS_PASS: true`).
+
+### Six Novel Frontier Inventions
+| Mechanism | Core Equation / Principle | Status |
+|---|---|---|
+| **`Spinor-GDN`** | Bilateral $\mathrm{SO}(2)$ gauge-transformed delta-rule (`5.33e-15` FP64 gauge error, `0.0` zero-shock, exact $S_3$ relations) | **`STATE-TRACKING WIN`** (`s3_word_acc = 0.3607 vs 0.2076` std / `0.1965` key-only; LM `p2 = 5.5301 vs 5.5004`, held opt-in) |
+| **`RelPH-SympLoop`** | Relativistic momentum + Cauchy-midpoint overshoot brake $\eta_{\text{brake}} = \frac{0.5\eta}{1+\gamma}$ (`align=+0.9375`, cures period-2 limit cycle) | **`PROMOTED LEG 5`** (`--relph-symploop`, beats baseline `p1..p6`, `-0.0168` at `p6`) |
+| **`DualOT-MoE`** | Entropic OT log-ratio dual router balancing (replaces bang-bang `sign`) | `FALSIFIED / HELD` (`router_p0_tv = 0.7183 vs 0.2861`, regressed `p1..p6`) |
+| **`Adaptive-RegPolar-Muon`** | Load-adaptive Tikhonov damping on low-load 3D MoE experts | `FALSIFIED / HELD` (regressed `p1..p6`, `-6.2%` speed) |
+| **`TwoTier-Q4-CS-Engram`** | Two-tier Q4 compressed-sensing Engram (`+11.99 dB` Zipf / `+11.90 dB` tail vs `0 dB` naive H-split) | `CPU-VERIFIED` (Stage-3+ memory upgrade) |
+| **`PowerSGD-Q4-Polar-DiLoCo`** | Low-rank Q4 + polar outer merge (`cos=0.571` at `113.8×`, `0.974` at `28.4×`) | `CPU-VERIFIED` (beats Nous DeMo 2D-DCT `0.306`) |
+
+### Seven Morphed Global AI-Lab Equations (22-Lab Survey)
+| Mechanism | Origin Morphed | Key Metric / Verdict | Status |
+|---|---|---|---|
+| **`k1_to_k2` + `aux_only_fast`** | Ouro / LoopLM curriculum | `2.10×` live GB10 speedup (`2,458–2,612 tok/s`), `-0.270/-0.368` nats iso-time | **`DEPLOYED LIVE`** |
+| **`Gated-PC-CBxHC`** | DeepSeek mHC + pass-conditioned Cayley rotation (`pass_idx < 2`) | `graft_loss_diff=0.0`, beats baseline `p1..p4` (`-0.0224` at `p2`) | **`PROMOTED LEG 5`** |
+| **Knapsack-DP Checkpointing** | Exact 0/1 DP using measured GB10 GDN/GQA cost/mem | `+729.7 ms/mb` (`+0.86%`) at `seq=4096` | **`DEPLOYED LEGS 2–8`** |
+| **`Schulman-k3` KL** | Thinking Machines non-negative KL estimator | Cures linear-KL negative hacking (`-0.80` to `-6.01` → `>= 0.0`) | **`FIXED IN STAGE-3`** |
+| **`FoX-GQA`** | Songlin Yang Forgetting Transformer inside `_fla_forgetting_attn` | `2.88×` needle mass at `T=256` CPU; Kaggle short-ctx regressed `p1..p4` (won `1024_p2` `5.161 vs 5.167`) | `HELD` (needs long-ctx test) |
+| **`CTM-Sync-Readout`** | Sakana factored temporal mean/var readout (`16,384×` less VRAM) | Won `p1..p4` + `1024_p2` (`5.1462 vs 5.167`), **BUT** script omitted `aux_ce` | `CONFOUNDER-FLAGGED / NEEDS MATCHED RERUN` |
+| **`HT-GS-CISPO` / `NVFP4`** | Qwen GSPO + MiniMax CISPO / NVIDIA Blackwell `sm_121` | `57.7×` / `95.1×` MSE cut CPU; floored `w_is>=0.8` drifted without `pi_old` on Kaggle; raw `NVFP4 = 2.35×` (`150.2 TF/s`) | `HELD` (inference NVFP4 path open) |
+
+Full blueprints: [`AURELIUS_FRONTIER_CONCEPTS_AND_PROCESS_BLUEPRINT_20261218.md`](../reports/AURELIUS_FRONTIER_CONCEPTS_AND_PROCESS_BLUEPRINT_20261218.md), [`AURELIUS_GLOBAL_AI_LAB_MORPH_BLUEPRINT_20261218.md`](../reports/AURELIUS_GLOBAL_AI_LAB_MORPH_BLUEPRINT_20261218.md), [`GB10_KNAPSACK_AND_BLACKWELL_FP8_CANARY_20261218.md`](../reports/GB10_KNAPSACK_AND_BLACKWELL_FP8_CANARY_20261218.md).

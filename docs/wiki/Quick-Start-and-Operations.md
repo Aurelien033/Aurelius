@@ -39,15 +39,22 @@ bash -n aurelius_zero/run_stage2_1b_leg.sh
 bash -n aurelius_zero/run_stage1_to_stage2_gate.sh
 ```
 
-## Stage-2 Orchestration
+## Stage-2 Orchestration (`2026-12-18`)
 
-`aurelius_zero/run_stage2_1b_leg.sh <1..8>` runs `8 × 1B` token legs (`15,259` steps/leg) with `V2_FLAGS` (Tier 0/1 + Wave-1 `CO-CPAR`, `SSBR`, `EED-WD`) and switches to `stage2_v3_anneal` + `--rho1-keep-frac 0.65` in Legs 7–8.
+`aurelius_zero/run_stage2_1b_leg.sh <1..8>` runs `8 × 1B` token legs (`15,259` steps/leg) with:
+- `STAGE2_PROFILE=lean`, `STAGE2_CURRICULUM=k1_to_k2` (`--train-loop-passes 1` Legs 1–4, `2` Legs 5–8).
+- `STAGE2_MTP_WEIGHT=0.0`, `STAGE2_AUX_CE=0.10`, `STAGE2_SELF_KD=0.0` (`aux_only_fast`).
+- `STAGE2_ACT_CKPT_POLICY=knapsack` (default for Legs 2–8; `act_ckpt_frac=0.70` at `seq=2048` on Legs 1–4).
+- `--gqa-log-scaling-alpha 0.0` (disabled after Kaggle regression).
+- `STAGE2_LEG5_PROMOTIONS=1`: Legs 5–8 append `--pc-cbxhc --relph-symploop --allow-optin-graft` (gated `pass_idx < 2`, zero-shock mid-run Adam opt-in graft).
+- Legs 7–8 switch to `stage2_v4_hq_anneal` / `stage2_v3_anneal` + `--rho1-keep-frac 0.65`.
+- Systemd services: `aurelius-dispatcher.service` (chains Legs 2–8), `aurelius-offload-feeder.timer` (5-min cloud offload loop).
 
-## Cloud Offload Inventory (`2026-12-15`)
+## Cloud Offload Inventory (`2026-12-18`)
 
-- **Kaggle Free GPU (`acct1` / `acct2`)**: Used for matched `K=1..4` and `Self-OPD + LoRA` pilots (`kaggle_offload_20261215_a1`, `kaggle_offload_20261215_a2`).
+- **Kaggle Free GPU (`acct1` / `acct2`)**: `18/19` foundry pilots harvested on `acct2` (`spinor_gdn` fixed & running); `acct1` quota cooldown active.
+- **Google Colab TPU (`V5E1`)**: `offload_pipeline.py` pinned to entitled `V5E1` (stopped toggling free accounts to `V6E1`).
 - **Hugging Face Jobs (`l4x1`)**: `hf_ablation_tm_wave1.py` staged and smoke-tested (`PASS`); requires prepaid Jobs credits.
-- **Google Colab (`colab1` / `colab2`)**: Currently `0.00` compute units.
 
 ## Syncing This Wiki
 

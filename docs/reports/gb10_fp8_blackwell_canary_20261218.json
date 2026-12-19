@@ -1,0 +1,454 @@
+{
+  "timestamp_utc": "2026-12-18T20:52:03Z",
+  "env": {
+    "device_name": "NVIDIA GB10",
+    "compute_capability": "sm_121",
+    "torch_version": "2.14.0+cu130",
+    "triton_version": "3.8.0",
+    "cuda_version": "13.0"
+  },
+  "parity": {
+    "quantizer_parity": {
+      "rowwise_scale_rel_err": 0.0,
+      "rowwise_dequant_rel_err": 0.0024519,
+      "colwise_t_scale_rel_err": 0.0,
+      "colwise_t_dequant_rel_err": 0.0025524
+    },
+    "linear_parity_2048": {
+      "fast_accum_False": {
+        "fwd_rel_err": 0.03749,
+        "fwd_cos": 0.999297,
+        "fwd_max_abs_err": 0.203125,
+        "grad_x_rel_err": 0.037524,
+        "grad_x_cos": 0.999296,
+        "grad_w_rel_err": 0.037481,
+        "grad_w_cos": 0.999297
+      },
+      "fast_accum_True": {
+        "fwd_rel_err": 0.03749,
+        "fwd_cos": 0.999297,
+        "fwd_max_abs_err": 0.203125,
+        "grad_x_rel_err": 0.037524,
+        "grad_x_cos": 0.999296,
+        "grad_w_rel_err": 0.037481,
+        "grad_w_cos": 0.999297
+      }
+    },
+    "toy_2layer_adamw_5steps": {
+      "bf16_losses": [
+        1.359375,
+        1.320312,
+        1.296875,
+        1.296875,
+        1.289062
+      ],
+      "triton_fp8_losses": [
+        1.359375,
+        1.320312,
+        1.296875,
+        1.296875,
+        1.289062
+      ],
+      "final_loss_abs_diff": 0.0,
+      "final_loss_rel_diff": 0.0
+    }
+  },
+  "linear_benchmarks": {
+    "16384x2048x2048": {
+      "shape": {
+        "M": 16384,
+        "K": 2048,
+        "N": 2048
+      },
+      "compile_error": null,
+      "fwd": {
+        "bf16_linear": {
+          "median_ms": 1.5884,
+          "mean_ms": 2.1283,
+          "min_ms": 1.4574,
+          "p90_ms": 5.1798,
+          "tflops_median": 86.52,
+          "samples": 24,
+          "speedup_vs_bf16": 1.0
+        },
+        "legacy_fp8_eager": {
+          "median_ms": 14.6992,
+          "mean_ms": 14.858,
+          "min_ms": 11.0332,
+          "p90_ms": 18.6284,
+          "tflops_median": 9.35,
+          "samples": 24,
+          "speedup_vs_bf16": 0.108
+        },
+        "triton_fp8_fa_false": {
+          "median_ms": 1.4542,
+          "mean_ms": 1.5396,
+          "min_ms": 1.3734,
+          "p90_ms": 1.8102,
+          "tflops_median": 94.51,
+          "samples": 24,
+          "speedup_vs_bf16": 1.092
+        },
+        "triton_fp8_fa_true": {
+          "median_ms": 1.5018,
+          "mean_ms": 1.5486,
+          "min_ms": 1.3711,
+          "p90_ms": 1.8212,
+          "tflops_median": 91.51,
+          "samples": 24,
+          "speedup_vs_bf16": 1.058
+        },
+        "compile_rowwise_fp8": {
+          "median_ms": 1.4372,
+          "mean_ms": 1.694,
+          "min_ms": 1.3809,
+          "p90_ms": 1.8846,
+          "tflops_median": 95.63,
+          "samples": 24,
+          "speedup_vs_bf16": 1.105
+        },
+        "raw_scaled_mm_rowwise_fa_true": {
+          "median_ms": 0.9267,
+          "mean_ms": 1.0008,
+          "min_ms": 0.883,
+          "p90_ms": 1.2045,
+          "tflops_median": 148.31,
+          "samples": 24,
+          "speedup_vs_bf16": 1.714
+        }
+      },
+      "fwdbwd": {
+        "bf16_linear": {
+          "median_ms": 12.9917,
+          "mean_ms": 12.9586,
+          "min_ms": 9.6547,
+          "p90_ms": 16.0803,
+          "tflops_median": 31.74,
+          "samples": 20,
+          "speedup_vs_bf16": 1.0
+        },
+        "legacy_fp8_eager": {
+          "median_ms": 77.3335,
+          "mean_ms": 78.2513,
+          "min_ms": 56.5677,
+          "p90_ms": 91.3284,
+          "tflops_median": 5.33,
+          "samples": 20,
+          "speedup_vs_bf16": 0.168
+        },
+        "triton_fp8_fa_false": {
+          "median_ms": 17.7532,
+          "mean_ms": 17.3248,
+          "min_ms": 14.3075,
+          "p90_ms": 20.0498,
+          "tflops_median": 23.22,
+          "samples": 20,
+          "speedup_vs_bf16": 0.732
+        },
+        "triton_fp8_fa_true": {
+          "median_ms": 16.6947,
+          "mean_ms": 17.3786,
+          "min_ms": 11.1922,
+          "p90_ms": 22.7431,
+          "tflops_median": 24.7,
+          "samples": 20,
+          "speedup_vs_bf16": 0.778
+        }
+      },
+      "quant_breakdown_ms": {
+        "triton_rowwise_quant_x": {
+          "median_ms": 0.4921,
+          "mean_ms": 0.4831,
+          "min_ms": 0.3896
+        },
+        "triton_rowwise_quant_w": {
+          "median_ms": 0.0734,
+          "mean_ms": 0.0747,
+          "min_ms": 0.043
+        },
+        "triton_colwise_quant_t_w": {
+          "median_ms": 0.1021,
+          "mean_ms": 0.1176,
+          "min_ms": 0.075
+        },
+        "triton_colwise_quant_t_x": {
+          "median_ms": 0.9006,
+          "mean_ms": 1.117,
+          "min_ms": 0.8135
+        }
+      }
+    },
+    "16384x2048x1024": {
+      "shape": {
+        "M": 16384,
+        "K": 2048,
+        "N": 1024
+      },
+      "compile_error": null,
+      "fwd": {
+        "bf16_linear": {
+          "median_ms": 1.0867,
+          "mean_ms": 1.0586,
+          "min_ms": 0.7725,
+          "p90_ms": 1.1877,
+          "tflops_median": 63.24,
+          "samples": 24,
+          "speedup_vs_bf16": 1.0
+        },
+        "legacy_fp8_eager": {
+          "median_ms": 14.773,
+          "mean_ms": 15.687,
+          "min_ms": 11.1113,
+          "p90_ms": 18.8497,
+          "tflops_median": 4.65,
+          "samples": 24,
+          "speedup_vs_bf16": 0.074
+        },
+        "triton_fp8_fa_false": {
+          "median_ms": 1.1438,
+          "mean_ms": 1.14,
+          "min_ms": 0.9243,
+          "p90_ms": 1.3104,
+          "tflops_median": 60.08,
+          "samples": 24,
+          "speedup_vs_bf16": 0.95
+        },
+        "triton_fp8_fa_true": {
+          "median_ms": 1.1896,
+          "mean_ms": 1.1734,
+          "min_ms": 0.9523,
+          "p90_ms": 1.2971,
+          "tflops_median": 57.76,
+          "samples": 24,
+          "speedup_vs_bf16": 0.914
+        },
+        "compile_rowwise_fp8": {
+          "median_ms": 1.1359,
+          "mean_ms": 1.1119,
+          "min_ms": 0.9179,
+          "p90_ms": 1.2412,
+          "tflops_median": 60.5,
+          "samples": 24,
+          "speedup_vs_bf16": 0.957
+        },
+        "raw_scaled_mm_rowwise_fa_true": {
+          "median_ms": 0.627,
+          "mean_ms": 0.6002,
+          "min_ms": 0.45,
+          "p90_ms": 0.705,
+          "tflops_median": 109.6,
+          "samples": 24,
+          "speedup_vs_bf16": 1.733
+        }
+      },
+      "fwdbwd": {
+        "bf16_linear": {
+          "median_ms": 6.4411,
+          "mean_ms": 6.6639,
+          "min_ms": 4.8326,
+          "p90_ms": 8.4903,
+          "tflops_median": 32.01,
+          "samples": 20,
+          "speedup_vs_bf16": 1.0
+        },
+        "legacy_fp8_eager": {
+          "median_ms": 52.0706,
+          "mean_ms": 52.2535,
+          "min_ms": 34.6314,
+          "p90_ms": 66.2081,
+          "tflops_median": 3.96,
+          "samples": 20,
+          "speedup_vs_bf16": 0.124
+        },
+        "triton_fp8_fa_false": {
+          "median_ms": 8.8522,
+          "mean_ms": 8.961,
+          "min_ms": 6.1335,
+          "p90_ms": 12.118,
+          "tflops_median": 23.29,
+          "samples": 20,
+          "speedup_vs_bf16": 0.728
+        },
+        "triton_fp8_fa_true": {
+          "median_ms": 8.3904,
+          "mean_ms": 8.6297,
+          "min_ms": 5.997,
+          "p90_ms": 11.7342,
+          "tflops_median": 24.57,
+          "samples": 20,
+          "speedup_vs_bf16": 0.768
+        }
+      },
+      "quant_breakdown_ms": {
+        "triton_rowwise_quant_x": {
+          "median_ms": 0.476,
+          "mean_ms": 0.4792,
+          "min_ms": 0.4258
+        },
+        "triton_rowwise_quant_w": {
+          "median_ms": 0.0385,
+          "mean_ms": 0.0388,
+          "min_ms": 0.0294
+        },
+        "triton_colwise_quant_t_w": {
+          "median_ms": 0.0597,
+          "mean_ms": 0.065,
+          "min_ms": 0.0454
+        },
+        "triton_colwise_quant_t_x": {
+          "median_ms": 0.8989,
+          "mean_ms": 0.8995,
+          "min_ms": 0.7615
+        }
+      }
+    }
+  },
+  "grouped_mm_probe": {
+    "experts": 28,
+    "K": 2048,
+    "N": 1024,
+    "M_total": 8192,
+    "bf16_grouped_mm": {
+      "median_ms": 3.4869,
+      "mean_ms": 3.4991,
+      "min_ms": 3.2918,
+      "p90_ms": 3.7067,
+      "tflops_median": 9.85,
+      "samples": 16
+    },
+    "scaled_grouped_mm_attempts": [
+      {
+        "mode": "rowwise_scales_M1_EN",
+        "supported": false,
+        "error": "ValueError: torch._scaled_grouped_mm is only supported on CUDA devices with compute capability = [9.0, 10.0], or ROCm MI300+"
+      },
+      {
+        "mode": "rowwise_scales_M1_E1N",
+        "supported": false,
+        "error": "ValueError: torch._scaled_grouped_mm is only supported on CUDA devices with compute capability = [9.0, 10.0], or ROCm MI300+"
+      },
+      {
+        "mode": "rowwise_scales_M_EN_fast_accum",
+        "supported": false,
+        "error": "ValueError: torch._scaled_grouped_mm is only supported on CUDA devices with compute capability = [9.0, 10.0], or ROCm MI300+"
+      },
+      {
+        "mode": "tensorwise_scales_1_1",
+        "supported": false,
+        "error": "ValueError: torch._scaled_grouped_mm is only supported on CUDA devices with compute capability = [9.0, 10.0], or ROCm MI300+"
+      },
+      {
+        "mode": "per_expert_scales_E_E",
+        "supported": false,
+        "error": "ValueError: torch._scaled_grouped_mm is only supported on CUDA devices with compute capability = [9.0, 10.0], or ROCm MI300+"
+      }
+    ]
+  },
+  "nvfp4_mxfp8_probe": {
+    "dtypes": {
+      "float8_e4m3fn": true,
+      "float8_e5m2": true,
+      "float8_e8m0fnu": true,
+      "float4_e2m1fn_x2": true
+    },
+    "f_scaled_mm_signature": "(mat_a: torch.Tensor, mat_b: torch.Tensor, scale_a: torch.Tensor | list[torch.Tensor], scale_recipe_a: torch.nn.functional._ScalingType | list[torch.nn.functional._ScalingType], scale_b: torch.Tensor | list[torch.Tensor], scale_recipe_b: torch.nn.functional._ScalingType | list[torch.nn.functional._ScalingType], swizzle_a: torch.nn.functional._SwizzleType | list[torch.nn.functional._SwizzleType] | None = None, swizzle_b: torch.nn.functional._SwizzleType | list[torch.nn.functional._SwizzleType] | None = None, bias: torch.Tensor | None = None, output_dtype: torch.dtype | None = torch.bfloat16, contraction_dim: list[int] | tuple[int, ...] = (), use_fast_accum: bool = False) -> torch.Tensor",
+    "scaling_types": [
+      "TensorWise",
+      "RowWise",
+      "BlockWise1x16",
+      "BlockWise1x32",
+      "BlockWise1x128",
+      "BlockWise128x128"
+    ],
+    "swizzle_types": [
+      "NO_SWIZZLE",
+      "SWIZZLE_32_4_4"
+    ],
+    "scaled_mm_v2_tests": [
+      {
+        "mode": "basic_recipe_1",
+        "supported": false,
+        "error": "TypeError: _scaled_mm_v2(): argument 'swizzle_a' (position 5) must be tuple of ints, but found element of type Tensor at pos 0"
+      }
+    ],
+    "f_scaled_mm_tests": [
+      {
+        "mode": "RowWise_FP8_fast_accum",
+        "supported": true,
+        "stats": {
+          "median_ms": 0.3167,
+          "mean_ms": 0.3146,
+          "min_ms": 0.246,
+          "p90_ms": 0.3492,
+          "tflops_median": 108.5,
+          "samples": 12,
+          "speedup_vs_bf16": 1.694
+        }
+      },
+      {
+        "mode": "MXFP8_BlockWise1x32_no_swizzle",
+        "supported": false,
+        "error": "ValueError: swizzle_a must have 1 value, got 0"
+      },
+      {
+        "mode": "MXFP8_BlockWise1x32_SWIZZLE_32_4_4",
+        "supported": true,
+        "stats": {
+          "median_ms": 0.3251,
+          "mean_ms": 0.3169,
+          "min_ms": 0.2201,
+          "p90_ms": 0.3787,
+          "tflops_median": 105.68,
+          "samples": 12,
+          "speedup_vs_bf16": 1.65
+        }
+      },
+      {
+        "mode": "NVFP4_BlockWise1x16_single_no_swz",
+        "supported": false,
+        "error": "ValueError: swizzle_a must have 1 value, got 0"
+      },
+      {
+        "mode": "NVFP4_BlockWise1x16_single_swz32",
+        "supported": true,
+        "stats": {
+          "median_ms": 0.2287,
+          "mean_ms": 0.2331,
+          "min_ms": 0.1566,
+          "p90_ms": 0.2703,
+          "tflops_median": 150.24,
+          "samples": 12,
+          "speedup_vs_bf16": 2.346
+        }
+      },
+      {
+        "mode": "NVFP4_dual_BlockWise1x16_TensorWise_swz32",
+        "supported": true,
+        "stats": {
+          "median_ms": 0.2321,
+          "mean_ms": 0.2317,
+          "min_ms": 0.1823,
+          "p90_ms": 0.2821,
+          "tflops_median": 148.06,
+          "samples": 12,
+          "speedup_vs_bf16": 2.312
+        }
+      }
+    ],
+    "bf16_ref_4096x2048x2048_ms": 0.5365
+  },
+  "decision": {
+    "best_fwdbwd_speedup_16384x2048x2048": 0.778,
+    "best_fast_accum": true,
+    "fwd_rel_err": 0.03749,
+    "min_grad_cos": 0.999296,
+    "criteria": {
+      "fwdbwd_speedup_gte_1_15x": false,
+      "fwd_rel_err_lt_0_05": true,
+      "grad_cos_gt_0_995": true
+    },
+    "recommend_enable_fp8": false
+  },
+  "recommend_enable_fp8": false,
+  "max_peak_gib": 0.7617
+}

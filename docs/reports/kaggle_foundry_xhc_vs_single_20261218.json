@@ -1,0 +1,35 @@
+{
+  "experiment": "foundry_xhc_vs_single_stream",
+  "arms": [
+    {
+      "name": "xhc_collapsed_init",
+      "steps_done": 126,
+      "elapsed_s": 452.23,
+      "tok_per_s": 1141.2,
+      "val_loss_p1": 5.5389,
+      "val_loss_p2": 5.5355,
+      "val_loss_p3": 5.5743,
+      "val_loss_p4": 5.6116
+    },
+    {
+      "name": "xhc_live_init_diag15",
+      "steps_done": 126,
+      "elapsed_s": 451.24,
+      "tok_per_s": 1143.7,
+      "val_loss_p1": 5.6633,
+      "val_loss_p2": 5.683,
+      "val_loss_p3": 5.7122,
+      "val_loss_p4": 5.7446
+    },
+    {
+      "name": "single_stream_no_xhc",
+      "steps_done": 677,
+      "elapsed_s": 450.17,
+      "tok_per_s": 6159.9,
+      "val_loss_p1": 4.3711,
+      "val_loss_p2": 4.3319,
+      "val_loss_p3": 4.341,
+      "val_loss_p4": 4.3635
+    }
+  ]
+}

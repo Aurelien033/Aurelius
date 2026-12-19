@@ -1,0 +1,38 @@
+{
+  "experiment": "foundry_cfp_loop",
+  "arms": [
+    {
+      "name": "k1k2_adaptive_ssbr_base",
+      "steps_done": 216,
+      "elapsed_s": 650.82,
+      "val_loss_p1": 5.0128,
+      "val_loss_p2": 5.0302,
+      "val_loss_p3": 5.0679,
+      "val_loss_p4": 5.1136,
+      "val_loss_p5": 5.1602,
+      "val_loss_p6": 5.2044
+    },
+    {
+      "name": "k1k23_adaptive_ssbr_stoch",
+      "steps_done": 206,
+      "elapsed_s": 654.07,
+      "val_loss_p1": 5.0881,
+      "val_loss_p2": 5.0899,
+      "val_loss_p3": 5.1107,
+      "val_loss_p4": 5.1353,
+      "val_loss_p5": 5.1612,
+      "val_loss_p6": 5.1873
+    },
+    {
+      "name": "k1k23_adaptive_ssbr_cfp",
+      "steps_done": 206,
+      "elapsed_s": 652.28,
+      "val_loss_p1": 5.0667,
+      "val_loss_p2": 5.0612,
+      "val_loss_p3": 5.0838,
+      "val_loss_p4": 5.1138,
+      "val_loss_p5": 5.1468,
+      "val_loss_p6": 5.1788
+    }
+  ]
+}

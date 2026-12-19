@@ -1,0 +1,41 @@
+{
+  "experiment": "foundry_stage3_rlvr_kl",
+  "arms": [
+    {
+      "name": "rlvr_kl_0.0",
+      "kl_beta": 0.0,
+      "steps_done": 121,
+      "elapsed_s": 250.84,
+      "mean_reward": -8.4474,
+      "kl_div": -5.3802,
+      "val_loss_p1": 11.4611,
+      "val_loss_p2": 11.9016,
+      "val_loss_p3": 11.9043,
+      "val_loss_p4": 11.8734
+    },
+    {
+      "name": "rlvr_kl_0.02",
+      "kl_beta": 0.02,
+      "steps_done": 121,
+      "elapsed_s": 250.73,
+      "mean_reward": -8.7728,
+      "kl_div": -6.0067,
+      "val_loss_p1": 11.9418,
+      "val_loss_p2": 12.3982,
+      "val_loss_p3": 12.3962,
+      "val_loss_p4": 12.3776
+    },
+    {
+      "name": "rlvr_kl_0.05",
+      "kl_beta": 0.05,
+      "steps_done": 121,
+      "elapsed_s": 250.71,
+      "mean_reward": -8.6158,
+      "kl_div": -5.8114,
+      "val_loss_p1": 11.3103,
+      "val_loss_p2": 11.8403,
+      "val_loss_p3": 11.878,
+      "val_loss_p4": 11.8688
+    }
+  ]
+}

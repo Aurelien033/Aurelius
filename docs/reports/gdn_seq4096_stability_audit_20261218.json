@@ -1,0 +1,119 @@
+{
+  "val_bin": "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_stable/val_0000.bin",
+  "mode": "cpu+cuda",
+  "cuda_results": {
+    "fla_chunk_gdn_active": true,
+    "peak_gib": 1.371,
+    "cases": [
+      {
+        "mode": "raw_randn",
+        "seq_len": 2048,
+        "out_finite": true,
+        "out_abs_max": 0.953125,
+        "loss_finite": true,
+        "grads_finite": true,
+        "x_grad_norm": 0.000215,
+        "max_param_grad_norm": 0.009615
+      },
+      {
+        "mode": "rmsnorm_randn_nodoc",
+        "seq_len": 2048,
+        "out_finite": true,
+        "out_abs_max": 0.984375,
+        "loss_finite": true,
+        "grads_finite": true,
+        "x_grad_norm": 0.000212,
+        "max_param_grad_norm": 0.009599
+      },
+      {
+        "mode": "rmsnorm_randn_real_cu_seqlens",
+        "seq_len": 2048,
+        "out_finite": true,
+        "out_abs_max": 0.984375,
+        "loss_finite": true,
+        "grads_finite": true,
+        "x_grad_norm": 0.000213,
+        "max_param_grad_norm": 0.009668
+      },
+      {
+        "mode": "raw_randn",
+        "seq_len": 4096,
+        "out_finite": true,
+        "out_abs_max": 1.039062,
+        "loss_finite": true,
+        "grads_finite": true,
+        "x_grad_norm": 0.000157,
+        "max_param_grad_norm": 0.007124
+      },
+      {
+        "mode": "rmsnorm_randn_nodoc",
+        "seq_len": 4096,
+        "out_finite": true,
+        "out_abs_max": 1.015625,
+        "loss_finite": true,
+        "grads_finite": true,
+        "x_grad_norm": 0.000154,
+        "max_param_grad_norm": 0.007087
+      },
+      {
+        "mode": "rmsnorm_randn_real_cu_seqlens",
+        "seq_len": 4096,
+        "out_finite": true,
+        "out_abs_max": 1.015625,
+        "loss_finite": true,
+        "grads_finite": true,
+        "x_grad_norm": 0.000155,
+        "max_param_grad_norm": 0.007104
+      },
+      {
+        "mode": "raw_randn",
+        "seq_len": 8192,
+        "out_finite": true,
+        "out_abs_max": 0.988281,
+        "loss_finite": true,
+        "grads_finite": true,
+        "x_grad_norm": 0.00011,
+        "max_param_grad_norm": 0.005859
+      },
+      {
+        "mode": "rmsnorm_randn_nodoc",
+        "seq_len": 8192,
+        "out_finite": true,
+        "out_abs_max": 1.007812,
+        "loss_finite": true,
+        "grads_finite": true,
+        "x_grad_norm": 0.000108,
+        "max_param_grad_norm": 0.005859
+      },
+      {
+        "mode": "rmsnorm_randn_real_cu_seqlens",
+        "seq_len": 8192,
+        "out_finite": true,
+        "out_abs_max": 1.007812,
+        "loss_finite": true,
+        "grads_finite": true,
+        "x_grad_norm": 0.000109,
+        "max_param_grad_norm": 0.005858
+      }
+    ]
+  },
+  "cpu_results": [
+    {
+      "test": "cpu_2layer_real_shard",
+      "seq_len": 2048,
+      "loss": 10.380976,
+      "loss_finite": true,
+      "grads_finite": true,
+      "max_param_grad_norm": 0.915836
+    },
+    {
+      "test": "cpu_2layer_real_shard",
+      "seq_len": 4096,
+      "loss": 10.366323,
+      "loss_finite": true,
+      "grads_finite": true,
+      "max_param_grad_norm": 0.823724
+    }
+  ],
+  "all_finite": true
+}

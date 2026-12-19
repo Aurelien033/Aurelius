@@ -1,0 +1,26 @@
+{
+  "experiment": "foundry_gdn_ctx_ext",
+  "arms": [
+    {
+      "name": "hmax995_nolog",
+      "steps_done": 89,
+      "elapsed_s": 402.96,
+      "val_loss_256_p2": 5.3447,
+      "val_loss_1024_p2": 6.3367
+    },
+    {
+      "name": "hmax999_nolog",
+      "steps_done": 89,
+      "elapsed_s": 401.79,
+      "val_loss_256_p2": 5.3321,
+      "val_loss_1024_p2": 6.3324
+    },
+    {
+      "name": "hmax999_log01",
+      "steps_done": 89,
+      "elapsed_s": 401.6,
+      "val_loss_256_p2": 5.3854,
+      "val_loss_1024_p2": 6.3524
+    }
+  ]
+}

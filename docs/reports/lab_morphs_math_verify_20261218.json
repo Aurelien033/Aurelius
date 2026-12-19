@@ -1,0 +1,173 @@
+{
+  "suite": "aurelius_lab_morphs_math_verify_20261218",
+  "device": "cpu_fp64",
+  "morphs": {
+    "morph1_fox_gqa": {
+      "pass": true,
+      "zero_shock_max_err": 0.0,
+      "autograd_finite": true,
+      "needle_table": [
+        {
+          "T": 256,
+          "clean_van": 0.1371,
+          "clean_logscale": 0.1371,
+          "clean_fox": 0.3726,
+          "stale_van": 0.1269,
+          "stale_logscale": 0.1269,
+          "stale_fox": 0.366
+        },
+        {
+          "T": 1024,
+          "clean_van": 0.0667,
+          "clean_logscale": 0.0953,
+          "clean_fox": 0.1462,
+          "stale_van": 0.0642,
+          "stale_logscale": 0.0897,
+          "stale_fox": 0.1452
+        },
+        {
+          "T": 4096,
+          "clean_van": 0.0218,
+          "clean_logscale": 0.0548,
+          "clean_fox": 0.0424,
+          "stale_van": 0.0215,
+          "stale_logscale": 0.0527,
+          "stale_fox": 0.0423
+        },
+        {
+          "T": 8192,
+          "clean_van": 0.0115,
+          "clean_logscale": 0.0393,
+          "clean_fox": 0.0218,
+          "stale_van": 0.0114,
+          "stale_logscale": 0.0381,
+          "stale_fox": 0.0218
+        }
+      ]
+    },
+    "morph2_ptrm_sync": {
+      "pass": true,
+      "zero_shock_max_err": 0.0,
+      "params": 262144,
+      "pct_of_4b": 0.00642,
+      "full_ctm_act_mib": 256.0,
+      "factored_act_mib": 0.0156,
+      "memory_compression_x": 16384.0,
+      "ptrm_orth_max_dot": 4.432010314303625e-13,
+      "autograd_finite": true
+    },
+    "morph3_lact_muon_gdn": {
+      "pass": true,
+      "mse_gdn_1pass": 0.008587,
+      "mse_chunk_sgd_8": 0.005966,
+      "mse_titans_mom_8": 0.003996,
+      "lact_muon_sweep": [
+        {
+          "steps": 1,
+          "mse": 0.008191,
+          "gain_vs_gdn_1pass": 1.05
+        },
+        {
+          "steps": 2,
+          "mse": 0.005466,
+          "gain_vs_gdn_1pass": 1.57
+        },
+        {
+          "steps": 4,
+          "mse": 0.002798,
+          "gain_vs_gdn_1pass": 3.07
+        },
+        {
+          "steps": 8,
+          "mse": 0.001087,
+          "gain_vs_gdn_1pass": 7.9
+        }
+      ],
+      "gain_vs_titans_8": 3.68
+    },
+    "morph4_ht_gscispo": {
+      "pass": true,
+      "grpo_reflection_alive_frac": 0.0,
+      "ht_gscispo_reflection_alive_frac": 1.0,
+      "mse_raw_cispo": 0.006245,
+      "mse_raw_gspo": 0.004478,
+      "mse_ht_gscispo": 8.2e-05,
+      "var_reduction_vs_gspo_x": 54.8,
+      "var_reduction_vs_cispo_x": 76.4,
+      "linear_kl_min": -4.0,
+      "schulman_k3_kl_min": 0.0
+    },
+    "morph5_fp8_nvfp4_zc_rmsnorm": {
+      "pass": true,
+      "zc_rmsnorm_migration_err": 0.0,
+      "fused_epilogue_fwd_ms": 0.844,
+      "bf16_fwd_ms": 1.588,
+      "fused_fwd_speedup_x": 1.88,
+      "hybrid_3gemm_ms": 3.953,
+      "bf16_3gemm_ms": 4.764,
+      "hybrid_3gemm_speedup_x": 1.21,
+      "nvfp4_decode_tok_s_roof": 462.2,
+      "bf16_decode_tok_s_roof": 130.0,
+      "nvfp4_decode_speedup_x": 3.56
+    },
+    "morph6_powersgd_q4_diloco": {
+      "pass": true,
+      "demo_dct_1pct_cos": 0.3156,
+      "raw_topk_1pct_cos": 0.3086,
+      "powersgd_q4": [
+        {
+          "rank": 4,
+          "comp_x": 113.8,
+          "payload_4b_mb": 68.5,
+          "delta_cos": 0.5712,
+          "polar_cos": 0.4828
+        },
+        {
+          "rank": 8,
+          "comp_x": 56.9,
+          "payload_4b_mb": 137.0,
+          "delta_cos": 0.755,
+          "polar_cos": 0.6793
+        },
+        {
+          "rank": 12,
+          "comp_x": 37.9,
+          "payload_4b_mb": 205.5,
+          "delta_cos": 0.8801,
+          "polar_cos": 0.8281
+        },
+        {
+          "rank": 16,
+          "comp_x": 28.4,
+          "payload_4b_mb": 274.0,
+          "delta_cos": 0.9743,
+          "polar_cos": 0.9493
+        }
+      ]
+    },
+    "morph7_pass2_ffn_bypass": {
+      "pass": true,
+      "core_mixer_mflops": 409.5,
+      "core_moe_mflops": 302.4,
+      "core_moe_frac": 0.4248,
+      "bypass_table": [
+        {
+          "p_skip": 0.4,
+          "pass2_core_saving_pct": 16.99,
+          "full_2pass_saving_pct": 6.37
+        },
+        {
+          "p_skip": 0.5,
+          "pass2_core_saving_pct": 21.24,
+          "full_2pass_saving_pct": 7.96
+        },
+        {
+          "p_skip": 0.6,
+          "pass2_core_saving_pct": 25.49,
+          "full_2pass_saving_pct": 9.56
+        }
+      ]
+    }
+  },
+  "ALL_LAB_MORPH_PROOFS_PASS": true
+}

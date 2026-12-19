@@ -9,24 +9,34 @@ STAGE2_MBS=8
 STAGE2_GACC=4
 if [ "$LEG_NUM" -ge 5 ] && [ "$LEG_NUM" -le 6 ]; then
   STAGE2_SEQ_LEN=4096
-  STAGE2_MBS=4
-  STAGE2_GACC=4
+  STAGE2_MBS=8
+  STAGE2_GACC=2
 elif [ "$LEG_NUM" -ge 7 ]; then
   STAGE2_SEQ_LEN=8192
-  STAGE2_MBS=2
-  STAGE2_GACC=4
+  STAGE2_MBS=4
+  STAGE2_GACC=2
 fi
-STAGE2_PROFILE="${STAGE2_PROFILE:-full}"
+STAGE2_PROFILE="${STAGE2_PROFILE:-lean}"
+STAGE2_CURRICULUM="${STAGE2_CURRICULUM:-k1_to_k2}"
+STAGE2_MTP_WEIGHT="${STAGE2_MTP_WEIGHT:-0.0}"
+STAGE2_AUX_CE="${STAGE2_AUX_CE:-0.10}"
+STAGE2_SELF_KD="${STAGE2_SELF_KD:-0.0}"
+STAGE2_ACT_CKPT_POLICY="${STAGE2_ACT_CKPT_POLICY:-knapsack}"
 V2_FLAGS=""
 if [ "${STAGE2_V2_UPCYCLE:-1}" = "1" ]; then
   if [ "$STAGE2_PROFILE" = "lean" ]; then
-    V2_FLAGS="--normuon --polar-express --ssbr-eta 2e-3 --ssbr-every 10 --adaptive-ssbr --expert-equinorm-wd 0.05 --router-ss-aste --attn-diff-gate --gdn-gate-thermostat 1e-3 --router-z-loss 1e-3 --xhc-orth-weight 1e-3"
+    V2_FLAGS="--normuon --polar-express --muon-sr --ssbr-eta 2e-3 --ssbr-every 10 --adaptive-ssbr --expert-equinorm-wd 0.05 --attn-diff-gate --gdn-gate-thermostat 1e-3 --self-kd-stride 4"
     if [ "$STAGE2_SEQ_LEN" -eq 2048 ]; then
-      STAGE2_MBS=16
-      STAGE2_GACC=2
+      STAGE2_MBS="${STAGE2_MBS_OVERRIDE:-16}"
+      STAGE2_GACC="${STAGE2_GACC_OVERRIDE:-2}"
+      if [ "$LEG_NUM" -le 4 ] && [ "$STAGE2_CURRICULUM" = "k1_to_k2" ]; then
+        STAGE2_ACT_CKPT_FRAC="${STAGE2_ACT_CKPT_FRAC:-0.70}"
+      else
+        STAGE2_ACT_CKPT_FRAC="${STAGE2_ACT_CKPT_FRAC:-0.80}"
+      fi
     fi
   else
-    V2_FLAGS="--kda-channel-decay --xhc-dynamic-mhc --moe-dynamic-top-p 0.45 --moe-target-avg-k 1.15 --loop-stochastic-k --loop-max-passes 3 --loop-mmla-rho2 1576.0 --gdn-horizon-reg 1e-4 --gdn-multi-horizon-reg 1e-3 --loop-h0-anchor --workspace-slots 8 --moe-thought-router --gdn-swa-window 256 --mlp-pass-adapter --loop-token-recycle-gate --polar-express --normuon --ouro-halt-weight 0.02 --loop-mono-weight 0.05 --ws-surprisal-gate --xhc-orth-weight 1e-3 --router-z-loss 1e-3 --ssbr-eta 2e-3 --ssbr-every 10 --adaptive-ssbr --expert-equinorm-wd 0.05 --router-ss-aste --attn-diff-gate --gdn-gate-thermostat 1e-3"
+    V2_FLAGS="--kda-channel-decay --xhc-dynamic-mhc --moe-dynamic-top-p 0.45 --moe-target-avg-k 1.15 --loop-stochastic-k --loop-max-passes 3 --loop-mmla-rho2 1576.0 --gdn-horizon-reg 1e-4 --gdn-multi-horizon-reg 1e-3 --loop-h0-anchor --workspace-slots 8 --moe-thought-router --gdn-swa-window 256 --mlp-pass-adapter --loop-token-recycle-gate --polar-express --normuon --muon-sr --post-coda-aux --ouro-halt-weight 0.02 --loop-mono-weight 0.05 --ws-surprisal-gate --xhc-orth-weight 1e-3 --router-z-loss 1e-3 --ssbr-eta 2e-3 --ssbr-every 10 --adaptive-ssbr --expert-equinorm-wd 0.05 --router-ss-aste --attn-diff-gate --gdn-gate-thermostat 1e-3"
   fi
 fi
 LIGER_FLAG=$(/home/aurelien033/.venvs/q35/bin/python -c "import importlib.util; print('--liger-ce' if importlib.util.find_spec('liger_kernel') else '')" 2>/dev/null || true)
@@ -134,17 +144,22 @@ PY_CHECK
   RESUME_OR_INIT="--init-from-safetensors $UPCYCLED_ST"
 fi
 
-STAGE2_CURRICULUM="${STAGE2_CURRICULUM:-standard}"
 CURRICULUM_FLAGS=""
 if [ "$STAGE2_CURRICULUM" = "k1_to_k2" ]; then
   if [ "$LEG_NUM" -le 4 ]; then
-    CURRICULUM_FLAGS="--loop-passes 1"
+    V2_FLAGS="${V2_FLAGS//--loop-stochastic-k/}"
+    V2_FLAGS="${V2_FLAGS//--loop-max-passes 3/}"
+    CURRICULUM_FLAGS="--train-loop-passes 1"
   else
-    CURRICULUM_FLAGS="--loop-passes 2"
+    CURRICULUM_FLAGS="--train-loop-passes 2"
   fi
 fi
 if [ -n "${STAGE2_ACT_CKPT_FRAC:-}" ]; then
   CURRICULUM_FLAGS="$CURRICULUM_FLAGS --act-ckpt-frac ${STAGE2_ACT_CKPT_FRAC}"
+fi
+STAGE2_LEG5_PROMOTIONS="${STAGE2_LEG5_PROMOTIONS:-1}"
+if [ "$LEG_NUM" -ge 5 ] && [ "$STAGE2_LEG5_PROMOTIONS" = "1" ]; then
+  CURRICULUM_FLAGS="$CURRICULUM_FLAGS --pc-cbxhc --relph-symploop --allow-optin-graft"
 fi
 
 echo "[stage2-leg${LEG_NUM}] Target=${TARGET_STEPS}/${TOTAL_STEPS} curriculum=${STAGE2_CURRICULUM} flags: $FLAGS $CURRICULUM_FLAGS $RESUME_OR_INIT"
@@ -175,18 +190,19 @@ exec /home/aurelien033/.venvs/q35/bin/python -I -u /home/aurelien033/aurelius_ze
   --doc-mask \
   --decoupled-clip \
   --qk-l2-clip-threshold 23.7 \
-  --gqa-log-scaling-alpha 0.1 \
+  --gqa-log-scaling-alpha 0.0 \
   --gqa-log-scaling-n-floor 2048 \
   --manifold-muon-core-cap 12.0 \
   --manifold-muon-retract-rate 0.05 \
   --act-ckpt-every "$STAGE2_ACT_CKPT_EVERY" \
+  --act-ckpt-policy "$STAGE2_ACT_CKPT_POLICY" \
   --attn-head-gate \
   --shared-token-gate \
   --gate-lr-mult 10.0 \
   --stream-attnres-only \
-  --mtp-weight 0.15 \
-  --aux-ce 0.10 \
-  --self-kd 0.15 \
+  --mtp-weight "$STAGE2_MTP_WEIGHT" \
+  --aux-ce "$STAGE2_AUX_CE" \
+  --self-kd "$STAGE2_SELF_KD" \
   --gdn-conv \
   --gdn2-decoupled \
   --engram-slots 262144 \
@@ -213,5 +229,5 @@ exec /home/aurelien033/.venvs/q35/bin/python -I -u /home/aurelien033/aurelius_ze
   --lr-schedule wsd \
   --warmup-steps 500 \
   --val-every 250 \
-  --ckpt-every 2000 \
+  --ckpt-every 500 \
   --router-bias-lr 2e-4

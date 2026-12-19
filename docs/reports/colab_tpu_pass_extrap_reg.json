@@ -1,0 +1,50 @@
+{
+  "experiment": "colab_tpu_pass_extrap_reg",
+  "suite": "pass_extrap_reg",
+  "arms": [
+    {
+      "name": "k1k2_base",
+      "steps_done": 10342,
+      "elapsed_s": 540.03,
+      "val_loss_p1": 5.1163,
+      "val_loss_p2": 5.012,
+      "val_loss_p3": 5.0432,
+      "val_loss_p4": 5.1632,
+      "val_loss_p5": 5.3562,
+      "val_loss_p6": 5.5798
+    },
+    {
+      "name": "stochastic_k123",
+      "steps_done": 7750,
+      "elapsed_s": 540.06,
+      "val_loss_p1": 4.5273,
+      "val_loss_p2": 4.4944,
+      "val_loss_p3": 4.4779,
+      "val_loss_p4": 4.4657,
+      "val_loss_p5": 4.4484,
+      "val_loss_p6": 4.4285
+    },
+    {
+      "name": "loop_beta_085",
+      "steps_done": 10377,
+      "elapsed_s": 540.02,
+      "val_loss_p1": 4.9881,
+      "val_loss_p2": 4.9113,
+      "val_loss_p3": 4.9456,
+      "val_loss_p4": 5.0261,
+      "val_loss_p5": 5.1631,
+      "val_loss_p6": 5.3463
+    },
+    {
+      "name": "cayley_pass_gated",
+      "steps_done": 7688,
+      "elapsed_s": 540.04,
+      "val_loss_p1": 4.6854,
+      "val_loss_p2": 4.5782,
+      "val_loss_p3": 4.6215,
+      "val_loss_p4": 4.7229,
+      "val_loss_p5": 4.8742,
+      "val_loss_p6": 5.0543
+    }
+  ]
+}

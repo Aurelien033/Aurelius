@@ -1,0 +1,28 @@
+{
+  "experiment": "foundry_omni_moextend_graft",
+  "base_p2": 6.0737,
+  "arms": [
+    {
+      "name": "base_8exp_proj",
+      "n_experts": 8,
+      "steps_done": 84,
+      "elapsed_s": 301.89,
+      "text_zero_shock_diff": 0.0,
+      "val_loss_p1": 5.3392,
+      "val_loss_p2": 5.2985,
+      "val_loss_p3": 5.3137,
+      "val_loss_p4": 5.3377
+    },
+    {
+      "name": "moextend_12exp_proj",
+      "n_experts": 12,
+      "steps_done": 83,
+      "elapsed_s": 300.84,
+      "text_zero_shock_diff": 0.0,
+      "val_loss_p1": 5.3797,
+      "val_loss_p2": 5.3372,
+      "val_loss_p3": 5.3403,
+      "val_loss_p4": 5.3567
+    }
+  ]
+}

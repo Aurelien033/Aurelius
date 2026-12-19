@@ -1,0 +1,44 @@
+{
+  "experiment": "foundry_ht_gscispo_rlvr",
+  "arms": [
+    {
+      "name": "grpo_linear_kl",
+      "steps_done": 116,
+      "elapsed_s": 240.28,
+      "mean_reward": -6.6189,
+      "kl_div": -0.7981,
+      "grad_norm_std": 1.0831,
+      "mean_tok_alive_frac": 0.7059,
+      "val_loss_p1": 6.9319,
+      "val_loss_p2": 7.0159,
+      "val_loss_p3": 7.0336,
+      "val_loss_p4": 7.0403
+    },
+    {
+      "name": "cispo_linear_kl",
+      "steps_done": 116,
+      "elapsed_s": 240.02,
+      "mean_reward": -8.3586,
+      "kl_div": -4.5097,
+      "grad_norm_std": 34.2865,
+      "mean_tok_alive_frac": 1.0,
+      "val_loss_p1": 10.6784,
+      "val_loss_p2": 10.9773,
+      "val_loss_p3": 10.9688,
+      "val_loss_p4": 10.9404
+    },
+    {
+      "name": "ht_gscispo_k3_kl",
+      "steps_done": 117,
+      "elapsed_s": 241.47,
+      "mean_reward": -8.6582,
+      "kl_div": 36.038,
+      "grad_norm_std": 24.1984,
+      "mean_tok_alive_frac": 1.0,
+      "val_loss_p1": 11.0417,
+      "val_loss_p2": 11.3222,
+      "val_loss_p3": 11.3145,
+      "val_loss_p4": 11.2846
+    }
+  ]
+}

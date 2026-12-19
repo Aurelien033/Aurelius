@@ -50,6 +50,12 @@ def grpo_group_advantages(rewards: list[float]) -> list[float] | None:
     return [float(x) for x in adv.tolist()]
 
 
+def schulman_k3_kl(logp_tok: torch.Tensor, ref_logp_tok: torch.Tensor, clamp: float = 4.0) -> torch.Tensor:
+    """Non-negative Schulman k3 KL estimator: E[exp(r) - 1 - r] with r = ref_logp - logp."""
+    log_r_kl = (ref_logp_tok - logp_tok).clamp(-clamp, clamp)
+    return ((torch.exp(log_r_kl) - 1.0) - log_r_kl).mean()
+
+
 def run_smoke() -> None:
     assert verify_exact_math(r"Answer: \boxed{42}", "42") == 1.0
     assert verify_exact_math(r"\boxed{41} or \boxed{42}", "42") == 0.0, "Failed multi-boxed rejection"
@@ -58,6 +64,11 @@ def run_smoke() -> None:
     assert grpo_group_advantages([1.0, 1.0, 1.0, 1.0]) is None
     adv = grpo_group_advantages([1.0, 0.0, 1.0, 0.0])
     assert adv is not None and abs(sum(adv)) < 1e-5
+    # Verify Schulman k3 KL is strictly non-negative under negative log-ratio drift
+    drift_kl = schulman_k3_kl(torch.tensor([-3.0, -5.0, -0.1]), torch.tensor([-0.5, -1.0, -0.5]))
+    assert float(drift_kl.item()) >= 0.0, f"Expected non-negative k3 KL, got {drift_kl.item()}"
+    zero_kl = schulman_k3_kl(torch.tensor([-1.0, -2.0]), torch.tensor([-1.0, -2.0]))
+    assert abs(float(zero_kl.item())) < 1e-6
     import random
     svs_ep = mutate_svs_episode({"task_id": "t0", "family": "math_boxed", "prompt": "x", "gold_answer": "1"}, random.Random(7))
     assert svs_ep["family"] == "math_boxed" and "\\boxed" in svs_ep["prompt"]
@@ -211,11 +222,21 @@ def run_rlvr_loop(args) -> dict:
         m.train()
         opt.zero_grad()
         pg_terms = []
+        lora_mods = [mod for mod in m.modules() if hasattr(mod, "scale") and hasattr(mod, "base")]
+        saved_scales = [mod.scale for mod in lora_mods]
         for g_i, seq in enumerate(rollouts):
+            with torch.no_grad():
+                for mod in lora_mods:
+                    mod.scale = 0.0
+                ref_logits = forward_logits(m, seq[:, :-1])[:, len(p_ids) - 1 :, :].float()
+                for mod, sc in zip(lora_mods, saved_scales):
+                    mod.scale = sc
+                tgt = seq[:, len(p_ids) :]
+                ref_logp_tok = F.log_softmax(ref_logits, dim=-1).gather(-1, tgt.unsqueeze(-1)).squeeze(-1)
             logits = forward_logits(m, seq[:, :-1])[:, len(p_ids) - 1 :, :].float()
-            tgt = seq[:, len(p_ids) :]
-            logp = F.log_softmax(logits, dim=-1).gather(-1, tgt.unsqueeze(-1)).squeeze(-1).mean()
-            pg_terms.append(-adv[g_i] * logp - args.kl_beta * logp)
+            logp_tok = F.log_softmax(logits, dim=-1).gather(-1, tgt.unsqueeze(-1)).squeeze(-1)
+            kl = schulman_k3_kl(logp_tok, ref_logp_tok)
+            pg_terms.append(-adv[g_i] * logp_tok.mean() + args.kl_beta * kl)
         loss = torch.stack(pg_terms).mean()
         assert torch.isfinite(loss), f"Non-finite RLVR loss at step {step}: {loss}"
         loss.backward()

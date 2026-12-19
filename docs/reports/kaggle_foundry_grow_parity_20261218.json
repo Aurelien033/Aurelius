@@ -1,0 +1,20 @@
+{
+  "experiment": "foundry_grow_parity_a1",
+  "arms": [
+    {
+      "name": "ungrown_E6_L8",
+      "val_loss_p1": 4.7042,
+      "val_loss_p2": 4.663,
+      "val_loss_p3": 4.6701,
+      "val_loss_p4": 4.692
+    },
+    {
+      "name": "grown_E10_L12",
+      "cuda_zero_shock_diff": 0.0,
+      "val_loss_p1": 4.7135,
+      "val_loss_p2": 4.6764,
+      "val_loss_p3": 4.6904,
+      "val_loss_p4": 4.7153
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "experiment": "foundry_pccbxhc_gated",
+  "arms": [
+    {
+      "name": "k1k2_adaptive_ssbr",
+      "steps_done": 296,
+      "elapsed_s": 902.17,
+      "val_loss_p1": 4.6991,
+      "val_loss_p2": 4.7082,
+      "val_loss_p3": 4.7327,
+      "val_loss_p4": 4.7593
+    },
+    {
+      "name": "k1k2_adaptive_ssbr_pccbxhc_gated",
+      "steps_done": 295,
+      "elapsed_s": 900.04,
+      "val_loss_p1": 4.6756,
+      "val_loss_p2": 4.6782,
+      "val_loss_p3": 4.6967,
+      "val_loss_p4": 4.7197
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "experiment": "foundry_spinor_gdn_pilot",
+  "arms": [
+    {
+      "name": "std_gdn",
+      "steps_done": 100,
+      "elapsed_s": 300.84,
+      "z3_mod3_acc": 0.347,
+      "s3_word_acc": 0.2076,
+      "val_loss_p1": 5.5045,
+      "val_loss_p2": 5.5004,
+      "val_loss_p3": 5.5199,
+      "val_loss_p4": 5.5471
+    },
+    {
+      "name": "gdn_data_phase_key_only",
+      "steps_done": 100,
+      "elapsed_s": 300.7,
+      "z3_mod3_acc": 0.3541,
+      "s3_word_acc": 0.1965,
+      "val_loss_p1": 5.5476,
+      "val_loss_p2": 5.5404,
+      "val_loss_p3": 5.5541,
+      "val_loss_p4": 5.5747
+    },
+    {
+      "name": "spinor_gdn_bilateral",
+      "steps_done": 98,
+      "elapsed_s": 301.38,
+      "z3_mod3_acc": 0.3546,
+      "s3_word_acc": 0.3607,
+      "val_loss_p1": 5.5344,
+      "val_loss_p2": 5.5301,
+      "val_loss_p3": 5.5479,
+      "val_loss_p4": 5.5737
+    }
+  ]
+}
