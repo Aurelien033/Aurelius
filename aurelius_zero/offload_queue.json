@@ -113,6 +113,21 @@
       "id": "kaggle_foundry_ctm_sync_matched_20261218",
       "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_ctm_sync_matched_pilot.py",
       "slug": "aurelius-foundry-ctm-sync-matched-20261218"
+    },
+    {
+      "id": "kaggle_foundry_leg5_combo_stochk_20261219",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_leg5_combo_stochk_pilot.py",
+      "slug": "aurelius-foundry-leg5-combo-stochk-20261219"
+    },
+    {
+      "id": "kaggle_foundry_rlvr_k3_offpolicy_20261219",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_rlvr_k3_offpolicy_pilot.py",
+      "slug": "aurelius-foundry-rlvr-k3-offpolicy-20261219"
+    },
+    {
+      "id": "kaggle_foundry_fox_gqa_longctx_20261219",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_fox_gqa_longctx_pilot.py",
+      "slug": "aurelius-foundry-fox-gqa-longctx-20261219"
     }
   ],
   "colab_tpu": [
