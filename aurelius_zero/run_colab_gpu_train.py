@@ -10,21 +10,20 @@ from pathlib import Path
 
 
 def latest_ckpt() -> Path:
-    for run_dir in (
-        Path("/home/aurelien033/aurelius_zero/runs/stage2_v2_10b_loop2_xhc"),
-        Path("/home/aurelien033/aurelius_zero/runs/stage1_option_a_loop2_xhc"),
-    ):
-        if not run_dir.exists():
-            continue
-        final_st = run_dir / "ckpt_final" / "model.safetensors"
+    s2 = Path("/home/aurelien033/aurelius_zero/runs/stage2_v2_10b_loop2_xhc")
+    if s2.exists():
+        final_st = s2 / "ckpt_final" / "model.safetensors"
         if final_st.is_file():
             return final_st
-        ckpts = sorted(run_dir.glob("ckpt_step_*"), key=lambda p: int(p.name.split("_")[-1]))
+        ckpts = sorted(s2.glob("ckpt_step_*"), key=lambda p: int(p.name.split("_")[-1]))
         for p in reversed(ckpts):
             st = p / "model.safetensors"
             if st.is_file():
                 return st
-    raise FileNotFoundError("No Aurelius Zero checkpoint found")
+        up_st = s2 / "stage1_upcycled_4b_28exp" / "model.safetensors"
+        if up_st.is_file():
+            return up_st
+    raise FileNotFoundError("No Stage-2 4.086B (28-expert) Aurelius Zero checkpoint found")
 
 
 def main() -> None:
@@ -34,7 +33,7 @@ def main() -> None:
     ap.add_argument("--gpus", default="A100,L4,G4,T4")
     ap.add_argument("--shard-start", type=int, default=0)
     ap.add_argument("--shard-end", type=int, default=10)
-    ap.add_argument("--steps", type=int, default=7630)
+    ap.add_argument("--steps", type=int, default=400)
     args = ap.parse_args()
 
     ckpt = latest_ckpt()

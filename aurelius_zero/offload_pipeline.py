@@ -203,7 +203,9 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
             jinfo["status"] = "completed"
             jinfo["finished_at"] = now
         elif any(k in txt for k in ("HTTP 503", "capacity", "Backend rejected")):
-            c_accts.setdefault(jinfo["acct"], {})["cooldown_until"] = now + float(cfg["colab_503_cooldown_s"])
+            c_accts_acct = c_accts.setdefault(jinfo["acct"], {})
+            c_accts_acct["cooldown_until"] = now + float(cfg["colab_503_cooldown_s"])
+            c_accts_acct["next_tpu"] = "V5E1"
             del c_jobs[jid]  # Re-queue as pending without burning a retry
         else:
             c_retries = state.setdefault("colab_retries", {})
@@ -250,6 +252,7 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
                     PY_BIN, "-u", str(BASE_DIR / "run_colab_gpu_train.py"),
                     "--job-id", jid, "--acct", acct, "--gpus", job["gpus"],
                     "--shard-start", str(job["shard_start"]), "--shard-end", str(job["shard_end"]),
+                    "--steps", str(job.get("steps", 400)),
                 ]
                 with open(log_p, "w") as lf:
                     proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
@@ -269,8 +272,12 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
                 continue
             LOGS_DIR.mkdir(parents=True, exist_ok=True)
             log_p = LOGS_DIR / f"{jid}.log"
+            tpu_variant = c_accts.setdefault(acct, {}).get("next_tpu", "V5E1")
+            if not tpu_variant or tpu_variant == "V6E1":
+                tpu_variant = "V5E1"
+                c_accts[acct]["next_tpu"] = "V5E1"
             cmd = [
-                COLAB_ACCTS[acct]["bin"], "run", "--tpu", "V5E1", "--timeout", "3600",
+                COLAB_ACCTS[acct]["bin"], "run", "--tpu", tpu_variant, "--timeout", "3600",
             ]
             if hf_tok:
                 cmd.extend(["--env", f"HF_TOKEN={hf_tok}"])
@@ -288,7 +295,7 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
                 ])
             with open(log_p, "w") as lf:
                 proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
-            c_jobs[jid] = {"status": "running", "mode": "tpu", "acct": acct, "pid": proc.pid, "log_path": str(log_p), "started_at": now}
+            c_jobs[jid] = {"status": "running", "mode": "tpu", "acct": acct, "tpu": tpu_variant, "pid": proc.pid, "log_path": str(log_p), "started_at": now}
 
 
 def main() -> None:

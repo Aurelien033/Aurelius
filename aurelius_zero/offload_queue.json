@@ -4,9 +4,13 @@
     "kaggle_max_concurrent_per_acct": 2,
     "colab_max_concurrent_per_acct": 1,
     "kaggle_quota_cooldown_s": 21600,
-    "colab_503_cooldown_s": 900,
+    "colab_503_cooldown_s": 300,
     "max_retries": 3,
-    "retry_backoff_s": [300, 900, 1800],
+    "retry_backoff_s": [
+      300,
+      900,
+      1800
+    ],
     "kaggle_max_retries": 2
   },
   "kaggle_gpu": [
@@ -39,6 +43,76 @@
       "id": "kaggle_foundry_muon_wd_sweep_20261218",
       "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_muon_wd_sweep.py",
       "slug": "aurelius-foundry-muon-wd-sweep-20261218"
+    },
+    {
+      "id": "kaggle_foundry_muon_sr_postcoda_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_muon_sr_postcoda.py",
+      "slug": "aurelius-foundry-muon-sr-postcoda-20261218"
+    },
+    {
+      "id": "kaggle_foundry_finegrained_split_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_finegrained_split.py",
+      "slug": "aurelius-foundry-finegrained-split-20261218"
+    },
+    {
+      "id": "kaggle_foundry_xhc_vs_single_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_xhc_vs_single_stream.py",
+      "slug": "aurelius-foundry-xhc-vs-single-20261218"
+    },
+    {
+      "id": "kaggle_foundry_k1_to_k2_curriculum_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_k1_to_k2_curriculum.py",
+      "slug": "aurelius-foundry-k1-to-k2-curriculum-20261218"
+    },
+    {
+      "id": "kaggle_foundry_mtp_aux_kd_ablation_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_mtp_aux_kd_ablation.py",
+      "slug": "aurelius-foundry-mtp-aux-kd-ablation-20261218"
+    },
+    {
+      "id": "kaggle_foundry_pccbxhc_stage2_graft_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_pccbxhc_stage2_graft.py",
+      "slug": "aurelius-foundry-pccbxhc-stage2-graft-20261218"
+    },
+    {
+      "id": "kaggle_foundry_gdn_ctx_ext_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_gdn_ctx_ext.py",
+      "slug": "aurelius-foundry-gdn-ctx-ext-20261218"
+    },
+    {
+      "id": "kaggle_foundry_stage3_rlvr_kl_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_stage3_rlvr_kl.py",
+      "slug": "aurelius-foundry-stage3-rlvr-kl-20261218"
+    },
+    {
+      "id": "kaggle_foundry_omni_moextend_graft_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_omni_moextend_graft.py",
+      "slug": "aurelius-foundry-omni-moextend-graft-20261218"
+    },
+    {
+      "id": "kaggle_foundry_spinor_gdn_pilot_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_spinor_gdn_pilot.py",
+      "slug": "aurelius-foundry-spinor-gdn-pilot-20261218"
+    },
+    {
+      "id": "kaggle_foundry_relph_dualot_regpolar_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_relph_dualot_regpolar_pilot.py",
+      "slug": "aurelius-foundry-relph-dualot-regpolar-20261218"
+    },
+    {
+      "id": "kaggle_foundry_fox_gqa_ctm_sync_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_fox_gqa_ctm_sync_pilot.py",
+      "slug": "aurelius-foundry-fox-gqa-ctm-sync-20261218"
+    },
+    {
+      "id": "kaggle_foundry_ht_gscispo_rlvr_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_ht_gscispo_rlvr_pilot.py",
+      "slug": "aurelius-foundry-ht-gscispo-rlvr-20261218"
+    },
+    {
+      "id": "kaggle_foundry_ctm_sync_matched_20261218",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_ctm_sync_matched_pilot.py",
+      "slug": "aurelius-foundry-ctm-sync-matched-20261218"
     }
   ],
   "colab_tpu": [
@@ -63,18 +137,6 @@
     {
       "id": "colab_tpu_muon_ns_steps_sweep",
       "suite": "muon_ns_steps_sweep"
-    },
-    {
-      "id": "colab_tpu_lora_diloco_r1",
-      "script": "colab_tpu_lora_diloco.py",
-      "shard_start": 0,
-      "shard_end": 4
-    },
-    {
-      "id": "colab_tpu_lora_diloco_r2",
-      "script": "colab_tpu_lora_diloco.py",
-      "shard_start": 4,
-      "shard_end": 8
     }
   ],
   "colab_gpu": [
@@ -82,25 +144,29 @@
       "id": "colab_gpu_diloco_w1",
       "shard_start": 0,
       "shard_end": 10,
-      "gpus": "A100,L4,G4,T4"
+      "gpus": "A100,L4,G4,T4",
+      "steps": 400
     },
     {
       "id": "colab_gpu_diloco_w2",
       "shard_start": 10,
       "shard_end": 20,
-      "gpus": "A100,L4,G4,T4"
+      "gpus": "A100,L4,G4,T4",
+      "steps": 400
     },
     {
       "id": "colab_gpu_diloco_w3",
       "shard_start": 20,
       "shard_end": 30,
-      "gpus": "A100,L4,G4,T4"
+      "gpus": "A100,L4,G4,T4",
+      "steps": 400
     },
     {
       "id": "colab_gpu_diloco_w4",
       "shard_start": 30,
       "shard_end": 40,
-      "gpus": "A100,L4,G4,T4"
+      "gpus": "A100,L4,G4,T4",
+      "steps": 400
     }
   ]
 }

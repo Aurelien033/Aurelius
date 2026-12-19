@@ -71,7 +71,7 @@ Reproducible CPU proof suites: `verify_frontier_inventions_20261218.py` ([`front
 | **Knapsack-DP Checkpointing** | Exact 0/1 DP using measured GB10 GDN/GQA cost/mem | `+729.7 ms/mb` (`+0.86%`) at `seq=4096` | **`DEPLOYED LEGS 2–8`** |
 | **`Schulman-k3` KL** | Thinking Machines non-negative KL estimator | Cures linear-KL negative hacking (`-0.80` to `-6.01` → `>= 0.0`) | **`FIXED IN STAGE-3`** |
 | **`FoX-GQA`** | Songlin Yang Forgetting Transformer inside `_fla_forgetting_attn` | `2.88×` needle mass at `T=256` CPU; Kaggle short-ctx regressed `p1..p4` (won `1024_p2` `5.161 vs 5.167`) | `HELD` (needs long-ctx test) |
-| **`CTM-Sync-Readout`** | Sakana factored temporal mean/var readout (`16,384×` less VRAM) | Won `p1..p4` + `1024_p2` (`5.1462 vs 5.167`), **BUT** script omitted `aux_ce` | `CONFOUNDER-FLAGGED / NEEDS MATCHED RERUN` |
+| **`CTM-Sync-Readout`** | Sakana factored temporal mean/var readout (`16,384×` less VRAM) | Matched `aux_ce=0.10` rerun **falsified** (`baseline_aux01` beat it on `p1..p4` + `1024_p2`) | **`FALSIFIED / OFF`** |
 | **`HT-GS-CISPO` / `NVFP4`** | Qwen GSPO + MiniMax CISPO / NVIDIA Blackwell `sm_121` | `57.7×` / `95.1×` MSE cut CPU; floored `w_is>=0.8` drifted without `pi_old` on Kaggle; raw `NVFP4 = 2.35×` (`150.2 TF/s`) | `HELD` (inference NVFP4 path open) |
 
 Full blueprints: [`AURELIUS_FRONTIER_CONCEPTS_AND_PROCESS_BLUEPRINT_20261218.md`](../reports/AURELIUS_FRONTIER_CONCEPTS_AND_PROCESS_BLUEPRINT_20261218.md), [`AURELIUS_GLOBAL_AI_LAB_MORPH_BLUEPRINT_20261218.md`](../reports/AURELIUS_GLOBAL_AI_LAB_MORPH_BLUEPRINT_20261218.md), [`GB10_KNAPSACK_AND_BLACKWELL_FP8_CANARY_20261218.md`](../reports/GB10_KNAPSACK_AND_BLACKWELL_FP8_CANARY_20261218.md).

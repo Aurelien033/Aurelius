@@ -52,8 +52,8 @@ bash -n aurelius_zero/run_stage1_to_stage2_gate.sh
 
 ## Cloud Offload Inventory (`2026-12-18`)
 
-- **Kaggle Free GPU (`acct1` / `acct2`)**: `18/19` foundry pilots harvested on `acct2` (`spinor_gdn` fixed & running); `acct1` quota cooldown active.
-- **Google Colab TPU (`V5E1`)**: `offload_pipeline.py` pinned to entitled `V5E1` (stopped toggling free accounts to `V6E1`).
+- **Kaggle Free GPU (`acct1` / `acct2`)**: **`20/20` foundry pilots complete** on `acct2` (including `spinor_gdn` and matched `ctm_sync_readout` falsification); `acct1` quota cooldown active.
+- **Google Colab (`V5E1` TPU + GPU DiLoCo)**: TPU `offload_pipeline.py` pinned to entitled `V5E1` (obsolete Stage-1 linear-proxy `colab_tpu_lora_diloco_r1/r2` removed). Stale Stage-1 DiLoCo branches purged (`~52.5 GB` freed); Colab GPU DiLoCo reset to Stage-2 `4.086B` (28 experts, `H=400`, `--polar-cautious`, no standalone `--fp8`).
 - **Hugging Face Jobs (`l4x1`)**: `hf_ablation_tm_wave1.py` staged and smoke-tested (`PASS`); requires prepaid Jobs credits.
 
 ## Syncing This Wiki
