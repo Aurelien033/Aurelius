@@ -46,7 +46,8 @@ bash -n aurelius_zero/run_stage1_to_stage2_gate.sh
 - `STAGE2_MTP_WEIGHT=0.0`, `STAGE2_AUX_CE=0.10`, `STAGE2_SELF_KD=0.0` (`aux_only_fast`).
 - `STAGE2_ACT_CKPT_POLICY=knapsack` (default for Legs 2–8; `act_ckpt_frac=0.70` at `seq=2048` on Legs 1–4).
 - `--gqa-log-scaling-alpha 0.0` (disabled after Kaggle regression).
-- `STAGE2_LEG5_PROMOTIONS=1`: Legs 5–8 append `--pc-cbxhc --relph-symploop --allow-optin-graft` (gated `pass_idx < 2`, zero-shock mid-run Adam opt-in graft).
+- `STAGE2_LEG5_PROMOTIONS=1`: Legs 5–8 append `--pc-cbxhc --allow-optin-graft` (`pass_idx < 2` gate, zero-shock mid-run Adam opt-in graft). `--relph-symploop` held pending 5-arm isolation.
+- End-to-end GB10 queue (`13` jobs in `queue.json`): `Leg 2..8 → Leg 4/Final Eval → Stage-3A OPD → Stage-3B AZR-5K Gen → Stage-3B RLVR (k3, beta=0.05) → Stage-4 Spec Bench`.
 - Legs 7–8 switch to `stage2_v4_hq_anneal` / `stage2_v3_anneal` + `--rho1-keep-frac 0.65`.
 - Systemd services: `aurelius-dispatcher.service` (chains Legs 2–8), `aurelius-offload-feeder.timer` (5-min cloud offload loop).
 

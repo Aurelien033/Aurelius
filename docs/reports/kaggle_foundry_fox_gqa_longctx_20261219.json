@@ -1,0 +1,23 @@
+{
+  "experiment": "foundry_fox_gqa_longctx",
+  "arms": [
+    {
+      "name": "baseline_gqa",
+      "steps_done": 116,
+      "elapsed_s": 362.51,
+      "tok_per_s": 1310.7,
+      "val_loss_512_p2": 5.004,
+      "val_loss_1024_p2": 4.8245,
+      "val_loss_2048_p2": 4.8279
+    },
+    {
+      "name": "fox_gqa_gentle",
+      "steps_done": 116,
+      "elapsed_s": 361.37,
+      "tok_per_s": 1314.8,
+      "val_loss_512_p2": 5.0218,
+      "val_loss_1024_p2": 4.8623,
+      "val_loss_2048_p2": 4.8667
+    }
+  ]
+}

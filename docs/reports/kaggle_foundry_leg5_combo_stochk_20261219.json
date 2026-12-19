@@ -1,0 +1,44 @@
+{
+  "experiment": "foundry_leg5_combo_stochk",
+  "arms": [
+    {
+      "name": "base_k1_to_k2",
+      "steps_done": 99,
+      "elapsed_s": 301.96,
+      "tok_per_s": 1342.9,
+      "peak_gib": 4.0258,
+      "val_loss_p1": 5.5179,
+      "val_loss_p2": 5.5061,
+      "val_loss_p3": 5.5202,
+      "val_loss_p4": 5.544,
+      "val_loss_p5": 5.5702,
+      "val_loss_p6": 5.5964
+    },
+    {
+      "name": "leg5_pccbxhc_relph",
+      "steps_done": 100,
+      "elapsed_s": 303.67,
+      "tok_per_s": 1348.8,
+      "peak_gib": 4.0767,
+      "val_loss_p1": 5.5007,
+      "val_loss_p2": 5.5082,
+      "val_loss_p3": 5.5359,
+      "val_loss_p4": 5.5676,
+      "val_loss_p5": 5.5992,
+      "val_loss_p6": 5.6292
+    },
+    {
+      "name": "leg5_plus_stochk123",
+      "steps_done": 99,
+      "elapsed_s": 303.29,
+      "tok_per_s": 1337.0,
+      "peak_gib": 4.8476,
+      "val_loss_p1": 5.5118,
+      "val_loss_p2": 5.5063,
+      "val_loss_p3": 5.5189,
+      "val_loss_p4": 5.5372,
+      "val_loss_p5": 5.5569,
+      "val_loss_p6": 5.5773
+    }
+  ]
+}

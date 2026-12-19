@@ -159,7 +159,7 @@ if [ -n "${STAGE2_ACT_CKPT_FRAC:-}" ]; then
 fi
 STAGE2_LEG5_PROMOTIONS="${STAGE2_LEG5_PROMOTIONS:-1}"
 if [ "$LEG_NUM" -ge 5 ] && [ "$STAGE2_LEG5_PROMOTIONS" = "1" ]; then
-  CURRICULUM_FLAGS="$CURRICULUM_FLAGS --pc-cbxhc --relph-symploop --allow-optin-graft"
+  CURRICULUM_FLAGS="$CURRICULUM_FLAGS --pc-cbxhc --allow-optin-graft"
 fi
 
 echo "[stage2-leg${LEG_NUM}] Target=${TARGET_STEPS}/${TOTAL_STEPS} curriculum=${STAGE2_CURRICULUM} flags: $FLAGS $CURRICULUM_FLAGS $RESUME_OR_INIT"

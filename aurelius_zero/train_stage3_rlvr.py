@@ -275,7 +275,7 @@ def main() -> None:
     ap.add_argument("--max-new-tokens", type=int, default=24)
     ap.add_argument("--steps", type=int, default=20)
     ap.add_argument("--lr", type=float, default=3e-3)
-    ap.add_argument("--kl-beta", type=float, default=0.02)
+    ap.add_argument("--kl-beta", type=float, default=0.05)
     ap.add_argument("--temperature", type=float, default=0.8)
     args = ap.parse_args()
     if args.smoke:

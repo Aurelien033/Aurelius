@@ -128,6 +128,16 @@
       "id": "kaggle_foundry_fox_gqa_longctx_20261219",
       "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_fox_gqa_longctx_pilot.py",
       "slug": "aurelius-foundry-fox-gqa-longctx-20261219"
+    },
+    {
+      "id": "kaggle_foundry_chained_leg5_suite_20261219",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_chained_leg5_suite_20261219.py",
+      "slug": "aurelius-foundry-chained-leg5-suite-20261219"
+    },
+    {
+      "id": "kaggle_foundry_chained_stage3_suite_20261219",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_chained_stage3_suite_20261219.py",
+      "slug": "aurelius-foundry-chained-stage3-suite-20261219"
     }
   ],
   "colab_tpu": [

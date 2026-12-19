@@ -57,7 +57,7 @@ Reproducible CPU proof suites: `verify_frontier_inventions_20261218.py` ([`front
 | Mechanism | Core Equation / Principle | Status |
 |---|---|---|
 | **`Spinor-GDN`** | Bilateral $\mathrm{SO}(2)$ gauge-transformed delta-rule (`5.33e-15` FP64 gauge error, `0.0` zero-shock, exact $S_3$ relations) | **`STATE-TRACKING WIN`** (`s3_word_acc = 0.3607 vs 0.2076` std / `0.1965` key-only; LM `p2 = 5.5301 vs 5.5004`, held opt-in) |
-| **`RelPH-SympLoop`** | Relativistic momentum + Cauchy-midpoint overshoot brake $\eta_{\text{brake}} = \frac{0.5\eta}{1+\gamma}$ (`align=+0.9375`, cures period-2 limit cycle) | **`PROMOTED LEG 5`** (`--relph-symploop`, beats baseline `p1..p6`, `-0.0168` at `p6`) |
+| **`RelPH-SympLoop`** | Relativistic momentum + Cauchy-midpoint overshoot brake $\eta_{\text{brake}} = \frac{0.5\eta}{1+\gamma}$ (`align=+0.9375`, cures period-2 limit cycle) | **`HELD PENDING ISOLATION`** (combo with `pc_cbxhc` at fixed `k=2` regressed `p3..p6`; 5-arm isolation running) |
 | **`DualOT-MoE`** | Entropic OT log-ratio dual router balancing (replaces bang-bang `sign`) | `FALSIFIED / HELD` (`router_p0_tv = 0.7183 vs 0.2861`, regressed `p1..p6`) |
 | **`Adaptive-RegPolar-Muon`** | Load-adaptive Tikhonov damping on low-load 3D MoE experts | `FALSIFIED / HELD` (regressed `p1..p6`, `-6.2%` speed) |
 | **`TwoTier-Q4-CS-Engram`** | Two-tier Q4 compressed-sensing Engram (`+11.99 dB` Zipf / `+11.90 dB` tail vs `0 dB` naive H-split) | `CPU-VERIFIED` (Stage-3+ memory upgrade) |
@@ -70,7 +70,7 @@ Reproducible CPU proof suites: `verify_frontier_inventions_20261218.py` ([`front
 | **`Gated-PC-CBxHC`** | DeepSeek mHC + pass-conditioned Cayley rotation (`pass_idx < 2`) | `graft_loss_diff=0.0`, beats baseline `p1..p4` (`-0.0224` at `p2`) | **`PROMOTED LEG 5`** |
 | **Knapsack-DP Checkpointing** | Exact 0/1 DP using measured GB10 GDN/GQA cost/mem | `+729.7 ms/mb` (`+0.86%`) at `seq=4096` | **`DEPLOYED LEGS 2–8`** |
 | **`Schulman-k3` KL** | Thinking Machines non-negative KL estimator | Cures linear-KL negative hacking (`-0.80` to `-6.01` → `>= 0.0`) | **`FIXED IN STAGE-3`** |
-| **`FoX-GQA`** | Songlin Yang Forgetting Transformer inside `_fla_forgetting_attn` | `2.88×` needle mass at `T=256` CPU; Kaggle short-ctx regressed `p1..p4` (won `1024_p2` `5.161 vs 5.167`) | `HELD` (needs long-ctx test) |
+| **`FoX-GQA`** | Songlin Yang Forgetting Transformer inside `_fla_forgetting_attn` | `2.88×` needle mass at `T=256` CPU; Kaggle long-ctx (`512/1024/2048`) **falsified** | **`FALSIFIED / OFF`** |
 | **`CTM-Sync-Readout`** | Sakana factored temporal mean/var readout (`16,384×` less VRAM) | Matched `aux_ce=0.10` rerun **falsified** (`baseline_aux01` beat it on `p1..p4` + `1024_p2`) | **`FALSIFIED / OFF`** |
 | **`HT-GS-CISPO` / `NVFP4`** | Qwen GSPO + MiniMax CISPO / NVIDIA Blackwell `sm_121` | `57.7×` / `95.1×` MSE cut CPU; floored `w_is>=0.8` drifted without `pi_old` on Kaggle; raw `NVFP4 = 2.35×` (`150.2 TF/s`) | `HELD` (inference NVFP4 path open) |
 
