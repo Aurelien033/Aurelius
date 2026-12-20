@@ -1,0 +1,82 @@
+{
+  "date": "2026-12-19",
+  "gdhc_common_mode_proof": {
+    "pass": true,
+    "ds_max_marginal_err": 0.0,
+    "mhc_undamped": {
+      "final_common_mode_norm": 9.534,
+      "final_total_norm": 9.6051,
+      "cm_growth_ratio_32_vs_1": 30.259
+    },
+    "gdhc_decay_only": {
+      "final_common_mode_norm": 3.3985,
+      "final_total_norm": 3.4289,
+      "cm_growth_ratio_32_vs_1": 11.357
+    },
+    "gdhc_erase_only": {
+      "final_common_mode_norm": 1.7163,
+      "final_total_norm": 1.8177,
+      "cm_growth_ratio_32_vs_1": 5.871
+    },
+    "gdhc_decay_plus_erasure": {
+      "final_common_mode_norm": 1.2599,
+      "final_total_norm": 1.2743,
+      "cm_growth_ratio_32_vs_1": 5.065
+    },
+    "cm_reduction_factor": 7.57
+  },
+  "readam_bounded_coord_proof": {
+    "pass": true,
+    "aurelius_betas": {
+      "beta1": 0.75,
+      "beta2": 0.999
+    },
+    "cauchy_u_bound_theoretical": 11.96,
+    "observed_max_abs_u": 2.7348,
+    "raw_mv_int8_snr_db": -107.28,
+    "readam_u_int8_snr_db": 39.71,
+    "snr_gain_db": 146.99,
+    "raw_mv_int8_cos": 0.634532,
+    "readam_u_int8_cos": 0.999947,
+    "sqrt_v_int8_snr_db": 37.85
+  },
+  "peargo_tar_proof": {
+    "pass": true,
+    "allowance_tokens": 1000,
+    "scale_s": 8000,
+    "curve": [
+      {
+        "tokens": 250,
+        "tar_reward": 1.0,
+        "linear_reward": 0.9844
+      },
+      {
+        "tokens": 1000,
+        "tar_reward": 1.0,
+        "linear_reward": 0.9375
+      },
+      {
+        "tokens": 2000,
+        "tar_reward": 0.8889,
+        "linear_reward": 0.875
+      },
+      {
+        "tokens": 4000,
+        "tar_reward": 0.7273,
+        "linear_reward": 0.75
+      },
+      {
+        "tokens": 8000,
+        "tar_reward": 0.5333,
+        "linear_reward": 0.5
+      },
+      {
+        "tokens": 16000,
+        "tar_reward": 0.3478,
+        "linear_reward": 0.0
+      }
+    ],
+    "key_property": "Zero penalty inside allowance [0, A]; non-vanishing hyperbolic tail prevents reward collapse on hard traces."
+  },
+  "ALL_48H_PROOFS_PASS": true
+}

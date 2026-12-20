@@ -1,0 +1,42 @@
+{
+  "experiment": "colab_tpu_muon_ns_steps_sweep",
+  "suite": "muon_ns_steps_sweep",
+  "arms": [
+    {
+      "name": "ns_3",
+      "steps_done": 10613,
+      "elapsed_s": 540.01,
+      "val_loss_p1": 4.8974,
+      "val_loss_p2": 4.6899,
+      "val_loss_p3": 4.6692,
+      "val_loss_p4": 4.7367
+    },
+    {
+      "name": "ns_4",
+      "steps_done": 10412,
+      "elapsed_s": 540.01,
+      "val_loss_p1": 5.1192,
+      "val_loss_p2": 4.9505,
+      "val_loss_p3": 4.9564,
+      "val_loss_p4": 5.0413
+    },
+    {
+      "name": "ns_5",
+      "steps_done": 10163,
+      "elapsed_s": 540.02,
+      "val_loss_p1": 5.1721,
+      "val_loss_p2": 4.9818,
+      "val_loss_p3": 4.9672,
+      "val_loss_p4": 5.0419
+    },
+    {
+      "name": "polar_express_5",
+      "steps_done": 10150,
+      "elapsed_s": 540.36,
+      "val_loss_p1": NaN,
+      "val_loss_p2": NaN,
+      "val_loss_p3": NaN,
+      "val_loss_p4": NaN
+    }
+  ]
+}

@@ -1,0 +1,108 @@
+{
+  "ckpt": "/home/aurelien033/aurelius_zero/runs/stage2_v2_10b_loop2_xhc/ckpt_step_002500/model.safetensors",
+  "val_source": "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_stable/val_0000.bin",
+  "load_report_summary": {
+    "total_ckpt_keys": 794,
+    "loaded_keys": 794,
+    "unexpected_keys_count": 0,
+    "n_experts": 28,
+    "parent_experts": 23
+  },
+  "axis1_local_copy_recall": {
+    "d8": {
+      "acc_p1": 0.0,
+      "target_prob_p1": 0.000127
+    },
+    "d32": {
+      "acc_p1": 0.5,
+      "target_prob_p1": 0.043974
+    },
+    "d64": {
+      "acc_p1": 0.0,
+      "target_prob_p1": 0.006364
+    },
+    "d128": {
+      "acc_p1": 0.25,
+      "target_prob_p1": 0.043744
+    },
+    "d256": {
+      "acc_p1": 0.0,
+      "target_prob_p1": 0.011648
+    }
+  },
+  "axis1_val_slice_loss": {
+    "val_loss_p1": 3.638,
+    "val_loss_p2": 3.6899,
+    "val_loss_p3": 3.9511
+  },
+  "axis2_expert_coactivation": {
+    "n_router_outputs": 23,
+    "n_experts_total": 28,
+    "mean_unique_experts_per_8tok": 1.569,
+    "consecutive_same_expert_rate": 0.8492,
+    "mean_norm_routing_entropy": 0.1037,
+    "single_expert_bf16_mb": 12.58,
+    "implied_b8_vs_b1_weight_bytes_ratio": 1.012
+  },
+  "axis3_xhc_common_mode": {
+    "n_steps": 20,
+    "stream_norms_first": [
+      1.4773,
+      0.0,
+      0.0,
+      0.0
+    ],
+    "stream_norms_mid": [
+      3791.3398,
+      1281.6603,
+      1385.5483,
+      1400.7916
+    ],
+    "stream_norms_last": [
+      13570.7227,
+      2527.4238,
+      2851.4131,
+      2909.5881
+    ],
+    "common_mode_first": 0.3693,
+    "common_mode_max": 4447.3003,
+    "common_mode_last": 4447.3003,
+    "common_mode_growth_ratio": 12042.514,
+    "common_mode_curve": [
+      0.3693,
+      212.1433,
+      216.577,
+      216.578,
+      228.2131,
+      252.5496,
+      284.6902,
+      315.2925,
+      336.8046,
+      387.4098,
+      452.7767,
+      560.1848,
+      622.4152,
+      976.5728,
+      1189.8411,
+      1377.6741,
+      1663.1475,
+      2313.9231,
+      3208.7969,
+      4447.3003
+    ]
+  },
+  "axis4_opd_and_spec_draft": {
+    "agree_p1_p2": 0.8359,
+    "agree_p1_p3": 0.7109,
+    "agree_p2_p3": 0.8516,
+    "mean_tok_kl_p3_p1": 0.50427,
+    "buggy_batchmean_kl": 64.54684,
+    "batchmean_inflation_factor": 128.0,
+    "p3_topk_mass": {
+      "top_16_mass": 0.7088,
+      "top_64_mass": 0.7948,
+      "top_256_mass": 0.8636
+    }
+  },
+  "elapsed_s": 140.85
+}

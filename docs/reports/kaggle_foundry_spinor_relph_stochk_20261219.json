@@ -1,0 +1,69 @@
+{
+  "experiment": "foundry_spinor_relph_stochk",
+  "stage_a_relph_stochk_synergy": [
+    {
+      "name": "relph_only",
+      "steps_done": 79,
+      "elapsed_s": 242.33,
+      "tok_per_s": 1335.3,
+      "peak_gib": 4.0831,
+      "val_loss_p1": 5.7795,
+      "val_loss_p2": 5.7721,
+      "val_loss_p3": 5.7868,
+      "val_loss_p4": 5.8061,
+      "val_loss_p5": 5.8263,
+      "val_loss_p6": 5.8464
+    },
+    {
+      "name": "stochk123_only",
+      "steps_done": 79,
+      "elapsed_s": 241.98,
+      "tok_per_s": 1337.2,
+      "peak_gib": 4.7667,
+      "val_loss_p1": 5.7565,
+      "val_loss_p2": 5.7553,
+      "val_loss_p3": 5.7672,
+      "val_loss_p4": 5.7819,
+      "val_loss_p5": 5.7967,
+      "val_loss_p6": 5.811
+    },
+    {
+      "name": "relph_plus_stochk123",
+      "steps_done": 79,
+      "elapsed_s": 241.98,
+      "tok_per_s": 1337.2,
+      "peak_gib": 4.8558,
+      "val_loss_p1": 5.7475,
+      "val_loss_p2": 5.7547,
+      "val_loss_p3": 5.7685,
+      "val_loss_p4": 5.7854,
+      "val_loss_p5": 5.8019,
+      "val_loss_p6": 5.8177
+    }
+  ],
+  "stage_b_spinor_stage2_graft": [
+    {
+      "name": "base_continue",
+      "steps_done": 63,
+      "elapsed_s": 240.06,
+      "tok_per_s": 1074.9,
+      "graft_loss_diff": 0.0,
+      "val_loss_p1": 5.4672,
+      "val_loss_p2": 5.4791,
+      "val_loss_p3": 5.5077,
+      "val_loss_p4": 5.5354
+    },
+    {
+      "name": "spinor_gdn_native_graft",
+      "steps_done": 62,
+      "elapsed_s": 242.85,
+      "tok_per_s": 1045.7,
+      "graft_loss_diff": 0.0,
+      "val_loss_p1": 5.4623,
+      "val_loss_p2": 5.4707,
+      "val_loss_p3": 5.4955,
+      "val_loss_p4": 5.5192
+    }
+  ],
+  "base_p2_loss": 6.2146
+}

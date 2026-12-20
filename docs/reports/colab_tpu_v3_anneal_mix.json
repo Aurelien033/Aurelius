@@ -1,0 +1,45 @@
+{
+  "experiment": "colab_tpu_v3_anneal_mix",
+  "suite": "v3_anneal_mix",
+  "arms": [
+    {
+      "name": "stable_only",
+      "steps_done": 10300,
+      "elapsed_s": 540.46,
+      "stable_val_loss_p1": 5.0617,
+      "stable_val_loss_p2": 4.9499,
+      "stable_val_loss_p3": 5.0165,
+      "stable_val_loss_p4": 5.1626,
+      "anneal_val_loss_p1": 4.8186,
+      "anneal_val_loss_p2": 4.712,
+      "anneal_val_loss_p3": 4.7866,
+      "anneal_val_loss_p4": 4.9503
+    },
+    {
+      "name": "anneal_only",
+      "steps_done": 10350,
+      "elapsed_s": 540.23,
+      "stable_val_loss_p1": 5.0329,
+      "stable_val_loss_p2": 4.9067,
+      "stable_val_loss_p3": 4.9465,
+      "stable_val_loss_p4": 5.0477,
+      "anneal_val_loss_p1": 4.7496,
+      "anneal_val_loss_p2": 4.633,
+      "anneal_val_loss_p3": 4.6686,
+      "anneal_val_loss_p4": 4.7663
+    },
+    {
+      "name": "mix_50_50",
+      "steps_done": 10371,
+      "elapsed_s": 540.0,
+      "stable_val_loss_p1": 5.4533,
+      "stable_val_loss_p2": 5.3536,
+      "stable_val_loss_p3": 5.4027,
+      "stable_val_loss_p4": 5.5478,
+      "anneal_val_loss_p1": 5.2594,
+      "anneal_val_loss_p2": 5.1415,
+      "anneal_val_loss_p3": 5.197,
+      "anneal_val_loss_p4": 5.328
+    }
+  ]
+}
