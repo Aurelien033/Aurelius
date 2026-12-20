@@ -1,0 +1,58 @@
+{
+  "experiment": "foundry_zamba_opd_20261220",
+  "stage_a_zamba_opd": [
+    {
+      "name": "shared_r16_fullkl",
+      "steps_done": 169,
+      "val_loss_p1": 6.3027,
+      "val_loss_p2": 6.2844,
+      "val_loss_p3": 6.2909,
+      "val_loss_p4": 6.3003,
+      "agree_p1_p3": 0.8882
+    },
+    {
+      "name": "shared_r16_dtopk64",
+      "steps_done": 168,
+      "val_loss_p1": 6.3014,
+      "val_loss_p2": 6.2863,
+      "val_loss_p3": 6.2932,
+      "val_loss_p4": 6.3028,
+      "agree_p1_p3": 0.874
+    },
+    {
+      "name": "zamba_r8x2_dtopk64",
+      "steps_done": 168,
+      "val_loss_p1": 6.3047,
+      "val_loss_p2": 6.2902,
+      "val_loss_p3": 6.2936,
+      "val_loss_p4": 6.3008,
+      "agree_p1_p3": 0.8789
+    },
+    {
+      "name": "zamba_r8x2_dtopk64_rev",
+      "steps_done": 168,
+      "val_loss_p1": 6.3012,
+      "val_loss_p2": 6.2876,
+      "val_loss_p3": 6.2915,
+      "val_loss_p4": 6.2995,
+      "agree_p1_p3": 0.8838
+    }
+  ],
+  "base_sd_steps": 40,
+  "stage_b_gspo_cispo": [
+    {
+      "name": "grpo_k3_020",
+      "steps_done": 398,
+      "mean_reward": 0.044,
+      "kl_final": 0.0,
+      "val_loss_p2": 12.3741
+    },
+    {
+      "name": "gspo_cispo_tar_k3_020",
+      "steps_done": 399,
+      "mean_reward": 0.0441,
+      "kl_final": 0.0,
+      "val_loss_p2": 12.8377
+    }
+  ]
+}

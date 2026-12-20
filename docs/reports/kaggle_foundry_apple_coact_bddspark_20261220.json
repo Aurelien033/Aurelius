@@ -1,0 +1,29 @@
+{
+  "experiment": "foundry_apple_coact_bddspark_20261220",
+  "stage_a_apple_coactivation": [
+    {
+      "name": "base_moe",
+      "steps_done": 47,
+      "val_loss_p2": 5.8681,
+      "unique_experts_per_8tok": 4.273
+    },
+    {
+      "name": "coact_002",
+      "steps_done": 48,
+      "val_loss_p2": 5.775,
+      "unique_experts_per_8tok": 4.746
+    },
+    {
+      "name": "coact_005",
+      "steps_done": 48,
+      "val_loss_p2": 5.7738,
+      "unique_experts_per_8tok": 5.055
+    }
+  ],
+  "stage_b_bd_dspark": {
+    "steps_done": 13181,
+    "step1_tok_acc": 0.1328,
+    "step2_tok_acc": 0.1367,
+    "mean_prefix_accepted_of_8": 0.188
+  }
+}

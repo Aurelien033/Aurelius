@@ -1,0 +1,64 @@
+{
+  "experiment": "foundry_liquid_swa_spinor_20261220",
+  "stage_a_liquid_swa": [
+    {
+      "name": "gdn_base",
+      "steps_done": 48,
+      "val_loss_p1": 5.8053,
+      "val_loss_p2": 5.7754,
+      "val_loss_p3": 5.7791,
+      "val_loss_p4": 5.7909,
+      "recall_d16": 0.0,
+      "recall_d64": 0.0,
+      "recall_d128": 0.0
+    },
+    {
+      "name": "gdn_conv",
+      "steps_done": 48,
+      "val_loss_p1": 5.853,
+      "val_loss_p2": 5.8317,
+      "val_loss_p3": 5.8405,
+      "val_loss_p4": 5.8532,
+      "recall_d16": 0.0,
+      "recall_d64": 0.0,
+      "recall_d128": 0.0
+    },
+    {
+      "name": "gdn_conv_plus_swa256",
+      "steps_done": 47,
+      "val_loss_p1": 5.8735,
+      "val_loss_p2": 5.8461,
+      "val_loss_p3": 5.8517,
+      "val_loss_p4": 5.8618,
+      "recall_d16": 0.0,
+      "recall_d64": 0.0,
+      "recall_d128": 0.0
+    }
+  ],
+  "stage_b_relph_spinor_gdhc": [
+    {
+      "name": "relph_only",
+      "steps_done": 49,
+      "val_loss_p1": 5.7211,
+      "val_loss_p2": 5.6987,
+      "val_loss_p3": 5.7001,
+      "val_loss_p4": 5.7072
+    },
+    {
+      "name": "relph_plus_spinor",
+      "steps_done": 48,
+      "val_loss_p1": 5.8025,
+      "val_loss_p2": 5.7765,
+      "val_loss_p3": 5.7792,
+      "val_loss_p4": 5.7869
+    },
+    {
+      "name": "relph_plus_spinor_plus_gdhc",
+      "steps_done": 47,
+      "val_loss_p1": 5.9169,
+      "val_loss_p2": 5.8934,
+      "val_loss_p3": 5.9023,
+      "val_loss_p4": 5.919
+    }
+  ]
+}
