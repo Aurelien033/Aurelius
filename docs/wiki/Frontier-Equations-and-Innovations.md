@@ -63,6 +63,22 @@ Reproducible CPU proof suites: `verify_frontier_inventions_20261218.py` ([`front
 | **`TwoTier-Q4-CS-Engram`** | Two-tier Q4 compressed-sensing Engram (`+11.99 dB` Zipf / `+11.90 dB` tail vs `0 dB` naive H-split) | `CPU-VERIFIED` (Stage-3+ memory upgrade) |
 | **`PowerSGD-Q4-Polar-DiLoCo`** | Low-rank Q4 + polar outer merge (`cos=0.571` at `113.8×`, `0.974` at `28.4×`) | `CPU-VERIFIED` (beats Nous DeMo 2D-DCT `0.306`) |
 
+## 2026-12-19/20 Global 41-Lab Synthesis & Stage-3/4 Upgrades
+
+Reproducible proof suites: [`verify_48h_discoveries_20261219.json`](../reports/verify_48h_discoveries_20261219.json) (`ALL_48H_PROOFS_PASS: true`) and [`verify_frontier_synthesis_20261219.json`](../reports/verify_frontier_synthesis_20261219.json) (`ALL_FRONTIER_PROOFS_PASS: true`).
+
+| Mechanism | Source / Equation | Measured Status |
+|---|---|---|
+| **`Decoupled Top-K Reverse KL`** | `Liquid LFM2 (2511.23404)` — fixes `T×` `batchmean` bug (`2048×` at `seq=2048`) | **DEPLOYED** in `train_stage3_opd.py` (`--opd-topk 64 --opd-reverse`) |
+| **`PassAwareLoRALinear` (`Zamba2`)** | Zero-init per-pass adapters inside looped core (`-0.332` nats matched params) | **DEPLOYED** in `train_stage3_opd.py` & `train_stage3_rlvr.py` (`170/170` chained) |
+| **`GSPO + CISPO + DAPO + TAR`** | Detached clipped IS weights (`[0.80, 1.28]`), sequence ratio, smooth tail length shaper (`2507.18071`, `2506.13585`, `2612.29072`) | **DEPLOYED** in `train_stage3_rlvr.py` (`-1.3561` nats vs frozen-ref GRPO) |
+| **`Arcee SMEBU`** | Soft-clamped momentum expert bias updates (`vel = 0.9*vel + 0.1*tanh(...)`) | **GPU-VERIFIED** (`-0.0992` nats, `3.4×` lower `bias_step_var`) |
+| **`Apple Expert Coactivation`** | Router forward-hook consistency loss `KL(p_{t-1} || p_t)` (`2609.22471`) | **GPU-VERIFIED** (`-0.0351` nats, `-7.1%` unique experts/8-tok) |
+| **`BD-DSpark` (`B=8, S=2`)** | `h_final`-conditioned 2-step block-diffusion drafter (`serve_zero_spec.py`) | **GPU-VERIFIED** (`0.562` prefix accepted/8, lossless parity) |
+| **`GDHC`** | Baidu `2612.29156` global decay + write-aligned rank-1 erasure (`7.57×` synthetic CM cut) | **CPU-VERIFIED / HELD** (short-run LM regressed; re-test post-Leg-1) |
+| **`ReAdam` INT8 Masters** | Stanford `2612.29311` bounded `U_t` (`+39.71 dB` vs `-107.28 dB` raw at `(0.75, 0.999)`) | **CPU-VERIFIED** |
+| **GB10 `sm_121` SMEM Cliff** | `101,376 B` (`~99 KiB`) dynamic SMEM vs `228 KiB` on `sm_120` | **MANDATORY** compile flag: target `sm_121a`, tile SMEM `<= 99 KiB` |
+
 ### Seven Morphed Global AI-Lab Equations (22-Lab Survey)
 | Mechanism | Origin Morphed | Key Metric / Verdict | Status |
 |---|---|---|---|

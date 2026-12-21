@@ -68,6 +68,25 @@ Aurelius publishes both confirmed wins and falsifications/nulls.
 - **`fox_gqa` short-context regression** (`kaggle_foundry_fox_gqa_ctm_sync_20261218.json`): Regressed `p1..p4` (`p2: 5.6123 vs 5.5940`) despite slight `1024_p2` edge (`5.1610 vs 5.1670`). **Held** pending dedicated long-context ablation.
 - **`ctm_sync_readout` matched falsification** (`kaggle_foundry_ctm_sync_matched_20261218.json`, `20/20` Kaggle jobs complete): Once `aux_ce=0.10` was matched on both arms, `baseline_aux01` beat `ctm_sync_matched_aux01` on every pass and `1024_p2` (`p1: 5.3961 vs 5.4056`, `p2: 5.4231 vs 5.4377`, `p3: 5.4704 vs 5.4978`, `p4: 5.5209 vs 5.5627`, `1024_p2: 5.0086 vs 5.0140`). Confirms the earlier `fox_gqa_ctm_sync` win was an `aux_ce`-omission confounder. Kept **OFF**.
 
+## 2026-12-19/20 Frontier Synthesis, Forensics & Clean GPU Tournament
+
+### Confirmed Wins
+- **`Arcee SMEBU` (`smebu_2e4`)** (`kaggle_foundry_smebu_gspo_clean_20261220.json` & `colab_t4_smebu_gspo_clean_20261220.json`): Beat DeepSeek sign bias (`sign_2e4`) across all 4 passes (**`p2: 6.5522 vs 6.6514`, `-0.0992` nats**; vs `no_bias 6.6422`, `-0.0900` nats) with **`3.4×` lower `bias_step_var`** (`8.686e-9 vs 2.9667e-8`). Top post-Leg-1 MoE router upgrade candidate.
+- **Frozen-Ref `GSPO + CISPO + DAPO Clip-Higher + TAR`** (`kaggle_foundry_smebu_gspo_clean_20261220.json`): Beat frozen-ref `GRPO` with **`val_loss_p2 = 8.8496 vs 10.2057` (`-1.3561` nats)**, **`+7.4%` mean reward** (`0.0550 vs 0.0512`), and lower KL drift (`1.7136 vs 2.0365`).
+- **`Zamba2` Per-Pass LoRA + Decoupled Top-64 Reverse KL** (`kaggle_foundry_zamba_opd_20261220.json`): `zamba_r8x2_dtopk64_rev` won `val_loss_p1` (`6.3012`) and `val_loss_p4` (`6.2995`) with `88.38%` `p1/p3` agreement. **`--opd-reverse` promoted to Stage-3A**.
+- **Forward-Hook Apple Expert Coactivation (`hook_coact_001`)** (`kaggle_foundry_bddspark_hfinal_coact_20261220.json`): Lowered `val_loss_p2` by **`-0.0351` nats** (`6.2632 vs 6.2983`) AND reduced `unique_experts_per_8tok` **`4.168 → 3.871` (`-7.1%`)**.
+- **`h_final`-Conditioned `BD-DSpark` (`B=8, S=2`)** (`kaggle_foundry_bddspark_hfinal_coact_20261220.json`): **`mean_prefix_accepted_of_8 = 0.562`** (`3.0×` raw-emb `0.188`), `step2_target_greedy_agree = 0.1172`, `lossless_greedy_parity = true`.
+- **`Spinor-GDN` Native Stage-2 Graft** (`kaggle_foundry_spinor_relph_stochk_20261219.json`): Exact `graft_loss_diff = 0.0`; beat `base_continue` on all 4 passes (`p4: 5.5192 vs 5.5354`, `-0.0162` nats).
+- **Colab `V5E1` `v3_anneal_mix`** (`colab_tpu_v3_anneal_mix.json`): `anneal_only` beat `stable_only` and `mix_50_50` on every pass (`anneal p2: 4.6330 vs 4.7120 vs 5.1415`), confirming pure-anneal switch at Legs 7–8.
+- **Colab `V5E1` `muon_ns_steps_sweep`** (`colab_tpu_muon_ns_steps_sweep.json`): `ns_3` swept `ns_4` and `ns_5` (`p2: 4.6899 vs 4.9505 vs 4.9818`).
+
+### Falsifications, Regressions & Honest Nulls
+- **`GDHC` short-run regression** (`kaggle_foundry_gdhc_smebu_20261220.json`): Cut `cm_growth_ratio` (`199.998 → 162.187`), but worsened 48-step `val_loss_p2` (`6.3800 → 6.5073`) and added `+0.77 GiB` VRAM. Hold for long-horizon post-Leg-1 ablation only.
+- **From-scratch `Spinor-GDN` / `GDHC` stacking** (`kaggle_foundry_liquid_swa_spinor_20261220.json`): `relph_only` (`5.6987`) beat `relph_plus_spinor` (`5.7765`) and `relph_plus_spinor_plus_gdhc` (`5.8934`) at 48 steps. Keep `Spinor-GDN` as a post-warmup graft only.
+- **Uncapped BF16 `polar_express_5` on TPU** (`colab_tpu_muon_ns_steps_sweep.json`): Hit `NaN` without `--muon-sr` and manifold cap (`12.0`).
+- **Raw-emb `BD-DSpark` (`kaggle_foundry_apple_coact_bddspark_20261220.json`)**: Only `0.188` prefix accepted (`3.0×` worse than `h_final`-conditioned).
+- **Earlier 2026-12-20 script bugs (re-run & replaced)**: First `stage_b_smebu` skipped bias updates (wrong `_last_counts` field); first `stage_b_gspo_cispo` recomputed `ref_lp` from live model (`kl=0.0`). Both replaced cleanly in `smebu_gspo_clean_20261220`.
+
 ## 2026-12-19 Kaggle Foundry Pilots & End-to-End Chaining
 - **`leg5_combo_stochk`** (`kaggle_foundry_leg5_combo_stochk_20261219.json`):
   - **`leg5_plus_stochk123`** beat both `base_k1_to_k2` and `leg5_pccbxhc_relph` across `p3..p6` (`p3: 5.5189 vs 5.5202`, `p4: 5.5372 vs 5.5440`, `p5: 5.5569 vs 5.5702`, `p6: 5.5773 vs 5.5964`), at `+20.4%` VRAM (`4.8476 vs 4.0258 GiB`).

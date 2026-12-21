@@ -1,0 +1,34 @@
+{
+  "experiment": "foundry_bddspark_hfinal_coact_20261220",
+  "stage_a_hook_coactivation": [
+    {
+      "name": "base_moe",
+      "steps_done": 46,
+      "val_loss_p2": 7.6328,
+      "unique_experts_per_8tok": 3.984,
+      "routing_entropy": 0.5994
+    },
+    {
+      "name": "hook_coact_001",
+      "steps_done": 47,
+      "val_loss_p2": 7.6278,
+      "unique_experts_per_8tok": 3.629,
+      "routing_entropy": 0.539
+    },
+    {
+      "name": "hook_coact_003",
+      "steps_done": 47,
+      "val_loss_p2": 7.6339,
+      "unique_experts_per_8tok": 3.359,
+      "routing_entropy": 0.4797
+    }
+  ],
+  "stage_b_hfinal_bd_dspark": {
+    "steps_done": 1283,
+    "step1_gt_acc": 0.0117,
+    "step2_gt_acc": 0.0195,
+    "step2_target_greedy_agree": 0.0508,
+    "mean_prefix_accepted_of_8": 0.156,
+    "lossless_greedy_parity": true
+  }
+}

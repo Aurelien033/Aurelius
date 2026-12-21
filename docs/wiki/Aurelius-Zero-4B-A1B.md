@@ -30,14 +30,21 @@ From-scratch pretraining campaign for a **4B-class looped hybrid MoE** (`3.457B`
 - **Geometry**: `core_mean_cond = 38,331.02`, `core_mean_erank = 1,413.96`, `moe_mean_norm_cv = 0.3854`.
 - **Probes** (`trigram_repeat_rate = 0.0` on all 4): exact recall `ALPHA-9472-OMEGA` passed; Python binary-search loop passed.
 
-## Stage-2 Live Campaign (`4.086B`, `23 → 28` Upcycled, `2026-12-18`)
+## Stage-2 Live Campaign (`4.086B`, `23 → 28` Upcycled, `2026-12-20`)
 
-- **Model**: Upcycled checkpoint preserved at `stage1_upcycled_4b_28exp/model.safetensors` (`28` routed experts, `top-1`, `1` shared expert).
+- **Model**: Upcycled checkpoint preserved at `stage1_upcycled_4b_28exp/model.safetensors` (`28` routed experts, `23` parent routers, `top-1`, `1` shared expert).
 - **Stage-2 Leg 1 (`PID 3559626`, LIVE)**:
-  - Passed old step-824 crash point cleanly. At step **`1,989 / 15,259`** (`130.35M` Stage-2 tok / **`2.130B`** active model tok, `2,406–2,573 tok/s`, `71.79 GiB` peak).
-  - Post-warmup `val_loss` curve: step `250 = 2.2434`, step `500 = 2.3383` (`k1=2.5039, k3=2.8280`), step `750 = 2.2757`, step `1,000 = 2.2151` (`k1=2.3976, k3=2.7053`), step `1,250 = 2.2263`, step `1,500 = 2.2034` (`k1=2.3743, k3=2.7326`), step **`1,750 = 2.1716`**.
-  - Checkpoints save every `500` steps (`ckpt_step_000500`, `ckpt_step_001000`, `ckpt_step_001500` verified).
+  - Passed step **`6,307 / 15,259`** (`413.34M` Stage-2 tok / **`2.413B`** active model tok, `2,178–2,355 tok/s`, `71.79 GiB` peak).
+  - New record **`val_loss` progression**: `2.1716` (`1,750`) → `2.1552` (`2,500`) → `2.1515` (`5,250`) → `2.1437` (`6,000`, `k1=2.3253, k3=2.6313`) → **`2.1405` (`6,250`)**.
+  - Checkpoints save every `500` steps (`ckpt_step_001000..006000` verified).
   - Pre-fix Step-824 Triton `gridY` overflow (`30,286` consecutive `EOS` tokens → `N*HV = 484,592 > 65,535`) fixed permanently in `_build_doc_metadata` (consecutive-EOS collapse + `<= 2048` cap, `STEP824_CUDA_REPRO_PASS: n_docs=16`).
+- **Live `ckpt_step_002500` CPU Forensics (`ckpt2500_frontier_forensics_20261219.json`)**:
+  - **Zero-drop load**: `ckpt_config_utils.py` loads **`794 / 794`** keys (`0` unexpected, `0` dropped).
+  - **Expert coactivation (`Apple 2609.22471`)**: `1.569` unique experts/8-tok (`84.9%` consecutive same-expert rate) → **`1.012×` `B=8` vs `B=1` weight-bytes ratio** (parallel `BD-DSpark` verification is virtually free on GB10 `273 GB/s` LPDDR5X).
+  - **`xHC` common-mode norm (`Baidu GDHC`)**: `0.3693` (emb) → `212.14` (blk 1) → **`4447.30` (blk 19)** (**`20.96×`** blk 1→19, stream 0 = `13,570.72` vs streams 1–3 = `2,527–2,910`).
+  - **OPD `batchmean` bug caught**: `F.kl_div(..., reduction="batchmean")` inflated KL by **`T×`** (`128.0×` at `T=128`, **`2048×` at `seq=2048`**). Fixed in `train_stage3_opd.py` with per-token Decoupled Top-64 reverse KL (`Top-64` captures **`79.48%`** of Pass-3 mass).
+  - **Local-copy recall gap**: `d8=0.0, d32=0.50, d64=0.0, d128=0.25, d256=0.0` (early Leg 1; re-measure at Leg 4 `6B` tok).
+- **Stage-3/4 Verified Upgrades**: `train_stage3_opd.py` (`--opd-topk 64 --opd-reverse --per-pass-lora --seq-len 512 --bs 2 --grad-accum 4 --act-ckpt`), `train_stage3_rlvr.py` (`--lora-rank 16 --per-pass-lora`, `170/170` chained keys, `old_vs_cur_logp_diff = 9.5e-07`, batched `ZeroStateCache`, `GSPO+CISPO+TAR+k3 KL=0.20`), `serve_zero_spec.py` (full Stage-2/Leg-5 `ZeroStateCache` parity, `BlockDiffusionDrafter`, combined `--bench-cuda --bench-cache-cuda`).
 - **Curriculum & Throughput**: `k1_to_k2` (`--train-loop-passes 1` Legs 1–4, `2` Legs 5–8; preserves structural 2-pass checkpoint shapes) + `aux_only_fast` (`mtp=0.0, aux_ce=0.10, self_kd=0.0`) + `act_ckpt_frac=0.70` (`2.10×` speedup vs `1,191 tok/s` baseline).
 - **Knapsack Checkpointing (Legs 2–8)**: `--act-ckpt-policy knapsack` (`+729.7 ms/mb`, `+0.86%` projected at `seq_len=4096`).
 - **Leg 5–8 Promotions (`STAGE2_LEG5_PROMOTIONS=1`)**:

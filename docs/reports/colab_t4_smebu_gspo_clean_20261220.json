@@ -1,0 +1,65 @@
+{
+  "experiment": "foundry_smebu_gspo_clean_20261220",
+  "stage_a_smebu_clean": [
+    {
+      "name": "no_bias",
+      "steps_done": 38,
+      "bias_step_var": 0.0,
+      "routing_entropy": 0.6209,
+      "max_load_skew": 10.787,
+      "val_loss_p1": 7.8788,
+      "val_loss_p2": 7.8698,
+      "val_loss_p3": 7.875,
+      "val_loss_p4": 7.8815
+    },
+    {
+      "name": "sign_2e4",
+      "steps_done": 38,
+      "bias_step_var": 2.7714e-08,
+      "routing_entropy": 0.5851,
+      "max_load_skew": 12.455,
+      "val_loss_p1": 7.879,
+      "val_loss_p2": 7.8718,
+      "val_loss_p3": 7.877,
+      "val_loss_p4": 7.883
+    },
+    {
+      "name": "smebu_2e4",
+      "steps_done": 39,
+      "bias_step_var": 8.045e-09,
+      "routing_entropy": 0.6206,
+      "max_load_skew": 11.279,
+      "val_loss_p1": 7.8282,
+      "val_loss_p2": 7.8206,
+      "val_loss_p3": 7.8259,
+      "val_loss_p4": 7.8324
+    },
+    {
+      "name": "smebu_5e4",
+      "steps_done": 39,
+      "bias_step_var": 4.7199e-08,
+      "routing_entropy": 0.612,
+      "max_load_skew": 11.293,
+      "val_loss_p1": 7.832,
+      "val_loss_p2": 7.8264,
+      "val_loss_p3": 7.8312,
+      "val_loss_p4": 7.8373
+    }
+  ],
+  "stage_b_frozen_gspo_cispo": [
+    {
+      "name": "grpo_frozen_ref_k3_020",
+      "steps_done": 311,
+      "mean_reward": 0.0364,
+      "kl_final": 1.454176,
+      "val_loss_p2": 9.1951
+    },
+    {
+      "name": "gspo_cispo_tar_frozen_ref_k3_020",
+      "steps_done": 308,
+      "mean_reward": 0.0352,
+      "kl_final": 1.980205,
+      "val_loss_p2": 9.3227
+    }
+  ]
+}
