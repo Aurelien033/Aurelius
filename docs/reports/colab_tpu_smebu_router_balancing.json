@@ -1,0 +1,54 @@
+{
+  "experiment": "colab_tpu_smebu_router_balancing",
+  "suite": "smebu_router_balancing",
+  "arms": [
+    {
+      "name": "no_bias_base",
+      "steps_done": 10978,
+      "elapsed_s": 540.02,
+      "val_loss_p1": 5.2175,
+      "val_loss_p2": 5.0614,
+      "val_loss_p3": 5.0698,
+      "val_loss_p4": 5.1526,
+      "agree_p1_p2": 0.6406,
+      "agree_p1_p3": 0.4814,
+      "has_nan": false
+    },
+    {
+      "name": "auxfree_sign_2e4",
+      "steps_done": 10880,
+      "elapsed_s": 540.01,
+      "val_loss_p1": 5.1616,
+      "val_loss_p2": 5.033,
+      "val_loss_p3": 5.0195,
+      "val_loss_p4": 5.0782,
+      "agree_p1_p2": 0.6367,
+      "agree_p1_p3": 0.4971,
+      "has_nan": false
+    },
+    {
+      "name": "arcee_smebu_2e4",
+      "steps_done": 10948,
+      "elapsed_s": 540.0,
+      "val_loss_p1": 5.2253,
+      "val_loss_p2": 5.0841,
+      "val_loss_p3": 5.087,
+      "val_loss_p4": 5.1655,
+      "agree_p1_p2": 0.6143,
+      "agree_p1_p3": 0.4814,
+      "has_nan": false
+    },
+    {
+      "name": "arcee_smebu_5e4",
+      "steps_done": 10900,
+      "elapsed_s": 540.2,
+      "val_loss_p1": 5.1712,
+      "val_loss_p2": 5.017,
+      "val_loss_p3": 5.0214,
+      "val_loss_p4": 5.1082,
+      "agree_p1_p2": 0.6328,
+      "agree_p1_p3": 0.4766,
+      "has_nan": false
+    }
+  ]
+}

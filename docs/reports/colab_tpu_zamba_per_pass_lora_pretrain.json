@@ -1,0 +1,62 @@
+{
+  "experiment": "colab_tpu_zamba_per_pass_lora_pretrain",
+  "suite": "zamba_per_pass_lora_pretrain",
+  "arms": [
+    {
+      "name": "shared_core_base",
+      "steps_done": 11045,
+      "elapsed_s": 540.03,
+      "val_loss_p1": 5.2459,
+      "val_loss_p2": 5.0561,
+      "val_loss_p3": 5.0519,
+      "val_loss_p4": 5.1307,
+      "val_loss_p5": 5.2687,
+      "val_loss_p6": 5.465,
+      "agree_p1_p2": 0.6055,
+      "agree_p1_p3": 0.46,
+      "has_nan": false
+    },
+    {
+      "name": "zamba_per_pass_r8",
+      "steps_done": 10348,
+      "elapsed_s": 540.03,
+      "val_loss_p1": 5.1911,
+      "val_loss_p2": 5.0048,
+      "val_loss_p3": 5.0322,
+      "val_loss_p4": 5.1425,
+      "val_loss_p5": 5.2995,
+      "val_loss_p6": 5.4986,
+      "agree_p1_p2": 0.6182,
+      "agree_p1_p3": 0.4658,
+      "has_nan": false
+    },
+    {
+      "name": "zamba_per_pass_r16",
+      "steps_done": 10379,
+      "elapsed_s": 540.05,
+      "val_loss_p1": 5.1366,
+      "val_loss_p2": 4.9723,
+      "val_loss_p3": 4.9843,
+      "val_loss_p4": 5.092,
+      "val_loss_p5": 5.2718,
+      "val_loss_p6": 5.5048,
+      "agree_p1_p2": 0.623,
+      "agree_p1_p3": 0.4922,
+      "has_nan": false
+    },
+    {
+      "name": "zamba_r16_plus_stochk",
+      "steps_done": 7113,
+      "elapsed_s": 540.06,
+      "val_loss_p1": 4.3339,
+      "val_loss_p2": 4.3104,
+      "val_loss_p3": 4.3156,
+      "val_loss_p4": 4.329,
+      "val_loss_p5": 4.3435,
+      "val_loss_p6": 4.3522,
+      "agree_p1_p2": 0.8389,
+      "agree_p1_p3": 0.7617,
+      "has_nan": false
+    }
+  ]
+}
