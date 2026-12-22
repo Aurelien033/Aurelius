@@ -46,6 +46,109 @@ class ZeroStateCache:
         )
 
 
+@dataclass
+class _GDNStepRecord:
+    s_anchor: torch.Tensor | None
+    k: torch.Tensor
+    v: torch.Tensor
+    g: torch.Tensor
+    beta: torch.Tensor
+    T_run: int
+    conv_q_cat: torch.Tensor | None = None
+    conv_k_cat: torch.Tensor | None = None
+    conv_v_cat: torch.Tensor | None = None
+    conv_pad: int = 0
+    spinor_phi0: torch.Tensor | None = None
+    spinor_omg0: torch.Tensor | None = None
+    spinor_phi_hist: torch.Tensor | None = None
+    spinor_omg_hist: torch.Tensor | None = None
+
+
+@dataclass
+class CacheTransaction:
+    start_pos: int
+    prev_toks_before: torch.Tensor | None
+    idx_eng: torch.Tensor | None = None
+    p_tail_len: int = 0
+    attn_keys: set[tuple[int, int]] = field(default_factory=set)
+    gdn_records: dict[tuple[int, int], _GDNStepRecord] = field(default_factory=dict)
+
+    def commit_prefix(self, cache: ZeroStateCache, k_commit: int) -> None:
+        target_len = self.start_pos + k_commit
+        for key in self.attn_keys:
+            if target_len == 0:
+                cache.attn_k.pop(key, None)
+                cache.attn_v.pop(key, None)
+            else:
+                cache.attn_k[key] = cache.attn_k[key][:, :, :target_len, :]
+                cache.attn_v[key] = cache.attn_v[key][:, :, :target_len, :]
+        for key, rec in self.gdn_records.items():
+            if k_commit == rec.T_run:
+                continue
+            if k_commit == 0:
+                if rec.s_anchor is None:
+                    cache.gdn_S.pop(key, None)
+                else:
+                    cache.gdn_S[key] = rec.s_anchor
+            else:
+                S = rec.s_anchor.clone() if rec.s_anchor is not None else rec.k.new_zeros(
+                    (rec.k.shape[0], rec.k.shape[1], rec.k.shape[3], rec.k.shape[3]), dtype=torch.float32
+                )
+                for t in range(k_commit):
+                    S = torch.exp(rec.g[:, :, t, None, None]) * S
+                    kt, vt, bt = rec.k[:, :, t, :], rec.v[:, :, t, :], rec.beta[:, :, t, None]
+                    sk = torch.einsum("bhk,bhkv->bhv", kt, S)
+                    S = S + torch.einsum("bhk,bhv->bhkv", kt, bt * (vt - sk))
+                cache.gdn_S[key] = S
+            if rec.conv_q_cat is not None:
+                p = rec.conv_pad
+                cache.gdn_conv_q[key] = rec.conv_q_cat[:, k_commit : k_commit + p, :].detach()
+                cache.gdn_conv_k[key] = rec.conv_k_cat[:, k_commit : k_commit + p, :].detach()
+                cache.gdn_conv_v[key] = rec.conv_v_cat[:, k_commit : k_commit + p, :].detach()
+            if rec.spinor_phi_hist is not None:
+                if k_commit == 0:
+                    if rec.spinor_phi0 is None:
+                        cache.spinor_phi.pop(key, None)
+                        cache.spinor_omega.pop(key, None)
+                    else:
+                        cache.spinor_phi[key] = rec.spinor_phi0
+                        cache.spinor_omega[key] = rec.spinor_omg0
+                else:
+                    cache.spinor_phi[key] = rec.spinor_phi_hist[:, k_commit - 1 : k_commit].detach()
+                    cache.spinor_omega[key] = rec.spinor_omg_hist[:, k_commit - 1 : k_commit].detach()
+        if self.idx_eng is not None:
+            tot_eng = self.p_tail_len + k_commit
+            cache.prev_toks = None if tot_eng == 0 else self.idx_eng[:, :tot_eng][:, -2:].detach()
+        else:
+            cache.prev_toks = self.prev_toks_before
+        cache.pos = target_len
+
+
+@dataclass
+class Stage1Memo:
+    h_p1: torch.Tensor
+    h_hist_p0: list[torch.Tensor] | None
+    relph_h_prev: torch.Tensor | None
+    logits_p1: torch.Tensor
+    start_pos: int
+
+
+def logits_to_probs(logits: torch.Tensor, temperature: float = 1.0, top_k: int = 0, top_p: float = 1.0) -> torch.Tensor:
+    x = logits.float() / max(1e-6, float(temperature))
+    if top_k > 0 and top_k < x.shape[-1]:
+        kth = torch.topk(x, top_k, dim=-1).values[..., -1:]
+        x = x.masked_fill(x < kth, float("-inf"))
+    if 0.0 < top_p < 1.0:
+        sorted_x, sorted_idx = torch.sort(x, descending=True, dim=-1)
+        sorted_p = F.softmax(sorted_x, dim=-1)
+        cum_p = torch.cumsum(sorted_p, dim=-1)
+        remove = (cum_p - sorted_p) > top_p
+        remove[..., 0] = False
+        sorted_x = sorted_x.masked_fill(remove, float("-inf"))
+        x = torch.empty_like(x).scatter_(-1, sorted_idx, sorted_x)
+    return F.softmax(x, dim=-1)
+
+
 def _set_pass_lora_ctx(blk, p_idx: int) -> None:
     """Propagate current loop pass index to any Zamba-style PassAwareLoRALinear modules."""
     for mod in blk.modules():
@@ -53,7 +156,7 @@ def _set_pass_lora_ctx(blk, p_idx: int) -> None:
             mod.cur_pass = p_idx
 
 
-def _causal_conv_cached(conv, x_btd: torch.Tensor, buf_dict: dict, key: tuple[int, int]) -> torch.Tensor:
+def _causal_conv_cached(conv, x_btd: torch.Tensor, buf_dict: dict, key: tuple[int, int], return_cat: bool = False):
     k_sz = conv.kernel_size[0]
     pad_len = k_sz - 1
     prev = buf_dict.get(key)
@@ -62,52 +165,94 @@ def _causal_conv_cached(conv, x_btd: torch.Tensor, buf_dict: dict, key: tuple[in
     x_cat = torch.cat([prev, x_btd], dim=1)
     y = conv(x_cat.transpose(1, 2)).transpose(1, 2)
     buf_dict[key] = x_cat[:, -pad_len:, :].detach()
+    if return_cat:
+        return y, x_cat.detach(), pad_len
     return y
 
 
-def _gdn_step_cached(mix, x_in: torch.Tensor, cache: ZeroStateCache, key: tuple[int, int]) -> torch.Tensor:
+def _gdn_step_cached(
+    mix, x_in: torch.Tensor, cache: ZeroStateCache, key: tuple[int, int], tx: CacheTransaction | None = None
+) -> torch.Tensor:
     B, T, D = x_in.shape
     q_lin, k_lin, v_lin = mix.q_proj(x_in), mix.k_proj(x_in), mix.v_proj(x_in)
+    conv_q_cat = conv_k_cat = conv_v_cat = None
+    conv_pad = 0
     if mix.gdn_conv:
-        q_lin = _causal_conv_cached(mix.conv_q, q_lin, cache.gdn_conv_q, key)
-        k_lin = _causal_conv_cached(mix.conv_k, k_lin, cache.gdn_conv_k, key)
-        v_lin = _causal_conv_cached(mix.conv_v, v_lin, cache.gdn_conv_v, key)
+        if tx is not None:
+            q_lin, conv_q_cat, conv_pad = _causal_conv_cached(mix.conv_q, q_lin, cache.gdn_conv_q, key, return_cat=True)
+            k_lin, conv_k_cat, _ = _causal_conv_cached(mix.conv_k, k_lin, cache.gdn_conv_k, key, return_cat=True)
+            v_lin, conv_v_cat, _ = _causal_conv_cached(mix.conv_v, v_lin, cache.gdn_conv_v, key, return_cat=True)
+        else:
+            q_lin = _causal_conv_cached(mix.conv_q, q_lin, cache.gdn_conv_q, key)
+            k_lin = _causal_conv_cached(mix.conv_k, k_lin, cache.gdn_conv_k, key)
+            v_lin = _causal_conv_cached(mix.conv_v, v_lin, cache.gdn_conv_v, key)
     q = F.normalize(q_lin.view(B, T, mix.nh, mix.hd).transpose(1, 2).float(), dim=-1, eps=1e-6)
     k = F.normalize(k_lin.view(B, T, mix.nh, mix.hd).transpose(1, 2).float(), dim=-1, eps=1e-6)
     v = v_lin.view(B, T, mix.nh, mix.hd).transpose(1, 2).float()
     z = mix.z_proj(x_in).view(B, T, mix.nh, mix.hd).transpose(1, 2)
+    g = -F.softplus(mix.a_proj(x_in).float()).transpose(1, 2)
+    beta = torch.sigmoid(mix.b_proj(x_in).float()).transpose(1, 2)
+
+    def _apply_gdn2(_k, _v):
+        if mix.gdn2_decoupled:
+            _k = _k * (2.0 * torch.sigmoid(mix.gdn2_erase(x_in).float())).view(B, T, mix.nh, mix.hd).transpose(1, 2)
+            k_n2 = _k.pow(2).sum(dim=-1, keepdim=True)
+            _k = _k * (1.95 / (beta.unsqueeze(-1) * k_n2).clamp_min(1e-6)).clamp(max=1.0).sqrt()
+            _v = _v * (2.0 * torch.sigmoid(mix.gdn2_write(x_in).float())).view(B, T, mix.nh, mix.hd).transpose(1, 2)
+        return _k, _v
+
     spinor_phi_t = None
-    if getattr(mix, "spinor_gdn", False):
+    spinor_phi0 = spinor_omg0 = spinor_phi_hist = spinor_omg_hist = None
+
+    def _apply_spinor(_q, _k, _v):
+        nonlocal spinor_phi_t, spinor_phi0, spinor_omg0, spinor_phi_hist, spinor_omg_hist
+        if not getattr(mix, "spinor_gdn", False):
+            return _q, _k, _v
         feat = F.silu(mix.spinor_down(x_in))
         theta = (math.pi * torch.tanh(mix.spinor_gamma_t).float() * torch.tanh(mix.spinor_theta_up(feat).float())).view(B, T, mix.nh, mix.hd // 2).double()
         psi = (math.pi * torch.tanh(mix.spinor_gamma_p).float() * torch.tanh(mix.spinor_psi_up(feat).float())).view(B, T, mix.nh, mix.hd // 2).double()
         two_pi = 2.0 * math.pi
         phi0 = cache.spinor_phi.get(key)
         omg0 = cache.spinor_omega.get(key)
+        spinor_phi0 = phi0
+        spinor_omg0 = omg0
         if phi0 is None:
             phi0 = torch.zeros((B, 1, mix.nh, mix.hd // 2), device=x_in.device, dtype=torch.float64)
             omg0 = torch.zeros((B, 1, mix.nh, mix.hd // 2), device=x_in.device, dtype=torch.float64)
         phi_raw = phi0 + torch.cumsum(theta, dim=1)
         omg_raw = omg0 + torch.cumsum(psi, dim=1)
-        phi = torch.remainder(phi_raw, two_pi).float()
-        omg = torch.remainder(omg_raw, two_pi).float()
+        phi_hist = torch.remainder(phi_raw, two_pi)
+        omg_hist = torch.remainder(omg_raw, two_pi)
+        spinor_phi_hist = phi_hist.detach()
+        spinor_omg_hist = omg_hist.detach()
+        phi = phi_hist.float()
+        omg = omg_hist.float()
         omg_prev = torch.cat([torch.remainder(omg0, two_pi).float(), omg[:, :-1]], dim=1)
-        cache.spinor_phi[key] = torch.remainder(phi_raw[:, -1:], two_pi).detach()
-        cache.spinor_omega[key] = torch.remainder(omg_raw[:, -1:], two_pi).detach()
-        k = mix._rot2d_spinor(-omg_prev.transpose(1, 2), k)
-        v = mix._rot2d_spinor(-phi.transpose(1, 2), v)
-        q = mix._rot2d_spinor(-omg.transpose(1, 2), q)
+        cache.spinor_phi[key] = phi_hist[:, -1:].detach()
+        cache.spinor_omega[key] = omg_hist[:, -1:].detach()
+        _k = mix._rot2d_spinor(-omg_prev.transpose(1, 2), _k)
+        _v = mix._rot2d_spinor(-phi.transpose(1, 2), _v)
+        _q = mix._rot2d_spinor(-omg.transpose(1, 2), _q)
         spinor_phi_t = phi.transpose(1, 2)
-    g = -F.softplus(mix.a_proj(x_in).float()).transpose(1, 2)
-    beta = torch.sigmoid(mix.b_proj(x_in).float()).transpose(1, 2)
-    if mix.gdn2_decoupled:
-        k = k * (2.0 * torch.sigmoid(mix.gdn2_erase(x_in).float())).view(B, T, mix.nh, mix.hd).transpose(1, 2)
-        k_n2 = k.pow(2).sum(dim=-1, keepdim=True)
-        k = k * (1.95 / (beta.unsqueeze(-1) * k_n2).clamp_min(1e-6)).clamp(max=1.0).sqrt()
-        v = v * (2.0 * torch.sigmoid(mix.gdn2_write(x_in).float())).view(B, T, mix.nh, mix.hd).transpose(1, 2)
-    S = cache.gdn_S.get(key)
-    if S is None:
-        S = q.new_zeros((B, mix.nh, mix.hd, mix.hd), dtype=torch.float32)
+        return _q, _k, _v
+
+    # Mirror train_4b_a1b.py order: CUDA FLA applies spinor before gdn2; CPU fallback applies gdn2 before spinor.
+    if x_in.is_cuda:
+        q, k, v = _apply_spinor(q, k, v)
+        k, v = _apply_gdn2(k, v)
+    else:
+        k, v = _apply_gdn2(k, v)
+        q, k, v = _apply_spinor(q, k, v)
+
+    s_anchor = cache.gdn_S.get(key)
+    if tx is not None:
+        tx.gdn_records[key] = _GDNStepRecord(
+            s_anchor=s_anchor, k=k, v=v, g=g, beta=beta, T_run=T,
+            conv_q_cat=conv_q_cat, conv_k_cat=conv_k_cat, conv_v_cat=conv_v_cat, conv_pad=conv_pad,
+            spinor_phi0=spinor_phi0, spinor_omg0=spinor_omg0,
+            spinor_phi_hist=spinor_phi_hist, spinor_omg_hist=spinor_omg_hist,
+        )
+    S = s_anchor if s_anchor is not None else q.new_zeros((B, mix.nh, mix.hd, mix.hd), dtype=torch.float32)
     outs = []
     for t in range(T):
         S = torch.exp(g[:, :, t, None, None]) * S
@@ -125,16 +270,36 @@ def _gdn_step_cached(mix, x_in: torch.Tensor, cache: ZeroStateCache, key: tuple[
     return mix.o_proj(y.transpose(1, 2).contiguous().view(B, T, D))
 
 
-def _attn_step_cached(mix, x_in: torch.Tensor, cache: ZeroStateCache, key: tuple[int, int]) -> torch.Tensor:
+def _attn_step_cached(
+    mix,
+    x_in: torch.Tensor,
+    cache: ZeroStateCache,
+    key: tuple[int, int],
+    start_pos: int | None = None,
+    tx: CacheTransaction | None = None,
+) -> torch.Tensor:
     B, T, _ = x_in.shape
+    sp = cache.pos if start_pos is None else int(start_pos)
     q = mix.qn(mix.q(x_in).view(B, T, mix.nh, mix.hd)).transpose(1, 2)
     k = mix.kn(mix.k(x_in).view(B, T, mix.nkv, mix.hd)).transpose(1, 2)
     v = mix.v(x_in).view(B, T, mix.nkv, mix.hd).transpose(1, 2)
-    pos_ids = torch.arange(cache.pos, cache.pos + T, device=x_in.device, dtype=torch.long)
+    if getattr(mix, "use_value_norm_no_gamma", False):
+        v = F.rms_norm(v, (mix.hd,), eps=1e-6)
+    pos_ids = torch.arange(sp, sp + T, device=x_in.device, dtype=torch.long)
     cos = mix._rope_cos[0, 0, pos_ids].unsqueeze(0).unsqueeze(1).to(q.dtype)
     sin = mix._rope_sin[0, 0, pos_ids].unsqueeze(0).unsqueeze(1).to(q.dtype)
     q = apply_rotary_emb(q, cos, sin)
     k = apply_rotary_emb(k, cos, sin)
+    if getattr(mix, "gqa_log_scaling_alpha", 0.0) > 0.0:
+        n_floor = float(getattr(mix, "gqa_log_scaling_n_floor", 2048))
+        scale_t = (1.0 + float(mix.gqa_log_scaling_alpha) * torch.log((pos_ids.float() + 1.0).clamp(min=1.0) / n_floor)).clamp(min=1.0)
+        q = q * scale_t.view(1, 1, T, 1).to(q.dtype)
+    qk_cap = float(getattr(mix, "qk_l2_clip_threshold", 0.0))
+    if qk_cap > 0.0:
+        qn = q.float().norm(dim=-1, keepdim=True).clamp(min=1e-6)
+        kn = k.float().norm(dim=-1, keepdim=True).clamp(min=1e-6)
+        q = (q.float() * (qk_cap / qn).clamp(max=1.0)).to(q.dtype)
+        k = (k.float() * (qk_cap / kn).clamp(max=1.0)).to(k.dtype)
     if key in cache.attn_k:
         k_all = torch.cat([cache.attn_k[key], k], dim=2)
         v_all = torch.cat([cache.attn_v[key], v], dim=2)
@@ -142,6 +307,8 @@ def _attn_step_cached(mix, x_in: torch.Tensor, cache: ZeroStateCache, key: tuple
         k_all, v_all = k, v
     cache.attn_k[key] = k_all
     cache.attn_v[key] = v_all
+    if tx is not None:
+        tx.attn_keys.add(key)
     k_rep = k_all.repeat_interleave(mix.nh // mix.nkv, dim=1)
     v_rep = v_all.repeat_interleave(mix.nh // mix.nkv, dim=1)
     if T == 1:
@@ -158,52 +325,58 @@ def _attn_step_cached(mix, x_in: torch.Tensor, cache: ZeroStateCache, key: tuple
     return mix.o(y.transpose(1, 2).contiguous().view(B, T, -1))
 
 
+def _run_block_cached(blk, h: torch.Tensor, p_idx: int, cache: ZeroStateCache, bi: int, start_pos: int, tx: CacheTransaction | None) -> torch.Tensor:
+    _set_pass_lora_ctx(blk, p_idx)
+    if blk.use_xhc:
+        if blk.n_passes > 1:
+            h = h.clone()
+            h[:, :, 0, :] = h[:, :, 0, :] + blk.pass_gate.to(h.dtype) * blk.pass_emb.weight[min(p_idx, blk.n_passes - 1)].to(h.dtype)
+        xin = blk.xhc1.read(h, pass_idx=p_idx)
+        my = _attn_step_cached(blk.mix, blk.n1(xin), cache, (bi, p_idx), start_pos=start_pos, tx=tx) if blk.is_attn else _gdn_step_cached(blk.mix, blk.n1(xin), cache, (bi, p_idx), tx=tx)
+        h = blk.xhc1.write(h, my, pass_idx=p_idx)
+        xin_moe = blk.xhc2.read(h, pass_idx=p_idx)
+        h = blk.xhc2.write(h, blk.moe(blk.n2(xin_moe), pass_idx=p_idx), pass_idx=p_idx)
+    else:
+        if blk.n_passes > 1:
+            h = h + blk.pass_gate.to(h.dtype) * blk.pass_emb.weight[min(p_idx, blk.n_passes - 1)].to(h.dtype)
+        my = _attn_step_cached(blk.mix, blk.n1(h), cache, (bi, p_idx), start_pos=start_pos, tx=tx) if blk.is_attn else _gdn_step_cached(blk.mix, blk.n1(h), cache, (bi, p_idx), tx=tx)
+        h = h + my
+        h = h + blk.moe(blk.n2(h), pass_idx=p_idx)
+    return h
+
+
 @torch.no_grad()
-def forward_step_cached(m: AureliusZeroLM, idx: torch.Tensor, cache: ZeroStateCache, n_passes: int | None = None) -> torch.Tensor:
-    """Incremental forward pass updating ZeroStateCache; returns logits [B, T, V]."""
+def forward_stage1_memo(
+    m: AureliusZeroLM, idx: torch.Tensor, cache: ZeroStateCache, tx: CacheTransaction | None = None
+) -> Stage1Memo:
+    """Run Stage-1 (Prelude + Core Pass 0) and memoize boundary state for PM-SSD."""
     B, T = idx.shape
+    start_pos = cache.pos if tx is None else tx.start_pos
     h = m.emb(idx)
     if m.cfg.use_xhc:
         streams = h.new_zeros((B, T, 4, h.shape[-1]))
         streams[:, :, 0, :] = h
         h = streams
-    if m.cfg.loop_core > 0:
-        p_end, c_end = m.cfg.loop_prelude, m.cfg.loop_prelude + m.cfg.loop_core
-        passes = int(n_passes) if n_passes is not None else int(m.cfg.loop_passes)
-        exec_plan = [(i, 0) for i in range(p_end)] + [(i, k) for k in range(passes) for i in range(p_end, c_end)] + [(i, 0) for i in range(c_end, m.cfg.n_layers)]
-    else:
-        exec_plan = [(i, 0) for i in range(m.cfg.n_layers)]
     use_attnres = bool(m.cfg.cp_dves or m.cfg.stream_attnres_only)
     h_hist = [h[:, :, 0, :] if m.cfg.use_xhc else h] if use_attnres else None
     engram_bi = max(0, (m.cfg.loop_prelude // 2) - 1) if m.cfg.loop_prelude > 0 else 0
     if cache.prev_toks is None:
         idx_eng = idx
-        pos_eng = torch.arange(cache.pos, cache.pos + T, device=idx.device, dtype=torch.long).unsqueeze(0).expand(B, T)
+        p_tail_len = 0
+        pos_eng = torch.arange(start_pos, start_pos + T, device=idx.device, dtype=torch.long).unsqueeze(0).expand(B, T)
     else:
         p_tail = cache.prev_toks[:, -2:]
+        p_tail_len = int(p_tail.shape[1])
         idx_eng = torch.cat([p_tail, idx], dim=1)
-        pos_eng = torch.arange(cache.pos - p_tail.shape[1], cache.pos + T, device=idx.device, dtype=torch.long).unsqueeze(0).expand(B, -1)
-    relph_h_prev = None
-    relph_p = None
-    for bi, p_idx in exec_plan:
-        blk = m.blocks[bi]
-        _set_pass_lora_ctx(blk, p_idx)
-        if blk.use_xhc:
-            if blk.n_passes > 1:
-                h = h.clone()
-                h[:, :, 0, :] = h[:, :, 0, :] + blk.pass_gate.to(h.dtype) * blk.pass_emb.weight[min(p_idx, blk.n_passes - 1)].to(h.dtype)
-            xin = blk.xhc1.read(h, pass_idx=p_idx)
-            my = _attn_step_cached(blk.mix, blk.n1(xin), cache, (bi, p_idx)) if blk.is_attn else _gdn_step_cached(blk.mix, blk.n1(xin), cache, (bi, p_idx))
-            h = blk.xhc1.write(h, my, pass_idx=p_idx)
-            xin_moe = blk.xhc2.read(h, pass_idx=p_idx)
-            h = blk.xhc2.write(h, blk.moe(blk.n2(xin_moe), pass_idx=p_idx), pass_idx=p_idx)
-        else:
-            if blk.n_passes > 1:
-                h = h + blk.pass_gate.to(h.dtype) * blk.pass_emb.weight[min(p_idx, blk.n_passes - 1)].to(h.dtype)
-            my = _attn_step_cached(blk.mix, blk.n1(h), cache, (bi, p_idx)) if blk.is_attn else _gdn_step_cached(blk.mix, blk.n1(h), cache, (bi, p_idx))
-            h = h + my
-            h = h + blk.moe(blk.n2(h), pass_idx=p_idx)
-        if m.engram is not None and bi == engram_bi and p_idx == 0:
+        pos_eng = torch.arange(start_pos - p_tail_len, start_pos + T, device=idx.device, dtype=torch.long).unsqueeze(0).expand(B, -1)
+    if tx is not None:
+        tx.idx_eng = idx_eng.detach()
+        tx.p_tail_len = p_tail_len
+    p_end = m.cfg.loop_prelude if m.cfg.loop_core > 0 else m.cfg.n_layers
+    c_end = (p_end + m.cfg.loop_core) if m.cfg.loop_core > 0 else m.cfg.n_layers
+    for bi in range(c_end):
+        h = _run_block_cached(m.blocks[bi], h, 0, cache, bi, start_pos, tx)
+        if m.engram is not None and bi == engram_bi:
             hs_e = h[:, :, 0, :] if m.cfg.use_xhc else h
             if cache.prev_toks is None:
                 e_delta = m.engram(idx, hs_e, pos_eng)
@@ -215,25 +388,51 @@ def forward_step_cached(m: AureliusZeroLM, idx: torch.Tensor, cache: ZeroStateCa
                 h = torch.cat([s0, h[:, :, 1:, :]], dim=2)
             else:
                 h = h + e_delta
-        if h_hist is not None and (bi == (m.cfg.loop_prelude - 1) or (m.cfg.loop_core > 0 and bi == (m.cfg.loop_prelude + m.cfg.loop_core - 1))):
+        if h_hist is not None and (bi == (m.cfg.loop_prelude - 1) or (m.cfg.loop_core > 0 and bi == (c_end - 1))):
             h_hist.append(h[:, :, 0, :] if m.cfg.use_xhc else h)
-        if m.cfg.relph_symploop and m.cfg.loop_core > 0 and bi == (m.cfg.loop_prelude + m.cfg.loop_core - 1):
+    h_s0 = h[:, :, 0, :] if m.cfg.use_xhc else h
+    logits_p1 = m.head(m.norm(h_s0))
+    relph_h_prev = h_s0.detach() if (m.cfg.relph_symploop and m.cfg.loop_core > 0) else None
+    return Stage1Memo(h_p1=h, h_hist_p0=h_hist, relph_h_prev=relph_h_prev, logits_p1=logits_p1, start_pos=start_pos)
+
+
+@torch.no_grad()
+def forward_stage2_from_memo(
+    m: AureliusZeroLM,
+    memo: Stage1Memo,
+    cache: ZeroStateCache,
+    n_passes: int | None = None,
+    prefix_len: int | None = None,
+    tx: CacheTransaction | None = None,
+) -> torch.Tensor:
+    """Run Stage-2 (Core Pass 1..K-1 + Coda) on memo[:prefix_len] without recomputing Stage-1."""
+    L = memo.h_p1.shape[1] if prefix_len is None else int(prefix_len)
+    h = memo.h_p1[:, :L]
+    use_attnres = bool(m.cfg.cp_dves or m.cfg.stream_attnres_only)
+    h_hist = [t[:, :L] for t in memo.h_hist_p0] if (use_attnres and memo.h_hist_p0 is not None) else None
+    relph_h_prev = None if memo.relph_h_prev is None else memo.relph_h_prev[:, :L]
+    relph_p = None if relph_h_prev is None else torch.zeros_like(relph_h_prev)
+    if m.cfg.loop_core > 0:
+        p_end, c_end = m.cfg.loop_prelude, m.cfg.loop_prelude + m.cfg.loop_core
+        passes = int(n_passes) if n_passes is not None else int(m.cfg.loop_passes)
+        plan2 = [(i, k) for k in range(1, passes) for i in range(p_end, c_end)] + [(i, 0) for i in range(c_end, m.cfg.n_layers)]
+    else:
+        plan2 = []
+    for bi, p_idx in plan2:
+        h = _run_block_cached(m.blocks[bi], h, p_idx, cache, bi, memo.start_pos, tx)
+        if h_hist is not None and m.cfg.loop_core > 0 and bi == (m.cfg.loop_prelude + m.cfg.loop_core - 1):
+            h_hist.append(h[:, :, 0, :] if m.cfg.use_xhc else h)
+        if m.cfg.relph_symploop and m.cfg.loop_core > 0 and bi == (m.cfg.loop_prelude + m.cfg.loop_core - 1) and relph_h_prev is not None:
             h_cur_rp = h[:, :, 0, :] if m.cfg.use_xhc else h
-            if p_idx == 0:
-                relph_h_prev = h_cur_rp.detach()
-                relph_p = torch.zeros_like(relph_h_prev)
-            elif relph_h_prev is not None:
-                h_new_rp, p_new_rp = _relph_apply_step(h_cur_rp, relph_h_prev, relph_p, m.relph_gamma, m.relph_eta)
-                delta_rp = torch.tanh(m.relph_blend).to(h.dtype) * (h_new_rp - h_cur_rp)
-                if m.cfg.use_xhc:
-                    h = h.clone()
-                    h[:, :, 0, :] = h[:, :, 0, :] + delta_rp
-                else:
-                    h = h + delta_rp
-                relph_h_prev = (h[:, :, 0, :] if m.cfg.use_xhc else h).detach()
-                relph_p = p_new_rp.detach()
-    cache.prev_toks = idx_eng[:, -2:].detach()
-    cache.pos += T
+            h_new_rp, p_new_rp = _relph_apply_step(h_cur_rp, relph_h_prev, relph_p, m.relph_gamma, m.relph_eta)
+            delta_rp = torch.tanh(m.relph_blend).to(h.dtype) * (h_new_rp - h_cur_rp)
+            if m.cfg.use_xhc:
+                h = h.clone()
+                h[:, :, 0, :] = h[:, :, 0, :] + delta_rp
+            else:
+                h = h + delta_rp
+            relph_h_prev = (h[:, :, 0, :] if m.cfg.use_xhc else h).detach()
+            relph_p = p_new_rp.detach()
     if m.cfg.use_xhc:
         h = h[:, :, 0, :]
     if use_attnres and h_hist:
@@ -244,6 +443,16 @@ def forward_step_cached(m: AureliusZeroLM, idx: torch.Tensor, cache: ZeroStateCa
             ctx_res = ctx_res / _rms_scale(ctx_res) * _rms_scale(h)
         h = h + m.eta_attnres.to(h.dtype) * ctx_res
     return m.head(m.norm(h))
+
+
+@torch.no_grad()
+def forward_step_cached(m: AureliusZeroLM, idx: torch.Tensor, cache: ZeroStateCache, n_passes: int | None = None) -> torch.Tensor:
+    """Incremental forward pass updating ZeroStateCache; returns logits [B, T, V]."""
+    tx = CacheTransaction(start_pos=cache.pos, prev_toks_before=cache.prev_toks)
+    memo = forward_stage1_memo(m, idx, cache, tx=tx)
+    logits = forward_stage2_from_memo(m, memo, cache, n_passes=n_passes, prefix_len=idx.shape[1], tx=tx)
+    tx.commit_prefix(cache, idx.shape[1])
+    return logits
 
 
 @torch.no_grad()
@@ -291,20 +500,237 @@ class BlockDiffusionDrafter(torch.nn.Module):
         self.head = torch.nn.Linear(d, vocab_size, bias=False)
 
     @torch.no_grad()
-    def draft_block(self, ctx_h: torch.Tensor, tok_emb: torch.nn.Embedding) -> torch.Tensor:
-        """Denoise B=block_size tokens in S=n_steps parallel passes from context hidden state ctx_h [1, D]."""
+    def draft_block_with_probs(
+        self, ctx_h: torch.Tensor, tok_emb: torch.nn.Embedding, g_cur: int | None = None,
+        temperature: float = 0.0, top_k: int = 0, top_p: float = 1.0,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         B = self.block_size
         dev = ctx_h.device
         pos = torch.arange(B, device=dev).unsqueeze(0)
         z = self.mask_emb.expand(1, B, -1) + self.pos_emb(pos) + ctx_h.unsqueeze(1)
         draft = torch.zeros((1, B), dtype=torch.long, device=dev)
+        probs_last = None
         for s in range(self.n_steps):
             h = z + self.step_emb.weight[s].view(1, 1, -1)
             h = h + F.silu(self.proj1(self.norm(h)))
             h = h + F.silu(self.proj2(self.norm(h)))
-            draft = self.head(h).argmax(dim=-1)
+            lg = self.head(h)
+            if s == self.n_steps - 1 and temperature > 0.0:
+                probs_last = logits_to_probs(lg, temperature=temperature, top_k=top_k, top_p=top_p)
+                draft = torch.multinomial(probs_last[0], 1).transpose(0, 1)
+            else:
+                draft = lg.argmax(dim=-1)
+                if s == self.n_steps - 1:
+                    probs_last = F.one_hot(draft, num_classes=self.vocab_size).float()
             z = tok_emb(draft) + self.pos_emb(pos) + ctx_h.unsqueeze(1)
+        use_g = B if g_cur is None else min(B, int(g_cur))
+        return draft[:, :use_g], probs_last[:, :use_g, :]
+
+    @torch.no_grad()
+    def draft_block(self, ctx_h: torch.Tensor, tok_emb: torch.nn.Embedding) -> torch.Tensor:
+        """Denoise B=block_size tokens in S=n_steps parallel passes from context hidden state ctx_h [1, D]."""
+        draft, _ = self.draft_block_with_probs(ctx_h, tok_emb, temperature=0.0)
         return draft
+
+
+def optimal_gamma_moe_roofline(
+    alpha: float, B: int = 1, E: int = 28, hook_red: float = 0.071, prec: str = "int4", max_gamma: int = 16
+) -> int:
+    """Maximize GB10 MoE roofline throughput for BD-DSpark + Two-Stage POVD Cascade."""
+    bpp = 0.54 if prec == "int4" else 2.0
+    bw = 273e9
+    s1_dense_b = 499.63e6 * bpp
+    s2_dense_b = 499.36e6 * bpp
+    exp_b = 6.29e6 * bpp
+    t_dr = (83.9e6 * bpp) / bw
+    best_g, best_tps = 1, -1.0
+    for g in range(1, max_gamma + 1):
+        u_s1 = max(1.0, E * (1.0 - ((E - 1.0) / E) ** (B * (g + 1))) * (1.0 - hook_red))
+        e_m = g if alpha >= 1.0 else (1.0 - alpha ** g) / max(1e-9, 1.0 - alpha)
+        u_s2 = max(1.0, E * (1.0 - ((E - 1.0) / E) ** (B * (e_m + 1.0))) * (1.0 - hook_red))
+        t_s1 = (s1_dense_b + 16.0 * u_s1 * exp_b) / bw
+        t_s2 = (s2_dense_b + 16.0 * u_s2 * exp_b) / bw
+        e_emit = (g + 1.0) if alpha >= 1.0 else (1.0 - alpha ** (g + 1)) / max(1e-9, 1.0 - alpha)
+        tps = e_emit / max(1e-12, t_dr + t_s1 + t_s2)
+        if tps > best_tps:
+            best_tps, best_g = tps, g
+    return best_g
+
+
+@torch.no_grad()
+def cascade_pm_ssd_generate(
+    m: AureliusZeroLM,
+    drafter: BlockDiffusionDrafter,
+    prompt_ids: torch.Tensor,
+    max_new_tokens: int,
+    verify_passes: int = 2,
+    gamma: int = 8,
+    tau_p1: float = 0.25,
+    temperature: float = 0.0,
+    top_k: int = 0,
+    top_p: float = 1.0,
+) -> tuple[torch.Tensor, dict]:
+    """Exact lossless Two-Stage Cascade (Theorem 2: POVD) with single-anchor CacheTransaction."""
+    assert prompt_ids.shape[0] == 1
+    m.eval()
+    cache = ZeroStateCache()
+    logits = forward_step_cached(m, prompt_ids, cache, n_passes=verify_passes)
+    p_lg = logits[:, -1, :].float()
+    if temperature <= 0.0:
+        anchor = p_lg.argmax(dim=-1, keepdim=True)
+    else:
+        anchor = torch.multinomial(logits_to_probs(p_lg, temperature, top_k, top_p), 1)
+    gen = [anchor]
+    drafted = accepted = pruned = false_alarms = s1_toks = s2_toks = rounds = 0
+    t0 = time.time()
+    while len(gen) < max_new_tokens:
+        rem = max_new_tokens - len(gen)
+        g_cur = min(gamma, drafter.block_size, rem)
+        ctx_h = m.emb(anchor[:, 0])
+        draft, q_probs = drafter.draft_block_with_probs(ctx_h, m.emb, g_cur=g_cur, temperature=temperature, top_k=top_k, top_p=top_p)
+        cand = torch.cat([anchor, draft], dim=1)
+        tx = CacheTransaction(start_pos=cache.pos, prev_toks_before=cache.prev_toks)
+        memo = forward_stage1_memo(m, cand, cache, tx=tx)
+        s1_toks += cand.shape[1]
+        drafted += g_cur
+        # Causal Stage-1 pruning predicate (POVD: affects ONLY m, never final token law)
+        m_surv = g_cur
+        for i in range(g_cur):
+            did = int(draft[0, i].item())
+            l1 = memo.logits_p1[0, i].float()
+            if temperature <= 0.0:
+                p1 = F.softmax(l1, dim=-1)
+                ratio1 = float((p1[did] / p1.max().clamp_min(1e-12)).item())
+            else:
+                p1 = logits_to_probs(l1, temperature, top_k, top_p)
+                ratio1 = float(min(1.0, (p1[did] / q_probs[0, i, did].clamp_min(1e-12)).item()))
+            if ratio1 < tau_p1:
+                m_surv = i
+                pruned += (g_cur - i)
+                break
+        L_run = m_surv + 1
+        s2_logits = forward_stage2_from_memo(m, memo, cache, n_passes=verify_passes, prefix_len=L_run, tx=tx)
+        s2_toks += L_run
+        rounds += 1
+        n_acc_cached = 0
+        x_next = None
+        for i in range(min(m_surv + 1, g_cur)):
+            did = int(draft[0, i].item())
+            l2 = s2_logits[0, i].float()
+            if temperature <= 0.0:
+                vt = int(l2.argmax().item())
+                ok = (vt == did)
+                if not ok:
+                    x_next = torch.tensor([[vt]], device=prompt_ids.device, dtype=torch.long)
+            else:
+                p2 = logits_to_probs(l2, temperature, top_k, top_p)
+                ratio2 = float(min(1.0, (p2[did] / q_probs[0, i, did].clamp_min(1e-12)).item()))
+                ok = (float(torch.rand(1).item()) <= ratio2)
+                if not ok:
+                    res = (p2 - q_probs[0, i]).clamp_min(0.0)
+                    rsum = float(res.sum().item())
+                    res = (res / rsum) if rsum > 1e-12 else p2
+                    x_next = torch.multinomial(res, 1).unsqueeze(0)
+            if ok:
+                if i < m_surv:
+                    n_acc_cached += 1
+                else:
+                    false_alarms += 1
+                    x_next = draft[:, i : i + 1]
+                    break
+            else:
+                break
+        if x_next is None:
+            lb = s2_logits[0, g_cur].float()
+            if temperature <= 0.0:
+                x_next = lb.argmax().view(1, 1)
+            else:
+                x_next = torch.multinomial(logits_to_probs(lb, temperature, top_k, top_p), 1).unsqueeze(0)
+        k_commit = 1 + n_acc_cached
+        tx.commit_prefix(cache, k_commit)
+        for i in range(n_acc_cached):
+            if len(gen) < max_new_tokens:
+                gen.append(draft[:, i : i + 1])
+                accepted += 1
+        if len(gen) < max_new_tokens:
+            if n_acc_cached == m_surv and m_surv < g_cur and int(x_next.item()) == int(draft[0, m_surv].item()):
+                accepted += 1
+            gen.append(x_next)
+            anchor = x_next
+    dt = max(1e-6, time.time() - t0)
+    return torch.cat([prompt_ids] + gen[:max_new_tokens], dim=1), {
+        "tok_per_s": round(max_new_tokens / dt, 2),
+        "rounds": rounds,
+        "drafted": drafted,
+        "accepted": accepted,
+        "pruned": pruned,
+        "false_alarms": false_alarms,
+        "stage1_toks": s1_toks,
+        "stage2_toks": s2_toks,
+        "final_pos": cache.pos,
+    }
+
+
+@torch.no_grad()
+def single_ckpt_pm_ssd_generate(
+    m: AureliusZeroLM,
+    prompt_ids: torch.Tensor,
+    max_new_tokens: int,
+    verify_passes: int = 2,
+    gamma: int = 4,
+) -> tuple[torch.Tensor, dict]:
+    """Mode-2 zero-extra-weights greedy PM-SSD: Pass-1 AR memoized draft -> Pass-2 parallel verify."""
+    assert prompt_ids.shape[0] == 1
+    m.eval()
+    cache = ZeroStateCache()
+    logits = forward_step_cached(m, prompt_ids, cache, n_passes=verify_passes)
+    anchor = logits[:, -1:, :].argmax(dim=-1)
+    gen = [anchor]
+    drafted = accepted = rounds = 0
+    t0 = time.time()
+    while len(gen) < max_new_tokens:
+        rem = max_new_tokens - len(gen)
+        g_cur = min(gamma, rem)
+        snap = cache.clone()
+        cur_tok = anchor
+        drafts = []
+        for _ in range(g_cur):
+            l1 = forward_step_cached(m, cur_tok, snap, n_passes=1)
+            cur_tok = l1[:, -1:, :].argmax(dim=-1)
+            drafts.append(cur_tok)
+        drafted += g_cur
+        cand = torch.cat([anchor] + drafts, dim=1)
+        tx = CacheTransaction(start_pos=cache.pos, prev_toks_before=cache.prev_toks)
+        memo = forward_stage1_memo(m, cand, cache, tx=tx)
+        s2_logits = forward_stage2_from_memo(m, memo, cache, n_passes=verify_passes, prefix_len=cand.shape[1], tx=tx)
+        rounds += 1
+        n_acc = 0
+        x_next = None
+        for i in range(g_cur):
+            vt = int(s2_logits[0, i].argmax().item())
+            if vt == int(drafts[i].item()):
+                n_acc += 1
+            else:
+                x_next = torch.tensor([[vt]], device=prompt_ids.device, dtype=torch.long)
+                break
+        if x_next is None:
+            x_next = s2_logits[0, g_cur].argmax().view(1, 1)
+        tx.commit_prefix(cache, 1 + n_acc)
+        for i in range(n_acc):
+            if len(gen) < max_new_tokens:
+                gen.append(drafts[i])
+                accepted += 1
+        if len(gen) < max_new_tokens:
+            gen.append(x_next)
+            anchor = x_next
+    dt = max(1e-6, time.time() - t0)
+    return torch.cat([prompt_ids] + gen[:max_new_tokens], dim=1), {
+        "tok_per_s": round(max_new_tokens / dt, 2),
+        "rounds": rounds,
+        "drafted": drafted,
+        "accepted": accepted,
+        "final_pos": cache.pos,
+    }
 
 
 @torch.no_grad()
@@ -423,14 +849,15 @@ def forward_logits(
         if m.cfg.loop_damping_beta < 1.0 and p_idx >= 1 and bi == m.cfg.loop_prelude:
             h_before_core = h
         dz = ((h[:, :, 0, :] if m.cfg.use_xhc else h) - h0_s0) if m.cfg.moe_thought_router else None
-        _set_pass_lora_ctx(m.blocks[bi], p_idx)
         if act_ckpt and m.training and torch.is_grad_enabled():
             blk_ref = m.blocks[bi]
             def _run_blk(_h, _p=p_idx, _b=blk_ref, _pos=pos_ids, _am=attn_mask, _cu=cu_seqlens, _doc=doc_ids, _dz=dz):
+                _set_pass_lora_ctx(_b, _p)
                 out_h, _ = _b(_h, pass_idx=_p, pos_ids=_pos, attn_mask=_am, cu_seqlens=_cu, doc_ids=_doc, delta_z=_dz)
                 return out_h
             h = torch.utils.checkpoint.checkpoint(_run_blk, h, use_reentrant=False)
         else:
+            _set_pass_lora_ctx(m.blocks[bi], p_idx)
             h, _ = m.blocks[bi](
                 h, pass_idx=p_idx, pos_ids=pos_ids, attn_mask=attn_mask,
                 cu_seqlens=cu_seqlens, doc_ids=doc_ids, delta_z=dz,
@@ -470,6 +897,21 @@ def forward_logits(
                 h = h + m.engram(idx, h, pos_ids)
         if h_hist is not None and (bi == (m.cfg.loop_prelude - 1) or (m.cfg.loop_core > 0 and bi == (m.cfg.loop_prelude + m.cfg.loop_core - 1))):
             h_hist.append(h[:, :, 0, :] if m.cfg.use_xhc else h)
+        if m.cfg.relph_symploop and m.cfg.loop_core > 0 and bi == (m.cfg.loop_prelude + m.cfg.loop_core - 1):
+            h_cur_rp = h[:, :, 0, :] if m.cfg.use_xhc else h
+            if p_idx == 0:
+                relph_h_prev = h_cur_rp.detach()
+                relph_p = torch.zeros_like(relph_h_prev)
+            elif relph_h_prev is not None:
+                h_new_rp, p_new_rp = _relph_apply_step(h_cur_rp, relph_h_prev, relph_p, m.relph_gamma, m.relph_eta)
+                delta_rp = torch.tanh(m.relph_blend).to(h.dtype) * (h_new_rp - h_cur_rp)
+                if m.cfg.use_xhc:
+                    h = h.clone()
+                    h[:, :, 0, :] = h[:, :, 0, :] + delta_rp
+                else:
+                    h = h + delta_rp
+                relph_h_prev = (h[:, :, 0, :] if m.cfg.use_xhc else h).detach()
+                relph_p = p_new_rp.detach()
         if m.cfg.loop_core > 0 and bi == (m.cfg.loop_prelude + m.cfg.loop_core - 1):
             if m.cfg.loop_snrl and h_snrl_start is not None:
                 hs_cur = h[:, :, 0, :] if m.cfg.use_xhc else h
@@ -731,35 +1173,79 @@ def run_smoke() -> dict:
     assert t_seq.shape == g_seq.shape
     b_seq, b_stats = bon_generate(m, idx, max_new_tokens=8, n_samples=2, temperature=0.7)
     assert b_seq.shape[1] == idx.shape[1] + 8
-    # Verify ZeroStateCache parity with gdn_conv + gdn2_decoupled + spinor_gdn + stream_attnres_only + relph_symploop
+    # Verify ZeroStateCache + forward_logits + POVD Cascade parity with ALL active Stage-2+Leg-5 gates
     cfg_full = ModelConfig(
         d=64, n_layers=6, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32,
         vocab_size=256, seq_len=64, chunk_size=16, use_xhc=True,
         loop_prelude=1, loop_core=4, loop_passes=2, shared_expert=True, doc_mask=False,
         gdn_conv=True, gdn2_decoupled=True, spinor_gdn=True, stream_attnres_only=True,
         rms_vis_scale=True, relph_symploop=True, attn_head_gate=True, attn_diff_gate=True,
-        shared_token_gate=True,
+        shared_token_gate=True, qk_l2_clip_threshold=2.0, gqa_log_scaling_alpha=0.12, gqa_log_scaling_n_floor=8,
     )
     mf = AureliusZeroLM(cfg_full).eval()
-    g_full, _ = greedy_generate(mf, idx, max_new_tokens=8, n_passes=2)
-    c_full, _ = cached_greedy_generate(mf, idx, max_new_tokens=8, n_passes=2)
+    with torch.no_grad():
+        mf.relph_blend.data.fill_(0.3)
+        for blk in mf.blocks:
+            if hasattr(blk.mix, "spinor_gamma_t"):
+                blk.mix.spinor_gamma_t.data.fill_(0.2)
+                blk.mix.spinor_gamma_p.data.fill_(0.2)
+        ce_full_ref = float(mf.forward_loss(idx, tgt, eval_passes=2).item())
+        lg_full_chk = forward_logits(mf, idx, n_passes=2)
+        ce_full_chk = float(F.cross_entropy(lg_full_chk.reshape(-1, 256).float(), tgt.reshape(-1)).item())
+    assert abs(ce_full_ref - ce_full_chk) < 1e-5, f"Full forward_logits relph/gqa mismatch: {ce_full_ref} vs {ce_full_chk}"
+    g_full, _ = greedy_generate(mf, idx, max_new_tokens=10, n_passes=2)
+    c_full, _ = cached_greedy_generate(mf, idx, max_new_tokens=10, n_passes=2)
     assert torch.equal(g_full, c_full), "Full Stage-2+Leg5 ZeroStateCache parity mismatch!"
+    bd_f = BlockDiffusionDrafter(d=cfg_full.d, vocab_size=cfg_full.vocab_size, block_size=6, n_steps=2)
+    cas_stats_all = {}
+    for tau in (0.0, 0.25, 0.99):
+        cas_seq, cas_st = cascade_pm_ssd_generate(mf, bd_f, idx, max_new_tokens=10, verify_passes=2, gamma=6, tau_p1=tau, temperature=0.0)
+        assert torch.equal(c_full, cas_seq), f"Cascade POVD greedy mismatch at tau={tau}!"
+        cas_stats_all[f"tau_{tau}"] = cas_st
+    m2_seq, m2_st = single_ckpt_pm_ssd_generate(mf, idx, max_new_tokens=10, verify_passes=2, gamma=4)
+    assert torch.equal(c_full, m2_seq), "Mode-2 single_ckpt_pm_ssd parity mismatch!"
+    sc_seq, sc_st = cascade_pm_ssd_generate(mf, bd_f, idx, max_new_tokens=10, verify_passes=2, gamma=6, tau_p1=0.65, temperature=0.8, top_k=10, top_p=0.92)
+    assert sc_seq.shape == (1, idx.shape[1] + 10) and sc_st["final_pos"] == idx.shape[1] + 9
+    # Verify act_ckpt=True + PassAwareLoRALinear exact gradient parity
+    from train_stage3_opd import attach_all_linear_lora
+    m_ac1 = AureliusZeroLM(cfg).train()
+    m_ac2 = AureliusZeroLM(cfg).train()
+    m_ac2.load_state_dict(m_ac1.state_dict())
+    attach_all_linear_lora(m_ac1, rank=4, expert_rank=1, per_pass_lora=True, n_passes=3)
+    attach_all_linear_lora(m_ac2, rank=4, expert_rank=1, per_pass_lora=True, n_passes=3)
+    m_ac2.load_state_dict(m_ac1.state_dict())
+    with torch.no_grad():
+        for mm in (m_ac1, m_ac2):
+            for n_p, p_p in mm.named_parameters():
+                if p_p.requires_grad and (n_p.endswith(".B") or n_p.endswith("_B")):
+                    p_p.fill_(0.02)
+    l1_ac = F.cross_entropy(forward_logits(m_ac1, idx, n_passes=3, act_ckpt=False).reshape(-1, 256).float(), tgt.reshape(-1))
+    l1_ac.backward()
+    l2_ac = F.cross_entropy(forward_logits(m_ac2, idx, n_passes=3, act_ckpt=True).reshape(-1, 256).float(), tgt.reshape(-1))
+    l2_ac.backward()
+    max_ac_gdiff = max(
+        float((p1.grad - p2.grad).abs().max().item())
+        for (n1, p1), (_, p2) in zip(m_ac1.named_parameters(), m_ac2.named_parameters())
+        if p1.requires_grad and p1.grad is not None and p2.grad is not None
+    )
+    assert max_ac_gdiff < 1e-5, f"act_ckpt + PassAwareLoRA grad mismatch: {max_ac_gdiff}"
     out = {
         "SERVE_ZERO_SPEC_SMOKE": "PASS",
         "ce_diff": round(abs(ce_ref - ce_chk), 8),
+        "full_relph_gqa_ce_diff": round(abs(ce_full_ref - ce_full_chk), 8),
+        "act_ckpt_pass_lora_grad_diff": round(max_ac_gdiff, 8),
         "lossless_parity": True,
         "adaptive_parity": True,
         "cached_parity": True,
         "full_stage2_leg5_cached_parity": True,
+        "cascade_povd_parity": True,
+        "mode2_pm_ssd_parity": True,
         "bd_dspark_parity": True,
         "batched_cached_sample_pass": True,
         "bon_pass": True,
-        "cached_stats": c2_stats,
-        "bd_stats": bd_stats,
-        "spec_stats": s_stats,
-        "adaptive_stats": a_stats,
-        "taps_stats": t_stats,
-        "bon_stats": b_stats,
+        "cascade_stats": cas_stats_all,
+        "mode2_stats": m2_st,
+        "stochastic_cascade_stats": sc_st,
     }
     print(json.dumps(out))
     return out

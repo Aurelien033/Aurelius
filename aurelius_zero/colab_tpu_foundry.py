@@ -257,6 +257,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
             logits_r_sel = logits_r
         probs_r = jax.nn.softmax(logits_r, axis=-1)
         idx_r = jnp.argmax(logits_r_sel, axis=-1)
+        load_b = jnp.mean(jax.nn.one_hot(idx_r, cfg.n_experts, dtype=jnp.float32), axis=(0, 1))
         w_r = jnp.take_along_axis(probs_r, idx_r[..., None], axis=-1)[..., 0].astype(h.dtype)
         exp_out = jnp.zeros_like(xm)
         for e in range(cfg.n_experts):
@@ -286,7 +287,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
             I4 = jnp.eye(4, dtype=jnp.float32)
             Q = jnp.linalg.solve(I4 + 0.5 * S, I4 - 0.5 * S).astype(h.dtype)
             h = jnp.einsum("ij,btjd->btid", Q, h)
-        return h
+        return h, load_b
 
     def chunk_ce(out, head_w, y):
         B, T, D = out.shape
@@ -326,52 +327,93 @@ def run_foundry(args: argparse.Namespace) -> dict:
             kl_m = tm * (jnp.log(tm) - jnp.log(sm)) + (1.0 - tm) * (jnp.log(1.0 - tm) - jnp.log(1.0 - sm))
         return jnp.mean(kl_sup + kl_m)
 
-    def hidden_fwd(params, x, n_passes: int, loop_beta: float, pass_gated_cayley: bool, k_train: int, gdhc_mode="none", use_lora=False, lora_scale=1.0, use_head_gate=False, use_conv7=False, swa_window=0, router_biases=None):
+    def hidden_fwd(params, x, n_passes: int, loop_beta: float, pass_gated_cayley: bool, k_train: int, gdhc_mode="none", use_lora=False, lora_scale=1.0, use_head_gate=False, use_conv7=False, swa_window=0, router_biases=None, tbptd_nm=False, tbptd_nm_alpha=1.0):
         h0 = params["emb"][x]
         B, T, D = h0.shape
         h = jnp.zeros((B, T, 4, D), dtype=h0.dtype).at[:, :, 0, :].set(h0)
         p_end, c_end = cfg.loop_prelude, cfg.loop_prelude + cfg.loop_core
+        layer_loads = [jnp.zeros((cfg.n_experts,), dtype=jnp.float32) for _ in range(cfg.n_layers)]
+        layer_counts = [0 for _ in range(cfg.n_layers)]
         def _rb(i):
             return None if router_biases is None else router_biases[i]
         def _swa(i):
             return swa_window if (swa_window > 0 and (i % 2 == 0)) else 0
         for i in range(p_end):
-            h = block_fwd(h, params["blocks"][i], 0, False, k_train, gdhc_mode=gdhc_mode, use_lora=False, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=_swa(i), r_bias=_rb(i))
+            h, lb = block_fwd(h, params["blocks"][i], 0, False, k_train, gdhc_mode=gdhc_mode, use_lora=False, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=_swa(i), r_bias=_rb(i))
+            layer_loads[i] = layer_loads[i] + lb
+            layer_counts[i] += 1
+        h_pre = jax.lax.stop_gradient(h)
         for p_idx in range(n_passes):
+            if tbptd_nm and p_idx >= 1:
+                rms_pre = jnp.sqrt(jnp.mean(h_pre.astype(jnp.float32) ** 2, axis=(-2, -1), keepdims=True) + 1e-6)
+                rms_cur = jnp.sqrt(jnp.mean(jax.lax.stop_gradient(h).astype(jnp.float32) ** 2, axis=(-2, -1), keepdims=True) + 1e-6)
+                log_r = jnp.clip(jnp.log(rms_pre) - jnp.log(rms_cur), -4.0, 4.0)
+                h = h * jnp.exp(tbptd_nm_alpha * log_r).astype(h.dtype)
             h_prev = h
             for i in range(p_end, c_end):
-                h = block_fwd(h, params["blocks"][i], p_idx, pass_gated_cayley, k_train, gdhc_mode=gdhc_mode, use_lora=use_lora, lora_scale=lora_scale, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=_swa(i), r_bias=_rb(i))
+                h, lb = block_fwd(h, params["blocks"][i], p_idx, pass_gated_cayley, k_train, gdhc_mode=gdhc_mode, use_lora=use_lora, lora_scale=lora_scale, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=_swa(i), r_bias=_rb(i))
+                layer_loads[i] = layer_loads[i] + lb
+                layer_counts[i] += 1
             if loop_beta < 1.0 and p_idx >= 1:
                 h = (1.0 - loop_beta) * h_prev + loop_beta * h
+            if tbptd_nm and p_idx < (n_passes - 1):
+                h = jax.lax.stop_gradient(h)
         for i in range(c_end, cfg.n_layers):
-            h = block_fwd(h, params["blocks"][i], 0, False, k_train, gdhc_mode=gdhc_mode, use_lora=False, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=_swa(i), r_bias=_rb(i))
-        return rmsnorm(h[:, :, 0, :], params["norm"]), h
+            h, lb = block_fwd(h, params["blocks"][i], 0, False, k_train, gdhc_mode=gdhc_mode, use_lora=False, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=_swa(i), r_bias=_rb(i))
+            layer_loads[i] = layer_loads[i] + lb
+            layer_counts[i] += 1
+        avg_loads = [layer_loads[i] / float(max(1, layer_counts[i])) for i in range(cfg.n_layers)]
+        return rmsnorm(h[:, :, 0, :], params["norm"]), h, avg_loads
 
-    def loss_fn(params, x, y, n_passes: int, loop_beta: float, pass_gated_cayley: bool, k_train: int, gdhc_mode="none", use_lora=False, lora_scale=1.0, use_head_gate=False, use_conv7=False, swa_window=0, router_biases=None, kd_mode="none"):
-        out, _ = hidden_fwd(params, x, n_passes, loop_beta, pass_gated_cayley, k_train, gdhc_mode=gdhc_mode, use_lora=use_lora, lora_scale=lora_scale, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=swa_window, router_biases=router_biases)
+    def loss_fn(params, x, y, n_passes: int, loop_beta: float, pass_gated_cayley: bool, k_train: int, gdhc_mode="none", use_lora=False, lora_scale=1.0, use_head_gate=False, use_conv7=False, swa_window=0, router_biases=None, kd_mode="none", tbptd_nm=False, tbptd_nm_alpha=1.0):
+        out, _, avg_loads = hidden_fwd(params, x, n_passes, loop_beta, pass_gated_cayley, k_train, gdhc_mode=gdhc_mode, use_lora=use_lora, lora_scale=lora_scale, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=swa_window, router_biases=router_biases, tbptd_nm=tbptd_nm, tbptd_nm_alpha=tbptd_nm_alpha)
         ce = chunk_ce(out, params["head"], y)
         if kd_mode == "none":
-            return ce
-        out_p1, _ = hidden_fwd(params, x, 1, loop_beta, pass_gated_cayley, k_train, gdhc_mode=gdhc_mode, use_lora=use_lora, lora_scale=lora_scale, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=swa_window, router_biases=router_biases)
+            return ce, avg_loads
+        out_p1, _, _ = hidden_fwd(params, x, 1, loop_beta, pass_gated_cayley, k_train, gdhc_mode=gdhc_mode, use_lora=use_lora, lora_scale=lora_scale, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=swa_window, router_biases=router_biases)
         sl_kd = (out_p1[:, : min(128, x.shape[1])] @ params["head"].T).astype(jnp.float32)
         tl_kd = jax.lax.stop_gradient((out[:, : min(128, x.shape[1])] @ params["head"].T).astype(jnp.float32))
         ce_p1 = jnp.mean(-jnp.take_along_axis(jax.nn.log_softmax(sl_kd, axis=-1), y[:, : min(128, x.shape[1]), None], axis=-1)[..., 0])
         if kd_mode == "ce_only":
-            return ce + 0.1 * ce_p1
+            return ce + 0.1 * ce_p1, avg_loads
         if kd_mode == "full_kl":
             lps = jax.nn.log_softmax(sl_kd, axis=-1)
             lpt = jax.nn.log_softmax(tl_kd, axis=-1)
             kl = jnp.mean(jnp.sum(jnp.exp(lpt) * (lpt - lps), axis=-1))
-            return ce + 0.1 * ce_p1 + 0.1 * kl
+            return ce + 0.1 * ce_p1 + 0.1 * kl, avg_loads
         if kd_mode == "dtopk64_fwd":
-            return ce + 0.1 * ce_p1 + 0.1 * decoupled_topk_kl_jax(sl_kd, tl_kd, topk=64, reverse=False)
-        return ce + 0.1 * ce_p1 + 0.1 * decoupled_topk_kl_jax(sl_kd, tl_kd, topk=64, reverse=True)
+            return ce + 0.1 * ce_p1 + 0.1 * decoupled_topk_kl_jax(sl_kd, tl_kd, topk=64, reverse=False), avg_loads
+        return ce + 0.1 * ce_p1 + 0.1 * decoupled_topk_kl_jax(sl_kd, tl_kd, topk=64, reverse=True), avg_loads
 
-    def orth_update(g, steps=4, polar_express=False, fp32_orth=False):
+    def orth_update(g, steps=4, polar_express=False, fp32_orth=False, s8_orth=False):
         if g.ndim < 2:
             return g
+        trans = g.shape[-2] > g.shape[-1]
+        if s8_orth:
+            xf = g.astype(jnp.float32)
+            if trans:
+                xf = jnp.swapaxes(xf, -1, -2)
+            frob = jnp.maximum(jnp.linalg.norm(xf, axis=(-2, -1), keepdims=True), 1e-7)
+            x0 = xf / frob
+            A = x0 @ jnp.swapaxes(x0, -1, -2)
+            B = A @ A
+            s8 = jnp.power(jnp.maximum(jnp.sum(B * B, axis=(-2, -1), keepdims=True), 1e-30), 0.125)
+            alpha = jnp.minimum(1.0 / (1.01 * s8), 1e6)
+            coeffs = [
+                (8.2051, -22.9019, 16.4607),
+                (4.0664, -2.8612, 0.5184),
+                (3.9096, -2.8234, 0.5250),
+                (3.2856, -2.4153, 0.4853),
+                (2.2779, -1.6198, 0.3985),
+            ]
+            a0, b0, c0 = coeffs[0]
+            x = ((a0 * alpha) * x0 + ((b0 * (alpha ** 3)) * A + (c0 * (alpha ** 5)) * B) @ x0).astype(jnp.bfloat16)
+            for a, b, c in coeffs[1:steps]:
+                A_bf = x @ jnp.swapaxes(x, -1, -2)
+                x = a * x + (b * A_bf + c * (A_bf @ A_bf)) @ x
+            x = jnp.swapaxes(x, -1, -2) if trans else x
+            return x.astype(g.dtype)
         x = g.astype(jnp.float32 if fp32_orth else jnp.bfloat16)
-        trans = x.shape[-2] > x.shape[-1]
         if trans:
             x = jnp.swapaxes(x, -1, -2)
         denom = (jnp.linalg.norm(x, axis=(-2, -1), keepdims=True) * (1.01 if fp32_orth else 1.0)) + 1e-7
@@ -386,10 +428,11 @@ def run_foundry(args: argparse.Namespace) -> dict:
     def run_arm(
         name: str, tr_data: np.ndarray, val_sets: dict[str, np.ndarray], *,
         switch_frac=0.5, muon_lr=0.015, ssbr_eta=2e-3, adaptive_ssbr=True,
-        ns_steps=4, polar_express=False, fp32_orth=False, cautious_muon=False, qk_clip_cap=0.0,
+        ns_steps=4, polar_express=False, fp32_orth=False, s8_orth=False, cautious_muon=False, qk_clip_cap=0.0,
         loop_beta=1.0, pass_gated_cayley=False, stochastic_k=False,
         gdhc_mode="none", rb_mode="none", rb_lr=2e-4, lora_rank=0,
         use_head_gate=False, use_conv7=False, swa_window=0, kd_mode="none",
+        tbptd_mode="none",
     ):
         use_gdhc = (gdhc_mode != "none")
         use_lora = (lora_rank > 0)
@@ -419,12 +462,15 @@ def run_foundry(args: argparse.Namespace) -> dict:
         rv_state = [jnp.zeros((cfg.n_experts,), dtype=jnp.float32) for _ in range(cfg.n_layers)]
 
         def make_step_fn(n_passes: int):
+            use_tbptd = (tbptd_mode != "none") and (n_passes >= 2)
+            use_tbptd_nm = (tbptd_mode == "joint_nm_ramp") and (n_passes >= 2)
             @jax.jit
             def step_fn(p, mm, am, av, rbs, rvs, x, y, step_i):
-                loss, grads = jax.value_and_grad(loss_fn, argnums=0)(
+                nm_alpha = jnp.minimum(1.0, (step_i + 1.0) / 200.0) if use_tbptd_nm else 0.0
+                (loss, avg_loads), grads = jax.value_and_grad(loss_fn, argnums=0, has_aux=True)(
                     p, x, y, n_passes, loop_beta, pass_gated_cayley, 2,
                     gdhc_mode, use_lora, lora_scale, use_head_gate, use_conv7, swa_window,
-                    (rbs if rb_mode != "none" else None), kd_mode,
+                    (rbs if rb_mode != "none" else None), kd_mode, use_tbptd, nm_alpha,
                 )
                 gnorm = jnp.sqrt(sum(jnp.sum(g.astype(jnp.float32) ** 2) for g in jax.tree_util.tree_leaves(grads)))
                 clip = jnp.minimum(1.0, 1.0 / (gnorm + 1e-6))
@@ -434,13 +480,13 @@ def run_foundry(args: argparse.Namespace) -> dict:
                     ps = "/".join(str(z) for z in path)
                     if is_muon_key(ps, pv):
                         nm = 0.95 * mv + gv.astype(pv.dtype)
-                        u = orth_update(gv.astype(pv.dtype) + 0.95 * nm, steps=ns_steps, polar_express=polar_express, fp32_orth=fp32_orth)
+                        u = orth_update(gv.astype(pv.dtype) + 0.95 * nm, steps=ns_steps, polar_express=polar_express, fp32_orth=fp32_orth, s8_orth=s8_orth)
                         if cautious_muon:
                             mask = (u.astype(jnp.float32) * gv.astype(jnp.float32) > 0).astype(pv.dtype)
                             u = u * mask
                         damp = (ssbr_eta / (1.0 + gnorm)) if adaptive_ssbr else ssbr_eta
                         npv = pv * (1.0 - muon_lr * lr_s * (0.005 + damp)) - (muon_lr * lr_s) * u.astype(pv.dtype)
-                        if qk_clip_cap > 0.0 and (ps.endswith("/q") or ps.endswith("/k")):
+                        if qk_clip_cap > 0.0 and ("['q']" in ps or "['k']" in ps):
                             rms = jnp.sqrt(jnp.mean(npv.astype(jnp.float32) ** 2) + 1e-8)
                             sc = jnp.minimum(1.0, qk_clip_cap / rms).astype(pv.dtype)
                             npv = npv * sc
@@ -453,14 +499,10 @@ def run_foundry(args: argparse.Namespace) -> dict:
                 res = [upd(pp, pv, gv, mv, amv, avv) for (pp, pv), gv, mv, amv, avv in zip(flat_p, jax.tree_util.tree_leaves(grads), jax.tree_util.tree_leaves(mm), jax.tree_util.tree_leaves(am), jax.tree_util.tree_leaves(av))]
                 new_rbs, new_rvs = rbs, rvs
                 if rb_mode != "none":
-                    h_emb = p["emb"][x]
                     target = 1.0 / float(cfg.n_experts)
                     new_rbs, new_rvs = [], []
                     for bi in range(cfg.n_layers):
-                        lr_b = (h_emb @ p["blocks"][bi]["router"].T).astype(jnp.float32) + rbs[bi][None, None, :]
-                        idx_b = jnp.argmax(lr_b, axis=-1)
-                        load = jnp.array([jnp.mean((idx_b == e).astype(jnp.float32)) for e in range(cfg.n_experts)])
-                        err = target - load
+                        err = target - jax.lax.stop_gradient(avg_loads[bi])
                         if rb_mode == "sign":
                             new_rbs.append(jnp.clip(rbs[bi] + rb_lr * jnp.sign(err), -1.0, 1.0))
                             new_rvs.append(rvs[bi])
@@ -473,7 +515,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
                     jax.tree_util.tree_unflatten(td, [r[1] for r in res]),
                     jax.tree_util.tree_unflatten(td, [r[2] for r in res]),
                     jax.tree_util.tree_unflatten(td, [r[3] for r in res]),
-                    new_rbs, new_rvs, loss,
+                    new_rbs, new_rvs, loss, avg_loads,
                 )
             return step_fn
 
@@ -483,7 +525,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
 
         @jax.jit(static_argnums=(4,))
         def eval_out_fn(p, rbs, x, y, k_eval):
-            out, h_full = hidden_fwd(
+            out, h_full, _ = hidden_fwd(
                 p, x, k_eval, loop_beta, pass_gated_cayley, 2,
                 gdhc_mode, use_lora, lora_scale, use_head_gate, use_conv7, swa_window,
                 (rbs if rb_mode != "none" else None),
@@ -499,19 +541,22 @@ def run_foundry(args: argparse.Namespace) -> dict:
         max_steps = 3 if args.self_test else int(args.max_steps)
         t0 = time.time()
         step = 0
+        last_loads = None
         while (time.time() - t0) < budget and (max_steps <= 0 or step < max_steps):
             el = time.time() - t0
             if stochastic_k:
                 k_cur = (step % 3) + 1
             elif kd_mode != "none":
                 k_cur = 2
+            elif tbptd_mode != "none":
+                k_cur = 1 if (step % 20) < 7 else 2
             elif max_steps > 0:
                 k_cur = 1 if step < int(switch_frac * max_steps) else 2
             else:
                 k_cur = 1 if el < (switch_frac * budget) else 2
             i = (step * bs) % max(1, len(tr_data) - bs)
             batch = tr_data[i : i + bs]
-            params, muon_m, adam_m, adam_v, rb_state, rv_state, loss_v = step_fns[k_cur](
+            params, muon_m, adam_m, adam_v, rb_state, rv_state, loss_v, last_loads = step_fns[k_cur](
                 params, muon_m, adam_m, adam_v, rb_state, rv_state,
                 jnp.asarray(batch[:, :-1]), jnp.asarray(batch[:, 1:]), step,
             )
@@ -529,10 +574,18 @@ def run_foundry(args: argparse.Namespace) -> dict:
             "train_seqs": int(len(tr_data)),
             "epochs_seen": round((step * bs) / max(1, len(tr_data)), 3),
         }
+        if last_loads is not None and rb_mode != "none":
+            loads_np = np.stack([np.asarray(lb) for lb in last_loads], axis=0)
+            p_safe = np.clip(loads_np, 1e-8, 1.0)
+            ent = -np.sum(p_safe * np.log(p_safe), axis=-1) / math.log(float(cfg.n_experts))
+            row["router_ent"] = round(float(np.mean(ent)), 4)
+            row["router_max_skew"] = round(float(np.mean(np.max(loads_np, axis=-1) * float(cfg.n_experts))), 4)
+            rb_np = np.stack([np.asarray(rb) for rb in rb_state], axis=0)
+            row["rb_var"] = round(float(np.var(rb_np)), 6)
         has_nan = False
         for vname, vdata in val_sets.items():
-            n_vb = 1 if args.self_test else min(4, max(1, len(vdata) // bs))
-            max_p = 6 if args.suite in ("k1k2_switch_sweep", "pass_extrap_reg", "zamba_per_pass_lora_pretrain") else 4
+            n_vb = 1 if args.self_test else min(32, max(1, len(vdata) // bs))
+            max_p = 6 if args.suite in ("k1k2_switch_sweep", "pass_extrap_reg", "zamba_per_pass_lora_pretrain", "huginn_tbptd_v2_vs_full_k2") else 4
             pfx = "" if vname == "val" else f"{vname}_"
             vl_acc: dict[int, list[float]] = {p_eval: [] for p_eval in range(1, max_p + 1)}
             cm_acc: list[float] = []
@@ -628,6 +681,16 @@ def run_foundry(args: argparse.Namespace) -> dict:
         arms_out.append(run_arm("full_kl_010", tr_s, {"val": val_s}, kd_mode="full_kl"))
         arms_out.append(run_arm("decoupled_top64_fwd_010", tr_s, {"val": val_s}, kd_mode="dtopk64_fwd"))
         arms_out.append(run_arm("decoupled_top64_rev_010", tr_s, {"val": val_s}, kd_mode="dtopk64_rev"))
+    elif args.suite == "pe_mixed5_s8_vs_frob":
+        arms_out.append(run_arm("pe_bf16_4_base", tr_s, {"val": val_s}, ns_steps=4, polar_express=True))
+        arms_out.append(run_arm("pe_mixed5_frob", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, fp32_orth=True))
+        arms_out.append(run_arm("pe_mixed5_s8", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True))
+        arms_out.append(run_arm("pe_mixed5_s8_cautious", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True))
+    elif args.suite == "huginn_tbptd_v2_vs_full_k2":
+        arms_out.append(run_arm("k1_only", tr_s, {"val": val_s}, switch_frac=1.0))
+        arms_out.append(run_arm("full_k2_35_65", tr_s, {"val": val_s}, switch_frac=0.35))
+        arms_out.append(run_arm("tbptd_raw_35_65", tr_s, {"val": val_s}, tbptd_mode="raw"))
+        arms_out.append(run_arm("tbptd_joint_nm_ramp", tr_s, {"val": val_s}, tbptd_mode="joint_nm_ramp"))
 
     res = {"experiment": args.job_id, "suite": args.suite, "arms": arms_out}
     Path("results.json").write_text(json.dumps(res, indent=2))
@@ -654,6 +717,7 @@ def main() -> None:
         "k1k2_switch_sweep", "ssbr_lr_sweep", "pass_extrap_reg", "v3_anneal_mix", "muon_ns_steps_sweep",
         "gdhc_residual_retention", "smebu_router_balancing", "zamba_per_pass_lora_pretrain",
         "muon_ns3_stabilized_pe", "liquid_tri_hybrid_swa_conv", "opd_topk_self_distill_pretrain",
+        "pe_mixed5_s8_vs_frob", "huginn_tbptd_v2_vs_full_k2",
     ])
     ap.add_argument("--job-id", default="colab_tpu_foundry")
     ap.add_argument("--budget-s", type=float, default=540.0)

@@ -238,7 +238,22 @@
     {
       "id": "colab_tpu_opd_topk_self_distill_pretrain",
       "suite": "opd_topk_self_distill_pretrain",
-      "preferred_acct": "2"
+      "preferred_acct": "2",
+      "budget_s": 900
+    },
+    {
+      "id": "colab_tpu_pe_mixed5_s8_vs_frob",
+      "suite": "pe_mixed5_s8_vs_frob",
+      "preferred_acct": "1",
+      "max_steps": 4000,
+      "budget_s": 720
+    },
+    {
+      "id": "colab_tpu_huginn_tbptd_v2_vs_full_k2",
+      "suite": "huginn_tbptd_v2_vs_full_k2",
+      "preferred_acct": "2",
+      "max_steps": 4000,
+      "budget_s": 720
     }
   ],
   "colab_gpu": [

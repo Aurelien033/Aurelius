@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import math
+import random
 import re
 import sys
 from pathlib import Path
@@ -13,19 +15,16 @@ import torch
 import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from ckpt_config_utils import load_aurelius_checkpoint
+from azr_selfplay_loop import azr_propose_reward, verify_math_boxed
+from ckpt_config_utils import _restore_fp32_router_buffers, load_aurelius_checkpoint
 from train_4b_a1b import AureliusZeroLM, ModelConfig
-from train_stage3_opd import attach_all_linear_lora, load_lora_adapter, save_lora_adapter
+from train_stage3_opd import attach_all_linear_lora, infer_lora_config_from_adapter, load_lora_adapter, save_lora_adapter
 from serve_zero_spec import cached_sample_generate, forward_logits
 
 
 def verify_exact_math(text: str, gold: str) -> float:
-    """AUR-VER-02 anti-reward-hack math verifier: rejects multi-distinct-boxed stuffing."""
-    boxes = [b.strip() for b in re.findall(r"\\boxed\{([^{}]+)\}", text)]
-    if len(set(boxes)) != 1:
-        return 0.0
-    norm = lambda s: re.sub(r"\s+", "", s).strip().lower()
-    return 1.0 if norm(boxes[0]) == norm(gold) else 0.0
+    """AUR-VER-02 anti-reward-hack math verifier (balanced nested braces + unique answer)."""
+    return 1.0 if verify_math_boxed(text, gold) else 0.0
 
 
 def verify_python_syntax(code: str) -> float:
@@ -40,20 +39,47 @@ def verify_python_syntax(code: str) -> float:
         return 0.0
 
 
-def grpo_group_advantages(rewards: list[float]) -> list[float] | None:
-    """Returns normalized advantages, or None when group has zero reward variance."""
-    t = torch.tensor(rewards, dtype=torch.float32)
-    std = float(t.std(unbiased=False).item())
-    if std < 1e-6:
+def group_advantages(rewards: list[float], mode: str = "dr_grpo", min_range: float = 1e-3) -> list[float] | None:
+    """Dr. GRPO (unbiased r - mean) or classic GRPO ((r - mean) / std)."""
+    if not rewards or (max(rewards) - min(rewards)) < min_range:
         return None
-    adv = (t - t.mean()) / std
-    return [float(x) for x in adv.tolist()]
+    t = torch.tensor(rewards, dtype=torch.float32)
+    centered = t - t.mean()
+    if mode == "grpo":
+        std = float(t.std(unbiased=False).item())
+        if std < 1e-6:
+            return None
+        return [float(x) for x in (centered / std).tolist()]
+    return [float(x) for x in centered.tolist()]
+
+
+def grpo_group_advantages(rewards: list[float]) -> list[float] | None:
+    return group_advantages(rewards, mode="grpo")
+
+
+def huberized_k3_kl(
+    logp_tok: torch.Tensor,
+    ref_logp_tok: torch.Tensor,
+    mask: torch.Tensor | None = None,
+    clamp: float = 4.0,
+    denom: float | None = None,
+) -> torch.Tensor:
+    """C1-smooth linearly extended Schulman k3 KL (non-negative, zero overflow, non-zero restoring grad)."""
+    x = ref_logp_tok.detach() - logp_tok
+    c = float(clamp)
+    ec_pos, ec_neg = math.exp(c), math.exp(-c)
+    x_mid = x.clamp(-c, c)
+    k3_mid = (torch.exp(x_mid) - 1.0) - x_mid
+    k3_hi = (ec_pos - 1.0 - c) + (ec_pos - 1.0) * (x - c)
+    k3_lo = (ec_neg - 1.0 + c) + (ec_neg - 1.0) * (x + c)
+    kl_tok = torch.where(x > c, k3_hi, torch.where(x < -c, k3_lo, k3_mid))
+    m = torch.ones_like(kl_tok) if mask is None else mask.float()
+    d = float(denom) if denom is not None else float(m.sum().clamp_min(1.0).item())
+    return (kl_tok * m).sum() / max(1.0, d)
 
 
 def schulman_k3_kl(logp_tok: torch.Tensor, ref_logp_tok: torch.Tensor, clamp: float = 4.0) -> torch.Tensor:
-    """Non-negative Schulman k3 KL estimator: E[exp(r) - 1 - r] with r = ref_logp - logp."""
-    log_r_kl = (ref_logp_tok - logp_tok).clamp(-clamp, clamp)
-    return ((torch.exp(log_r_kl) - 1.0) - log_r_kl).mean()
+    return huberized_k3_kl(logp_tok, ref_logp_tok, clamp=clamp)
 
 
 def tar_length_multiplier(length: int, allow: int = 96, scale: float = 128.0) -> float:
@@ -63,24 +89,48 @@ def tar_length_multiplier(length: int, allow: int = 96, scale: float = 128.0) ->
     return 1.0 / (1.0 + (float(length - allow) / max(1.0, float(scale))))
 
 
-def gspo_cispo_loss(
+def trust_gated_gspo_cispo_loss(
     logp_tok: torch.Tensor,
     old_logp_tok: torch.Tensor,
     adv: float,
+    mask: torch.Tensor | None = None,
     eps_low: float = 0.20,
     eps_high: float = 0.28,
     alpha_gspo: float = 0.5,
+    dual_clip_c: float = 3.0,
+    outer_low: float = 0.60,
+    outer_high: float = 1.56,
+    denom: float | None = None,
 ) -> torch.Tensor:
-    """Fused GSPO (arXiv:2507.18071) + CISPO (arXiv:2506.13585) + DAPO Clip-Higher surrogate.
+    """Trust-Gated GSPO + CISPO + Dual-Clip with EOS masking and DAPO/Dr.GRPO length debiasing."""
+    m = torch.ones_like(logp_tok) if mask is None else mask.float()
+    tok_count = m.sum().clamp_min(1.0)
+    log_r_tok = (logp_tok - old_logp_tok.detach()).clamp(-10.0, 10.0)
+    r_tok = torch.exp(log_r_tok)
+    adv_f = float(adv)
 
-    Uses detached clipped importance weights so low-probability reasoning fork tokens keep gradient.
-    """
-    log_r_tok = (logp_tok - old_logp_tok.detach()).clamp(-4.0, 4.0)
-    w_cispo = torch.exp(log_r_tok).detach().clamp(1.0 - eps_low, 1.0 + eps_high)
-    log_r_seq = log_r_tok.mean()
-    w_gspo = torch.exp(log_r_seq).detach().clamp(1.0 - eps_low, 1.0 + eps_high)
-    w_mix = alpha_gspo * w_gspo + (1.0 - alpha_gspo) * w_cispo
-    return -(w_mix * float(adv) * logp_tok).mean()
+    log_r_seq = ((log_r_tok * m).sum() / tok_count).clamp(-10.0, 10.0)
+    r_seq = torch.exp(log_r_seq)
+    r_seq_clip = r_seq.clamp(1.0 - eps_low, 1.0 + eps_high)
+    if adv_f >= 0.0:
+        gspo_obj = torch.minimum(r_seq * adv_f, r_seq_clip * adv_f)
+        active_gate = (r_tok.detach() <= outer_high).float()
+    else:
+        floor_t = torch.tensor(dual_clip_c * adv_f, device=logp_tok.device, dtype=logp_tok.dtype)
+        gspo_obj = torch.maximum(torch.minimum(r_seq * adv_f, r_seq_clip * adv_f), floor_t)
+        active_gate = (r_tok.detach() >= outer_low).float()
+
+    loss_gspo = -gspo_obj * (tok_count / float(denom)) if denom is not None else -gspo_obj
+    w_cispo = r_tok.detach().clamp(1.0 - eps_low, 1.0 + eps_high) * active_gate
+    loss_cispo = -(w_cispo * adv_f * logp_tok * m).sum() / (float(denom) if denom is not None else tok_count)
+    return alpha_gspo * loss_gspo + (1.0 - alpha_gspo) * loss_cispo
+
+
+def gspo_cispo_loss(
+    logp_tok: torch.Tensor, old_logp_tok: torch.Tensor, adv: float,
+    eps_low: float = 0.20, eps_high: float = 0.28, alpha_gspo: float = 0.5,
+) -> torch.Tensor:
+    return trust_gated_gspo_cispo_loss(logp_tok, old_logp_tok, adv, eps_low=eps_low, eps_high=eps_high, alpha_gspo=alpha_gspo)
 
 
 def run_smoke() -> None:
@@ -162,19 +212,36 @@ def run_smoke() -> None:
         attach_all_linear_lora(mr2, rank=16, expert_rank=1, per_pass_lora=True, n_passes=3)
         n_loaded = load_lora_adapter(mr2, ap)
         assert n_loaded == n_saved and n_saved > 0, f"Partial adapter chain: {n_loaded}/{n_saved}"
-    # Verify frozen init-adapter reference snapshot & multi-epoch off-policy ratio > 0
+    # Verify Huberized k3 KL keeps non-zero restoring gradient at +50.0 drift
+    lp_far = torch.tensor([-50.5], requires_grad=True)
+    kl_far = huberized_k3_kl(lp_far, torch.tensor([-0.5]))
+    kl_far.backward()
+    assert torch.isfinite(kl_far) and float(lp_far.grad.item()) < -10.0, f"Huberized k3 dead grad: {lp_far.grad}"
+    # Verify Dr. GRPO does not amplify tiny TAR differences by 340x
+    adv_dr = group_advantages([1.0] * 7 + [1.0 - 0.00775], mode="dr_grpo")
+    assert adv_dr is not None and abs(adv_dr[-1]) < 0.02, f"Dr. GRPO over-amplified TAR: {adv_dr}"
+    # Verify exact EOS mask zeroes post-EOS gradients
+    lp_eos = torch.tensor([-1.0, -1.0, -2.0, -2.0], requires_grad=True)
+    mk_eos = torch.tensor([1.0, 1.0, 0.0, 0.0])
+    l_eos = trust_gated_gspo_cispo_loss(lp_eos, lp_eos.detach(), adv=1.0, mask=mk_eos) + 0.2 * huberized_k3_kl(lp_eos, lp_eos.detach() - 1.0, mask=mk_eos)
+    l_eos.backward()
+    assert float(lp_eos.grad[2:].abs().max().item()) == 0.0, f"Post-EOS grad leak: {lp_eos.grad}"
+
+    # Verify frozen init-adapter reference snapshot perturbs actual .B/_B tensors
     m_ref_chk = AureliusZeroLM(cfg_r).train()
     attach_all_linear_lora(m_ref_chk, rank=4, expert_rank=1, per_pass_lora=True, n_passes=2)
+    n_b_matched = 0
     with torch.no_grad():
         for n_p, p_p in m_ref_chk.named_parameters():
-            if p_p.requires_grad and "lora_b" in n_p:
+            if p_p.requires_grad and (n_p.endswith(".B") or n_p.endswith("_B")):
                 p_p.fill_(0.05)
+                n_b_matched += 1
+    assert n_b_matched > 0, "Expected >0 LoRA .B/_B parameters!"
     t_named = [(n_p, p_p) for n_p, p_p in m_ref_chk.named_parameters() if p_p.requires_grad]
     ref_snap = {n_p: p_p.detach().clone() for n_p, p_p in t_named}
     with torch.no_grad():
         lg_opd = forward_logits(m_ref_chk, pr_t, n_passes=2)[:, -4:, :].float()
         lp_opd = F.log_softmax(lg_opd, dim=-1).gather(-1, pr_t[:, -4:].unsqueeze(-1)).squeeze(-1)
-        # Perturb current policy weights to simulate RLVR drift
         for _, p_p in t_named:
             p_p.add_(0.02)
         cur_bak = {n_p: p_p.detach().clone() for n_p, p_p in t_named}
@@ -188,32 +255,55 @@ def run_smoke() -> None:
                 p_p.data.copy_(cur_bak[n_p])
     ref_snap_diff = float((lp_opd - lp_snap).abs().max().item())
     assert ref_snap_diff < 1e-5, f"Frozen OPD ref snapshot mismatch: {ref_snap_diff}"
-    # Verify 2-epoch inner PPO update produces ratio != 1.0 on epoch 2
-    opt_chk = torch.optim.AdamW([p_p for _, p_p in t_named], lr=1e-2)
+
+    # Verify per-rollout grad accum matches stacked backward
     seq_chk = torch.randint(2, 256, (2, 10))
     tgt_chk = seq_chk[:, 6:]
     with torch.no_grad():
         old_lp_chk = F.log_softmax(forward_logits(m_ref_chk, seq_chk[:, :-1], n_passes=2)[:, 5:, :].float(), dim=-1).gather(-1, tgt_chk.unsqueeze(-1)).squeeze(-1)
+    m_ref_chk.zero_grad(set_to_none=True)
+    l_stack = 0.5 * (
+        trust_gated_gspo_cispo_loss(
+            F.log_softmax(forward_logits(m_ref_chk, seq_chk[0:1, :-1], n_passes=2)[:, 5:, :].float(), dim=-1).gather(-1, tgt_chk[0:1].unsqueeze(-1)).squeeze(-1),
+            old_lp_chk[0:1], 1.0,
+        ) + trust_gated_gspo_cispo_loss(
+            F.log_softmax(forward_logits(m_ref_chk, seq_chk[1:2, :-1], n_passes=2)[:, 5:, :].float(), dim=-1).gather(-1, tgt_chk[1:2].unsqueeze(-1)).squeeze(-1),
+            old_lp_chk[1:2], -1.0,
+        )
+    )
+    l_stack.backward()
+    g_stack = [p.grad.detach().clone() for _, p in t_named if p.grad is not None]
+    m_ref_chk.zero_grad(set_to_none=True)
+    for gi, adv_i in ((0, 1.0), (1, -1.0)):
+        lp_i = F.log_softmax(forward_logits(m_ref_chk, seq_chk[gi : gi + 1, :-1], n_passes=2)[:, 5:, :].float(), dim=-1).gather(-1, tgt_chk[gi : gi + 1].unsqueeze(-1)).squeeze(-1)
+        (0.5 * trust_gated_gspo_cispo_loss(lp_i, old_lp_chk[gi : gi + 1], adv_i)).backward()
+    g_acc = [p.grad.detach().clone() for _, p in t_named if p.grad is not None]
+    acc_gdiff = max(float((a - b).abs().max().item()) for a, b in zip(g_stack, g_acc))
+    assert acc_gdiff < 1e-5, f"Per-rollout grad accum mismatch: {acc_gdiff}"
+
+    # Verify 2-epoch inner PPO update produces ratio != 1.0 on epoch 2
+    opt_chk = torch.optim.AdamW([p_p for _, p_p in t_named], lr=1e-2)
     max_ep2_ratio_dev = 0.0
     for ep_i in range(2):
-        opt_chk.zero_grad()
-        cur_lp_chk = F.log_softmax(forward_logits(m_ref_chk, seq_chk[:, :-1], n_passes=2)[:, 5:, :].float(), dim=-1).gather(-1, tgt_chk.unsqueeze(-1)).squeeze(-1)
-        if ep_i == 1:
-            max_ep2_ratio_dev = float((torch.exp(cur_lp_chk - old_lp_chk) - 1.0).abs().max().item())
-        l_chk = 0.5 * (
-            gspo_cispo_loss(cur_lp_chk[0:1], old_lp_chk[0:1], 1.0)
-            + gspo_cispo_loss(cur_lp_chk[1:2], old_lp_chk[1:2], -1.0)
-        )
-        l_chk.backward()
+        opt_chk.zero_grad(set_to_none=True)
+        for gi, adv_i in ((0, 1.0), (1, -1.0)):
+            cur_lp_chk = F.log_softmax(forward_logits(m_ref_chk, seq_chk[gi : gi + 1, :-1], n_passes=2)[:, 5:, :].float(), dim=-1).gather(-1, tgt_chk[gi : gi + 1].unsqueeze(-1)).squeeze(-1)
+            if ep_i == 1:
+                max_ep2_ratio_dev = max(max_ep2_ratio_dev, float((torch.exp(cur_lp_chk - old_lp_chk[gi : gi + 1]) - 1.0).abs().max().item()))
+            (0.5 * trust_gated_gspo_cispo_loss(cur_lp_chk, old_lp_chk[gi : gi + 1], adv_i)).backward()
         opt_chk.step()
     assert max_ep2_ratio_dev > 1e-5, f"Epoch 2 ratio did not deviate from 1.0: {max_ep2_ratio_dev}"
     print(json.dumps({
         "STAGE3_RLVR_SMOKE": "PASS",
         "rank": 1,
         "wrapped_layers": n_wrapped,
+        "b_tensors_perturbed": n_b_matched,
         "pg_loss": round(float(pg_loss.item()), 4),
         "old_vs_cur_logp_diff": round(logp_diff, 8),
         "ref_snap_diff": round(ref_snap_diff, 8),
+        "grad_accum_max_diff": round(acc_gdiff, 8),
+        "huber_k3_far_grad": round(float(lp_far.grad.item()), 4),
+        "dr_grpo_tar_adv": round(float(adv_dr[-1]), 6),
         "ep2_max_ratio_dev": round(max_ep2_ratio_dev, 6),
         "chain_adapter_keys": f"{n_loaded}/{n_saved}",
         "tokenizer_32k_verified": tok is not None,
@@ -290,14 +380,23 @@ def run_rlvr_loop(args) -> dict:
     cfg.doc_mask = False
     if device == "cuda":
         m = m.bfloat16()
-    n_wrapped = attach_all_linear_lora(m, rank=args.lora_rank, expert_rank=args.expert_rank, per_pass_lora=args.per_pass_lora, n_passes=3)
+        _restore_fp32_router_buffers(m)
+    lora_rank, expert_rank, per_pass_lora, n_passes_ad = args.lora_rank, args.expert_rank, args.per_pass_lora, 3
+    if args.init_adapter is not None:
+        assert args.init_adapter.is_file(), f"--init-adapter not found: {args.init_adapter}"
+        if getattr(args, "auto_adapter_cfg", True):
+            acfg = infer_lora_config_from_adapter(args.init_adapter)
+            lora_rank, expert_rank, per_pass_lora, n_passes_ad = acfg["lora_rank"], acfg["expert_rank"], acfg["per_pass_lora"], acfg["n_passes"]
+    n_wrapped = attach_all_linear_lora(m, rank=lora_rank, expert_rank=expert_rank, per_pass_lora=per_pass_lora, n_passes=n_passes_ad)
     init_adapter_keys = 0
-    if args.init_adapter is not None and args.init_adapter.exists():
+    if args.init_adapter is not None:
         from safetensors import safe_open
         with safe_open(str(args.init_adapter), framework="pt", device="cpu") as f:
             init_adapter_total = len(list(f.keys()))
         init_adapter_keys = load_lora_adapter(m, args.init_adapter)
-        assert init_adapter_keys > 0, f"Loaded 0 keys from --init-adapter {args.init_adapter}"
+        assert init_adapter_keys == init_adapter_total and init_adapter_total > 0, (
+            f"Partial adapter load: {init_adapter_keys}/{init_adapter_total} from {args.init_adapter}"
+        )
         print(json.dumps({"init_adapter": str(args.init_adapter), "init_adapter_loaded": init_adapter_keys, "init_adapter_total": init_adapter_total}), flush=True)
     trainable_named = [(n, p) for n, p in m.named_parameters() if p.requires_grad]
     trainable_params = [p for _, p in trainable_named]
@@ -305,53 +404,73 @@ def run_rlvr_loop(args) -> dict:
     opt = torch.optim.AdamW(trainable_params, lr=args.lr)
     rollout_passes = min(2, max(1, cfg.loop_passes))
     ppo_epochs = max(1, int(getattr(args, "ppo_epochs", 3)))
+    adv_mode = getattr(args, "adv_mode", "dr_grpo")
+    len_norm = getattr(args, "len_norm", "dapo_tok")
+    target_kl = float(getattr(args, "target_kl", 0.05))
+    max_resample_tries = max(1, int(getattr(args, "max_resample_tries", 3)))
+    use_act_ckpt = bool(getattr(args, "act_ckpt", device == "cuda"))
 
     tok = None if args.tiny_demo else _load_tokenizer(args.tokenizer)
-    import random
     svs_rng = random.Random(42)
+    eoc_queue: list[tuple[float, dict]] = []
+    ep_cursor = 0
     updated_steps, skipped_zero_var, svs_added = 0, 0, 0
     last_loss = 0.0
     for step in range(args.steps):
-        ep = episodes[step % len(episodes)]
-        p_ids = _encode_text(ep["prompt"], cfg.vocab_size, tok=tok, max_len=max(16, cfg.seq_len - args.max_new_tokens - 2))
-        prompt_t = torch.tensor([p_ids], dtype=torch.long, device=device)
-
-        m.eval()
-        with torch.no_grad():
-            batch_prompt = prompt_t.expand(args.group_size, -1).contiguous()
-            seqs_b, old_logps_b = cached_sample_generate(
-                m, batch_prompt, max_new_tokens=args.max_new_tokens,
-                temperature=args.temperature, n_passes=rollout_passes,
-            )
-            rollouts = [seqs_b[g_i : g_i + 1] for g_i in range(args.group_size)]
-            old_logps = [old_logps_b[g_i : g_i + 1] for g_i in range(args.group_size)]
-            rewards = []
-            for g_i in range(args.group_size):
-                comp_ids = seqs_b[g_i, len(p_ids) :].tolist()
-                base_r = score_episode(ep["family"], _decode_text(comp_ids, tok=tok), ep.get("gold_answer", ""), spec=ep.get("spec"))
-                # TAR shaping: preserve full reward inside allowance, smooth hyperbolic decay beyond
-                eff_len = len(comp_ids)
-                if cfg.eos_id in comp_ids:
-                    eff_len = comp_ids.index(cfg.eos_id) + 1
-                if base_r > 0.0:
-                    base_r = base_r * tar_length_multiplier(eff_len, allow=args.tar_allow, scale=args.tar_scale)
-                rewards.append(base_r)
-
-        mean_r = sum(rewards) / max(1, len(rewards))
-        if 0.0 < mean_r < 1.0:
-            episodes.append(mutate_svs_episode(ep, svs_rng))
-            svs_added += 1
-
-        adv = grpo_group_advantages(rewards)
-        if adv is None:
+        chosen = None
+        for attempt in range(max_resample_tries):
+            if eoc_queue and attempt > 0:
+                eoc_queue.sort(key=lambda pair: pair[0], reverse=True)
+                _, ep = eoc_queue.pop(0)
+            else:
+                ep = episodes[ep_cursor % len(episodes)]
+                ep_cursor += 1
+            p_ids = _encode_text(ep["prompt"], cfg.vocab_size, tok=tok, max_len=max(16, cfg.seq_len - args.max_new_tokens - 2))
+            prompt_t = torch.tensor([p_ids], dtype=torch.long, device=device)
+            m.eval()
+            with torch.no_grad():
+                batch_prompt = prompt_t.expand(args.group_size, -1).contiguous()
+                seqs_b, old_logps_b = cached_sample_generate(
+                    m, batch_prompt, max_new_tokens=args.max_new_tokens,
+                    temperature=args.temperature, n_passes=rollout_passes,
+                )
+                rollouts = [seqs_b[g_i : g_i + 1] for g_i in range(args.group_size)]
+                old_logps = [old_logps_b[g_i : g_i + 1] for g_i in range(args.group_size)]
+                rewards, masks = [], []
+                for g_i in range(args.group_size):
+                    comp_ids = seqs_b[g_i, len(p_ids) :].tolist()
+                    base_r = score_episode(ep["family"], _decode_text(comp_ids, tok=tok), ep.get("gold_answer", ""), spec=ep.get("spec"))
+                    eff_len = len(comp_ids)
+                    if cfg.eos_id in comp_ids:
+                        eff_len = comp_ids.index(cfg.eos_id) + 1
+                    mk = torch.zeros((1, len(comp_ids)), dtype=torch.float32, device=device)
+                    mk[0, :eff_len] = 1.0
+                    masks.append(mk)
+                    if base_r > 0.0:
+                        base_r = base_r * tar_length_multiplier(eff_len, allow=args.tar_allow, scale=args.tar_scale)
+                    rewards.append(base_r)
+            mean_r = sum(rewards) / max(1, len(rewards))
+            if 0.0 < mean_r < 1.0:
+                mut = mutate_svs_episode(ep, svs_rng)
+                eoc_queue.append((azr_propose_reward(mean_r), mut))
+                if len(eoc_queue) > 128:
+                    eoc_queue.sort(key=lambda pair: pair[0], reverse=True)
+                    del eoc_queue[128:]
+                svs_added += 1
+            adv = group_advantages(rewards, mode=adv_mode)
+            if adv is not None:
+                chosen = (ep, p_ids, rollouts, old_logps, masks, adv)
+                break
+        if chosen is None:
             skipped_zero_var += 1
             continue
+        ep, p_ids, rollouts, old_logps, masks, adv = chosen
 
-        m.train()
+        # Compute ref_logps in m.eval() (matching old_logps) before switching to m.train()
+        m.eval()
         lora_mods = [mod for mod in m.modules() if hasattr(mod, "scale") and hasattr(mod, "base")]
         saved_scales = [mod.scale for mod in lora_mods]
-        ref_logps = []
-        tgts = []
+        ref_logps, tgts = [], []
         with torch.no_grad():
             if ref_lora_snapshot is not None:
                 cur_backup = {n: p.detach().clone() for n, p in trainable_named}
@@ -379,27 +498,43 @@ def run_rlvr_loop(args) -> dict:
                     for mod, sc in zip(lora_mods, saved_scales):
                         mod.scale = sc
 
+        m.train()
+        total_active_toks = max(1.0, sum(float(mk.sum().item()) for mk in masks))
         for _ppo_ep in range(ppo_epochs):
-            opt.zero_grad()
-            pg_terms = []
+            opt.zero_grad(set_to_none=True)
+            ep_loss_val = 0.0
+            ep_kl_num = 0.0
             for g_i, seq in enumerate(rollouts):
-                logits = forward_logits(m, seq[:, :-1], n_passes=rollout_passes)[:, len(p_ids) - 1 :, :].float()
+                logits = forward_logits(m, seq[:, :-1], n_passes=rollout_passes, act_ckpt=use_act_ckpt)[:, len(p_ids) - 1 :, :].float()
                 logp_tok = F.log_softmax(logits, dim=-1).gather(-1, tgts[g_i].unsqueeze(-1)).squeeze(-1)
-                kl = schulman_k3_kl(logp_tok, ref_logps[g_i])
+                mk = masks[g_i]
+                denom_i = total_active_toks if len_norm == "dapo_tok" else (float(args.group_size * args.max_new_tokens) if len_norm == "dr_grpo" else None)
+                scale_i = 1.0 if denom_i is not None else (1.0 / float(len(rollouts)))
+                kl = huberized_k3_kl(logp_tok, ref_logps[g_i], mask=mk, denom=denom_i)
                 if args.loss_mode == "gspo_cispo":
-                    pg_term = gspo_cispo_loss(logp_tok, old_logps[g_i], adv[g_i], eps_low=args.eps_low, eps_high=args.eps_high, alpha_gspo=args.alpha_gspo)
+                    pg_term = trust_gated_gspo_cispo_loss(
+                        logp_tok, old_logps[g_i], adv[g_i], mask=mk,
+                        eps_low=args.eps_low, eps_high=args.eps_high, alpha_gspo=args.alpha_gspo, denom=denom_i,
+                    )
                 else:
-                    pg_term = -adv[g_i] * logp_tok.mean()
-                pg_terms.append(pg_term + args.kl_beta * kl)
-            loss = torch.stack(pg_terms).mean()
-            assert torch.isfinite(loss), f"Non-finite RLVR loss at step {step}: {loss}"
-            loss.backward()
+                    pg_term = -(adv[g_i] * logp_tok * mk).sum() / (denom_i if denom_i is not None else mk.sum().clamp_min(1.0))
+                term = (pg_term + args.kl_beta * kl) * scale_i
+                assert torch.isfinite(term), f"Non-finite RLVR term at step {step}, g={g_i}"
+                term.backward()
+                ep_loss_val += float(term.item())
+                with torch.no_grad():
+                    ep_kl_num += float((0.5 * (logp_tok - old_logps[g_i]).pow(2) * mk).sum().item())
             torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
             opt.step()
-            last_loss = round(float(loss.item()), 4)
+            last_loss = round(ep_loss_val, 4)
+            if target_kl > 0.0 and (ep_kl_num / total_active_toks) > target_kl:
+                break
         updated_steps += 1
 
-    n_keys = save_lora_adapter(m, args.out_adapter) if args.out_adapter is not None else 0
+    n_keys = save_lora_adapter(
+        m, args.out_adapter,
+        meta={"lora_rank": lora_rank, "expert_rank": expert_rank, "per_pass_lora": per_pass_lora, "n_passes": n_passes_ad},
+    ) if args.out_adapter is not None else 0
     out = {
         "STAGE3_RLVR_REAL_LOOP_PASS": True,
         "device": device,
@@ -446,6 +581,12 @@ def main() -> None:
     ap.add_argument("--tar-allow", type=int, default=96)
     ap.add_argument("--tar-scale", type=float, default=128.0)
     ap.add_argument("--ppo-epochs", type=int, default=3)
+    ap.add_argument("--adv-mode", choices=("dr_grpo", "grpo"), default="dr_grpo")
+    ap.add_argument("--len-norm", choices=("dapo_tok", "dr_grpo", "mean"), default="dapo_tok")
+    ap.add_argument("--target-kl", type=float, default=0.05)
+    ap.add_argument("--max-resample-tries", type=int, default=3)
+    ap.add_argument("--act-ckpt", action="store_true", default=False)
+    ap.add_argument("--auto-adapter-cfg", action="store_true", default=True)
     args = ap.parse_args()
     if args.smoke:
         run_smoke()

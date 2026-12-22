@@ -85,7 +85,7 @@ def parse_colab_usage(acct_key: str) -> tuple[float, int]:
         asg = int(m_asg.group(1)) if m_asg else 0
         return bal, asg
     except Exception:
-        return 0.0, 0
+        return 0.0, 1
 
 
 def reconcile_kaggle(queue: dict, state: dict, dry_run: bool) -> None:
@@ -202,11 +202,11 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
             (REPORTS_DIR / f"{jid}.json").write_text(json.dumps(payload, indent=2) + "\n")
             jinfo["status"] = "completed"
             jinfo["finished_at"] = now
-        elif any(k in txt for k in ("HTTP 503", "capacity", "Backend rejected", "timed out", "TimeoutError")):
+        elif any(k in txt for k in ("HTTP 503", "capacity", "Backend rejected", "timed out", "TimeoutError", "ConnectionClosed", "Runtime disconnected", "broken pipe")):
             c_accts_acct = c_accts.setdefault(jinfo["acct"], {})
             if jinfo.get("mode") == "tpu":
                 c_accts_acct["prefer_t4_until"] = now + 1800.0
-                c_accts_acct["cooldown_until"] = now + 10.0
+                c_accts_acct["cooldown_until"] = now
                 c_accts_acct["next_tpu"] = "V5E1"
             else:
                 c_accts_acct["prefer_t4_until"] = 0.0

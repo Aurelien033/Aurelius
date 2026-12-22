@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import tempfile
 from pathlib import Path
@@ -35,6 +36,95 @@ class PassAwareLoRALinear(nn.Module):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         p = min(self.cur_pass, self.n_passes - 1)
         return self.base(x) + F.linear(F.linear(x, self.A[p]), self.B[p]) * self.scale
+
+
+def _log1mexp(log_p: torch.Tensor) -> torch.Tensor:
+    """Numerically exact log(1 - exp(log_p)) for log_p <= 0."""
+    log_p = log_p.clamp(max=-1e-7)
+    return torch.where(
+        log_p < -math.log(2.0),
+        torch.log1p(-torch.exp(log_p)),
+        torch.log(-torch.expm1(log_p)),
+    )
+
+
+def compute_opd_gate(
+    student_logits: torch.Tensor,
+    teacher_logits: torch.Tensor,
+    targets: torch.Tensor | None = None,
+    tau_h: float = 0.5,
+    use_adv_mask: bool = True,
+    ignore_index: int = -100,
+) -> torch.Tensor:
+    """Entropy-reduction + teacher-advantage token gate in [0, 1]."""
+    with torch.no_grad():
+        log_ps = F.log_softmax(student_logits.float(), dim=-1)
+        log_pt = F.log_softmax(teacher_logits.float(), dim=-1)
+        h_s = -(log_ps.exp() * log_ps).sum(dim=-1)
+        h_t = -(log_pt.exp() * log_pt).sum(dim=-1)
+        w = ((h_s - h_t) / max(1e-3, float(tau_h))).clamp(0.0, 1.0)
+        if targets is not None:
+            valid = targets != ignore_index
+            w = w * valid.float()
+            if use_adv_mask:
+                safe_t = targets.clamp_min(0).unsqueeze(-1)
+                lp_s_y = log_ps.gather(-1, safe_t).squeeze(-1)
+                lp_t_y = log_pt.gather(-1, safe_t).squeeze(-1)
+                w = w * (lp_t_y > lp_s_y).float()
+        return w
+
+
+def union_topk_skewed_kl(
+    student_logits: torch.Tensor,
+    teacher_logits: torch.Tensor,
+    topk: int = 64,
+    temp: float = 1.0,
+    mode: str = "skewed_rkl",  # skewed_rkl | jsd | rkl | fkl
+    skew_alpha: float = 0.1,
+    token_weights: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Exact-partition Union Top-K Skewed-RKL / JSD in log-space."""
+    t = max(1e-3, float(temp))
+    sl = student_logits.float() / t
+    tl = teacher_logits.detach().float() / t
+    V = sl.shape[-1]
+    lse_s = torch.logsumexp(sl, dim=-1, keepdim=True)
+    lse_t = torch.logsumexp(tl, dim=-1, keepdim=True)
+    if topk <= 0 or topk >= V:
+        log_ps_all = sl - lse_s
+        log_pt_all = tl - lse_t
+    else:
+        k_t = max(1, (topk * 3) // 4)
+        k_s = max(1, topk - k_t)
+        _, idx_t = tl.topk(min(k_t, V), dim=-1)
+        sl_masked = sl.detach().scatter(-1, idx_t, float("-inf"))
+        _, idx_s = sl_masked.topk(min(k_s, V - idx_t.shape[-1]), dim=-1)
+        union_idx = torch.cat([idx_t, idx_s], dim=-1)
+        log_ps_u = sl.gather(-1, union_idx) - lse_s
+        log_pt_u = tl.gather(-1, union_idx) - lse_t
+        log_ps_tail = _log1mexp(torch.logsumexp(log_ps_u, dim=-1, keepdim=True))
+        log_pt_tail = _log1mexp(torch.logsumexp(log_pt_u, dim=-1, keepdim=True))
+        log_ps_all = torch.cat([log_ps_u, log_ps_tail], dim=-1)
+        log_pt_all = torch.cat([log_pt_u, log_pt_tail], dim=-1)
+    ps_all = log_ps_all.exp()
+    pt_all = log_pt_all.exp()
+    a = min(0.99, max(1e-4, float(skew_alpha)))
+    if mode == "skewed_rkl":
+        log_m = torch.logaddexp(math.log(1.0 - a) + log_pt_all, math.log(a) + log_ps_all.detach())
+        kl_tok = (ps_all * (log_ps_all - log_m)).sum(dim=-1)
+    elif mode == "jsd":
+        log_m = torch.logaddexp(math.log(a) + log_pt_all, math.log(1.0 - a) + log_ps_all)
+        kl_tok = (1.0 - a) * (ps_all * (log_ps_all - log_m)).sum(dim=-1) + a * (pt_all * (log_pt_all - log_m)).sum(dim=-1)
+    elif mode == "rkl":
+        kl_tok = (ps_all * (log_ps_all - log_pt_all)).sum(dim=-1)
+    else:
+        kl_tok = (pt_all * (log_pt_all - log_ps_all)).sum(dim=-1)
+    kl_tok = kl_tok.clamp(min=0.0)
+    if token_weights is not None:
+        w = token_weights.float().detach()
+        denom = w.sum().clamp_min(0.1 * float(w.numel()))
+        return ((kl_tok * w).sum() / denom) * (t * t)
+    return kl_tok.mean() * (t * t)
 
 
 def decoupled_topk_kl(
@@ -171,10 +261,38 @@ def load_lora_adapter(m: AureliusZeroLM, adapter_path: Path | str) -> int:
     return loaded
 
 
-def save_lora_adapter(m: AureliusZeroLM, out_path: Path) -> int:
+def infer_lora_config_from_adapter(adapter_path: Path | str) -> dict:
+    """Read metadata or infer exact (lora_rank, expert_rank, per_pass_lora, n_passes) from safetensors."""
+    from safetensors import safe_open
+    with safe_open(str(adapter_path), framework="pt", device="cpu") as f:
+        meta = f.metadata() or {}
+        if "lora_rank" in meta:
+            return {
+                "lora_rank": int(meta["lora_rank"]),
+                "expert_rank": int(meta.get("expert_rank", 1)),
+                "per_pass_lora": meta.get("per_pass_lora", "false").lower() == "true",
+                "n_passes": int(meta.get("n_passes", 3)),
+            }
+        per_pass, n_passes, lora_rank, expert_rank = False, 3, None, 0
+        for k in f.keys():
+            sh = tuple(f.get_slice(k).get_shape())
+            if k.endswith(".A") and ".moe.routers." not in k:
+                if len(sh) == 3:
+                    per_pass, n_passes = True, int(sh[0])
+                    if lora_rank is None:
+                        lora_rank = int(sh[1]) * n_passes
+                elif len(sh) == 2:
+                    lora_rank = int(sh[0])
+            elif k.endswith("_A"):
+                expert_rank = int(sh[2])
+        return {"lora_rank": lora_rank or 1, "expert_rank": expert_rank, "per_pass_lora": per_pass, "n_passes": n_passes}
+
+
+def save_lora_adapter(m: AureliusZeroLM, out_path: Path, meta: dict | None = None) -> int:
     sd = {k: v.detach().cpu() for k, v in m.state_dict().items() if k.endswith((".A", ".B", "_A", "_B"))}
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    save_file(sd, str(out_path))
+    str_meta = {str(k): str(v) for k, v in (meta or {}).items()}
+    save_file(sd, str(out_path), metadata=str_meta if str_meta else None)
     return len(sd)
 
 
@@ -218,19 +336,58 @@ def run_smoke() -> None:
     assert isinstance(m.blocks[1].mix.k_proj, PassAwareLoRALinear), "Expected PassAwareLoRALinear in core block!"
     assert m.blocks[1].mix.k_proj.B.abs().max().item() > 0.0, "PassAwareLoRALinear B did not update!"
 
+    # Verify union_topk_skewed_kl boundedness + split-backward identity + metadata roundtrip
+    sl_t = torch.randn(2, 16, cfg.vocab_size, requires_grad=True)
+    tl_t = torch.randn(2, 16, cfg.vocab_size)
+    tl_t[:, :, 0] = -40.0
+    w_g = compute_opd_gate(sl_t, tl_t, targets=tgt[:, :16], tau_h=0.5, use_adv_mask=True)
+    sk_kl = union_topk_skewed_kl(sl_t, tl_t, topk=64, mode="skewed_rkl", skew_alpha=0.1, token_weights=w_g)
+    assert torch.isfinite(sk_kl) and float(sk_kl.item()) <= math.log(10.0) + 1e-4
+
+    # Split Pass-3 -> Pass-1 backward identity check
+    m_j = AureliusZeroLM(cfg).train()
+    m_sp = AureliusZeroLM(cfg).train()
+    attach_all_linear_lora(m_j, rank=16, expert_rank=1, per_pass_lora=True, n_passes=3)
+    attach_all_linear_lora(m_sp, rank=16, expert_rank=1, per_pass_lora=True, n_passes=3)
+    m_sp.load_state_dict(m_j.state_dict())
+    with torch.no_grad():
+        for mm in (m_j, m_sp):
+            for n_p, p_p in mm.named_parameters():
+                if p_p.requires_grad and (n_p.endswith(".B") or n_p.endswith("_B")):
+                    p_p.fill_(0.02)
+    lj3 = forward_logits(m_j, idx, n_passes=3).float()
+    lj1 = forward_logits(m_j, idx, n_passes=1).float()
+    lj_tot = F.cross_entropy(lj3.reshape(-1, cfg.vocab_size), tgt.reshape(-1)) + 0.5 * F.cross_entropy(lj1.reshape(-1, cfg.vocab_size), tgt.reshape(-1)) + 0.1 * union_topk_skewed_kl(lj1, lj3, topk=64, mode="skewed_rkl")
+    lj_tot.backward()
+    ls3 = forward_logits(m_sp, idx, n_passes=3).float()
+    F.cross_entropy(ls3.reshape(-1, cfg.vocab_size), tgt.reshape(-1)).backward()
+    ls3_d = ls3.detach()
+    ls1 = forward_logits(m_sp, idx, n_passes=1).float()
+    (0.5 * F.cross_entropy(ls1.reshape(-1, cfg.vocab_size), tgt.reshape(-1)) + 0.1 * union_topk_skewed_kl(ls1, ls3_d, topk=64, mode="skewed_rkl")).backward()
+    max_split_gdiff = max(
+        float((p1.grad - p2.grad).abs().max().item())
+        for (_, p1), (_, p2) in zip(m_j.named_parameters(), m_sp.named_parameters())
+        if p1.requires_grad and p1.grad is not None and p2.grad is not None
+    )
+    assert max_split_gdiff < 1e-5, f"Split backward mismatch: {max_split_gdiff}"
+
     with tempfile.TemporaryDirectory() as td:
         ap = Path(td) / "opd_lora.safetensors"
-        n_keys = save_lora_adapter(m, ap)
+        n_keys = save_lora_adapter(m, ap, meta={"lora_rank": 16, "expert_rank": 1, "per_pass_lora": True, "n_passes": 3})
         loaded = load_file(str(ap))
         assert len(loaded) == n_keys and n_keys > 0
         assert any(k.endswith("w1_B") for k in loaded), "Missing BatchedLoRAExperts w1_B in saved adapter!"
         assert load_lora_adapter(m, ap) == n_keys
+        inf_cfg = infer_lora_config_from_adapter(ap)
+        assert inf_cfg == {"lora_rank": 16, "expert_rank": 1, "per_pass_lora": True, "n_passes": 3}, inf_cfg
 
     print(json.dumps({
         "STAGE3_OPD_SMOKE": "PASS",
         "wrapped_layers": n_wrapped,
         "per_pass_lora": True,
         "decoupled_topk_kl": round(float(kl_p1_p3.item()), 5),
+        "skewed_rkl_bounded": round(float(sk_kl.item()), 5),
+        "split_backward_max_gdiff": round(max_split_gdiff, 8),
         "zero_shock_diff": round(abs(l1 - l0), 9),
         "final_loss": round(float(loss.item()), 4),
     }))
@@ -255,6 +412,14 @@ def main() -> None:
     ap.add_argument("--opd-topk", type=int, default=64)
     ap.add_argument("--opd-temp", type=float, default=1.0)
     ap.add_argument("--opd-reverse", action="store_true")
+    ap.add_argument("--opd-mode", choices=("skewed_rkl", "jsd", "rkl", "fkl"), default="skewed_rkl")
+    ap.add_argument("--opd-skew-alpha", type=float, default=0.1)
+    ap.add_argument("--opd-gated", action="store_true", default=True)
+    ap.add_argument("--no-opd-gated", dest="opd_gated", action="store_false")
+    ap.add_argument("--opd-gate-tau", type=float, default=0.5)
+    ap.add_argument("--opd-adv-mask", action="store_true", default=True)
+    ap.add_argument("--warmup-steps", type=int, default=20)
+    ap.add_argument("--min-lr-ratio", type=float, default=0.1)
     ap.add_argument("--per-pass-lora", action="store_true")
     ap.add_argument("--ext-teacher-weight", type=float, default=0.0)
     args = ap.parse_args()
@@ -270,35 +435,56 @@ def main() -> None:
     )
     print(json.dumps({"load_keys": load_report["loaded_keys"], "n_experts": cfg.n_experts, "parent_experts": cfg.parent_experts}), flush=True)
     attach_all_linear_lora(m, args.lora_rank, expert_rank=args.expert_rank, per_pass_lora=args.per_pass_lora, n_passes=3)
-    opt = torch.optim.AdamW([p for p in m.parameters() if p.requires_grad], lr=args.lora_lr)
+    trainable = [p for p in m.parameters() if p.requires_grad]
+    opt = torch.optim.AdamW(trainable, lr=args.lora_lr)
     arr = np.memmap(args.train_bin, dtype=np.uint16, mode="r")
     eff_seq = min(int(cfg.seq_len), max(16, int(args.seq_len)))
     stride = eff_seq + 1
     n = len(arr) // stride
     gacc = max(1, int(args.grad_accum))
+    opd_mode = "rkl" if (args.opd_reverse and args.opd_mode == "rkl") else args.opd_mode
     m.train()
     for step in range(args.steps):
-        opt.zero_grad()
+        if step < args.warmup_steps:
+            lr_mult = (step + 1) / max(1, args.warmup_steps)
+        else:
+            prog = (step - args.warmup_steps) / max(1, args.steps - args.warmup_steps)
+            lr_mult = args.min_lr_ratio + (1.0 - args.min_lr_ratio) * 0.5 * (1.0 + math.cos(math.pi * min(1.0, prog)))
+        for pg in opt.param_groups:
+            pg["lr"] = args.lora_lr * lr_mult
+        opt.zero_grad(set_to_none=True)
         step_loss = 0.0
         step_kl = 0.0
         for ga in range(gacc):
             i = ((step * gacc + ga) * args.bs) % max(1, n - args.bs)
             b = torch.from_numpy(np.array(arr[i * stride : (i + args.bs) * stride], dtype=np.int64).reshape(args.bs, stride)).to(device)
-            l_p1 = forward_logits(m, b[:, :-1], n_passes=1, act_ckpt=args.act_ckpt).float()
             l_p3 = forward_logits(m, b[:, :-1], n_passes=3, act_ckpt=args.act_ckpt).float()
             ce_p3 = F.cross_entropy(l_p3.reshape(-1, cfg.vocab_size), b[:, 1:].reshape(-1), ignore_index=-100)
+            (ce_p3 / float(gacc)).backward()
+            l_p3_det = l_p3.detach()
+            ce_p3_val = float(ce_p3.item())
+            del l_p3, ce_p3
+
+            l_p1 = forward_logits(m, b[:, :-1], n_passes=1, act_ckpt=args.act_ckpt).float()
             ce_p1 = F.cross_entropy(l_p1.reshape(-1, cfg.vocab_size), b[:, 1:].reshape(-1), ignore_index=-100)
-            kl_p1_p3 = decoupled_topk_kl(l_p1, l_p3, topk=args.opd_topk, temp=args.opd_temp, reverse=args.opd_reverse)
-            loss = (ce_p3 + args.p1_weight * ce_p1 + args.opd_weight * kl_p1_p3) / float(gacc)
-            loss.backward()
-            step_loss += float(loss.item())
+            w_gate = compute_opd_gate(l_p1, l_p3_det, targets=b[:, 1:], tau_h=args.opd_gate_tau, use_adv_mask=args.opd_adv_mask) if args.opd_gated else None
+            kl_p1_p3 = union_topk_skewed_kl(
+                l_p1, l_p3_det, topk=args.opd_topk, temp=args.opd_temp,
+                mode=opd_mode, skew_alpha=args.opd_skew_alpha, token_weights=w_gate,
+            )
+            loss_p1 = (args.p1_weight * ce_p1 + args.opd_weight * kl_p1_p3) / float(gacc)
+            loss_p1.backward()
+            step_loss += (ce_p3_val / float(gacc)) + float(loss_p1.item())
             step_kl += float(kl_p1_p3.item()) / float(gacc)
-        torch.nn.utils.clip_grad_norm_([p for p in m.parameters() if p.requires_grad], 1.0)
+        torch.nn.utils.clip_grad_norm_(trainable, 1.0)
         opt.step()
         if (step + 1) % 50 == 0:
-            print(json.dumps({"step": step + 1, "loss": round(step_loss, 4), "kl": round(step_kl, 4)}), flush=True)
-    n_keys = save_lora_adapter(m, args.out_adapter)
-    print(json.dumps({"STAGE3_OPD_DONE": True, "adapter": str(args.out_adapter), "keys": n_keys}))
+            print(json.dumps({"step": step + 1, "loss": round(step_loss, 4), "kl": round(step_kl, 4), "lr_mult": round(lr_mult, 4)}), flush=True)
+    n_keys = save_lora_adapter(
+        m, args.out_adapter,
+        meta={"lora_rank": args.lora_rank, "expert_rank": args.expert_rank, "per_pass_lora": args.per_pass_lora, "n_passes": 3},
+    )
+    print(json.dumps({"STAGE3_OPD_DONE": True, "adapter": str(args.out_adapter), "keys": n_keys, "opd_mode": opd_mode}))
 
 
 if __name__ == "__main__":

@@ -18,11 +18,10 @@ from serve_zero_spec import forward_logits
 
 
 @torch.no_grad()
-def eval_pass_scaling(m: AureliusZeroLM, seqs: torch.Tensor, bs: int = 2) -> dict:
+def eval_pass_scaling(m: AureliusZeroLM, seqs: torch.Tensor, bs: int = 2, agree_max_tokens: int = 256) -> dict:
     m.eval()
     dev = next(m.parameters()).device
     out = {}
-    p1_preds, p2_preds, valid_mask = [], [], []
     for k in (1, 2, 3, 4):
         tot, n = 0.0, 0
         for j in range(0, seqs.shape[0], bs):
@@ -33,6 +32,23 @@ def eval_pass_scaling(m: AureliusZeroLM, seqs: torch.Tensor, bs: int = 2) -> dic
         avg = tot / max(1, n)
         out[f"val_loss_p{k}"] = round(avg, 4)
         out[f"val_ppl_p{k}"] = round(math.exp(min(avg, 20.0)), 2)
+    b0 = seqs[:1, : min(seqs.shape[1], agree_max_tokens + 1)].to(dev)
+    x0 = b0[:, :-1]
+    vf = ((x0 != m.cfg.eos_id) if m.cfg.doc_mask else torch.ones_like(x0, dtype=torch.bool)).float()
+    v_den = vf.sum().clamp(min=1.0)
+    l_k = {k: forward_logits(m, x0, n_passes=k).float() for k in (1, 2, 3)}
+    a1, a2, a3 = l_k[1].argmax(dim=-1), l_k[2].argmax(dim=-1), l_k[3].argmax(dim=-1)
+    p3 = F.softmax(l_k[3], dim=-1)
+    lp1, lp2, lp3 = F.log_softmax(l_k[1], dim=-1), F.log_softmax(l_k[2], dim=-1), F.log_softmax(l_k[3], dim=-1)
+    out.update({
+        "loss_delta_p2_minus_p1": round(out["val_loss_p2"] - out["val_loss_p1"], 4),
+        "loss_delta_p3_minus_p2": round(out["val_loss_p3"] - out["val_loss_p2"], 4),
+        "agree_p1_p2": round(float(((a1 == a2).float() * vf).sum().item() / v_den.item()), 4),
+        "agree_p1_p3": round(float(((a1 == a3).float() * vf).sum().item() / v_den.item()), 4),
+        "agree_p2_p3": round(float(((a2 == a3).float() * vf).sum().item() / v_den.item()), 4),
+        "kl_p3_p1": round(float((((p3 * (lp3 - lp1)).sum(dim=-1)) * vf).sum().item() / v_den.item()), 4),
+        "kl_p3_p2": round(float((((p3 * (lp3 - lp2)).sum(dim=-1)) * vf).sum().item() / v_den.item()), 4),
+    })
     return out
 
 
@@ -62,24 +78,66 @@ def eval_associative_recall(m: AureliusZeroLM, vocab_size: int, distances=(16, 6
 
 
 @torch.no_grad()
-def eval_geometry(m: AureliusZeroLM) -> dict:
-    conds, eranks, cvs = [], [], []
+def eval_geometry(m: AureliusZeroLM, sigma_cap: float = 12.0) -> dict:
+    conds, eranks, cvs, smaxs = [], [], [], []
     c_start = m.cfg.loop_prelude
     c_end = min(m.cfg.n_layers, c_start + max(1, m.cfg.loop_core))
     for bi in range(c_start, c_end):
         for _, p in m.blocks[bi].mix.named_parameters():
             if p.ndim == 2 and min(p.shape) >= 64:
                 s = torch.linalg.svdvals(p.float())
+                smaxs.append(float(s[0].item()))
                 conds.append(float((s[0] / s[-1].clamp(min=1e-6)).item()))
                 pr = s / s.sum().clamp(min=1e-12)
                 eranks.append(math.exp(-(pr * pr.clamp(min=1e-12).log()).sum().item()))
         if hasattr(m.blocks[bi].moe, "experts") and hasattr(m.blocks[bi].moe.experts, "w1"):
             w1 = m.blocks[bi].moe.experts.w1.float().flatten(1).norm(dim=1)
             cvs.append(float((w1.std() / w1.mean().clamp(min=1e-6)).item()))
+    s_sorted = sorted(smaxs)
+    p95 = s_sorted[min(len(s_sorted) - 1, int(0.95 * len(s_sorted)))] if s_sorted else 0.0
     return {
         "core_mean_cond": round(sum(conds) / max(1, len(conds)), 2),
         "core_mean_erank": round(sum(eranks) / max(1, len(eranks)), 2),
         "moe_mean_norm_cv": round(sum(cvs) / max(1, len(cvs)), 4),
+        "core_mean_sigma_max": round(sum(smaxs) / max(1, len(smaxs)), 3) if smaxs else 0.0,
+        "core_max_sigma_max": round(max(smaxs), 3) if smaxs else 0.0,
+        "core_p95_sigma_max": round(p95, 3) if smaxs else 0.0,
+        "core_sigma_over_cap": sum(1 for v in smaxs if v > sigma_cap),
+        "core_sigma_cap": sigma_cap,
+    }
+
+
+@torch.no_grad()
+def eval_moe_router_health(m: AureliusZeroLM) -> dict:
+    fin_tot = n_tot = fin_p0 = n_p0 = fin_p1 = n_p1 = 0
+    r01_cos, r01_rel_l2 = [], []
+    for blk in m.blocks:
+        moe = blk.moe
+        if hasattr(moe, "split_cut"):
+            sc = moe.split_cut.detach().float()
+            fin = torch.isfinite(sc)
+            fin_tot += int(fin.sum().item())
+            n_tot += int(sc.numel())
+            fin_p0 += int(fin[0].sum().item())
+            n_p0 += int(sc[0].numel())
+            if sc.shape[0] > 1:
+                fin_p1 += int(fin[1].sum().item())
+                n_p1 += int(sc[1].numel())
+        if hasattr(moe, "routers") and len(moe.routers) >= 2:
+            w0 = moe.routers[0].weight.detach().float().flatten()
+            w1 = moe.routers[1].weight.detach().float().flatten()
+            r01_cos.append(float(F.cosine_similarity(w0, w1, dim=0).item()))
+            r01_rel_l2.append(float((w0 - w1).norm().item() / max(1e-8, w0.norm().item())))
+    return {
+        "split_cut_finite": fin_tot,
+        "split_cut_total": n_tot,
+        "split_cut_active_frac": round(fin_tot / max(1, n_tot), 4) if n_tot > 0 else 1.0,
+        "split_cut_p0_active_frac": round(fin_p0 / max(1, n_p0), 4) if n_p0 > 0 else 1.0,
+        "split_cut_p1_active_frac": round(fin_p1 / max(1, n_p1), 4) if n_p1 > 0 else 1.0,
+        "routers_0_1_n_blocks": len(r01_cos),
+        "routers_0_1_cos_mean": round(sum(r01_cos) / len(r01_cos), 4) if r01_cos else None,
+        "routers_0_1_cos_min": round(min(r01_cos), 4) if r01_cos else None,
+        "routers_0_1_rel_l2_mean": round(sum(r01_rel_l2) / len(r01_rel_l2), 4) if r01_rel_l2 else None,
     }
 
 
@@ -111,28 +169,30 @@ def eval_generation_probes(m: AureliusZeroLM, tok_path: Path | None = None, max_
 
 @torch.no_grad()
 def eval_expert_coactivation(m: AureliusZeroLM, seqs: torch.Tensor, window: int = 8) -> dict:
-    """Measure unique top-1 experts per window (Apple arXiv:2609.22471 DRAM BW proxy)."""
+    """Measure unique top-1 experts per window using exact post-mix softmax+bias hook (Apple arXiv:2609.22471)."""
     m.eval()
     dev = next(m.parameters()).device
-    x = seqs[:1, :-1].to(dev)
-    h = m.emb(x)
-    if m.cfg.use_xhc:
-        streams = h.new_zeros((h.shape[0], h.shape[1], 4, h.shape[-1]))
-        streams[:, :, 0, :] = h
-        h = streams
-    p_end = m.cfg.loop_prelude
-    c_end = p_end + m.cfg.loop_core
-    exec_plan = [(i, 0) for i in range(p_end)] + [(i, 0) for i in range(p_end, c_end)] + [(i, 0) for i in range(c_end, m.cfg.n_layers)]
+    b0 = seqs[:1].to(dev)
     uniq_counts = []
-    for bi, p_idx in exec_plan:
-        blk = m.blocks[bi]
+    handles = []
+
+    def _hook(mod, inp, _out):
+        if not hasattr(mod, "routers") or not inp:
+            return
+        x_flat = inp[0].reshape(-1, inp[0].shape[-1])
+        logits = mod.routers[0](x_flat).float()
+        top1 = (F.softmax(logits, dim=-1) + mod.router_bias[0].float()).argmax(dim=-1).tolist()
+        for s in range(0, len(top1) - window + 1, window):
+            uniq_counts.append(len(set(top1[s : s + window])))
+
+    for blk in m.blocks:
         if hasattr(blk.moe, "routers"):
-            xin_moe = blk.n2(blk.xhc2.read(h, pass_idx=p_idx) if m.cfg.use_xhc else h)
-            r_idx = min(p_idx, len(blk.moe.routers) - 1)
-            top1 = (blk.moe.routers[r_idx](xin_moe).float() + blk.moe.router_bias[r_idx].float()).argmax(dim=-1)[0].tolist()
-            for s in range(0, len(top1) - window + 1, window):
-                uniq_counts.append(len(set(top1[s : s + window])))
-        h, _ = blk(h, pass_idx=p_idx)
+            handles.append(blk.moe.register_forward_hook(_hook))
+    try:
+        m.forward_loss(b0[:, :-1], b0[:, 1:], eval_passes=1)
+    finally:
+        for h in handles:
+            h.remove()
     return {
         "window": window,
         "mean_unique_experts": round(sum(uniq_counts) / max(1, len(uniq_counts)), 3),
@@ -156,6 +216,7 @@ def run_smoke() -> None:
         "recall": eval_associative_recall(m, 256, distances=(16,), n_trials=2),
         "coactivation": eval_expert_coactivation(m, seqs, window=8),
         "geometry": eval_geometry(m),
+        "moe_router_health": eval_moe_router_health(m),
         "probes": eval_generation_probes(m, tok_path=None, max_new_tokens=8),
     }
     print(json.dumps(out))
@@ -203,6 +264,7 @@ def main() -> None:
         "recall": eval_associative_recall(m, cfg.vocab_size, distances=(16, 64, 128, 256), n_trials=4),
         "coactivation": eval_expert_coactivation(m, seqs, window=8),
         "geometry": eval_geometry(m),
+        "moe_router_health": eval_moe_router_health(m),
         "probes": eval_generation_probes(m, tok_path=Path(__file__).resolve().parent / "tokenizer" / "tokenizer.json", max_new_tokens=24),
     }
     if args.out_json:

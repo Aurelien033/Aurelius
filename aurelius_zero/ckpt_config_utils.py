@@ -25,7 +25,7 @@ from train_4b_a1b import (
 
 
 def _strip_orig_mod(key: str) -> str:
-    return key.replace("._orig_mod.", ".")
+    return re.sub(r"^_orig_mod\.", "", key).replace("._orig_mod.", ".")
 
 
 def infer_model_config_from_shapes(
@@ -91,8 +91,8 @@ def infer_model_config_from_shapes(
     cfg.spinor_gdn = any(k.endswith(".mix.spinor_theta_up.weight") for k in keys)
     cfg.attn_head_gate = any(k.endswith(".mix.o_gate.weight") for k in keys)
     cfg.attn_diff_gate = any(k.endswith(".mix.diff_gate_proj.weight") for k in keys)
-    cfg.attn_sinks = any(k.endswith(".mix.sinks") for k in keys)
-    cfg.val_res_branch = any(k.endswith(".mix.val_res_alpha") for k in keys)
+    cfg.attn_sink = any(k.endswith(".mix.sinks") for k in keys)
+    cfg.attn_value_residual = any(k.endswith(".mix.val_res_alpha") for k in keys)
     cfg.stream_attnres_only = "w_attnres" in keys
     cfg.relph_symploop = ("relph_gamma" in keys) or any(k.endswith(".relph_gamma") for k in keys)
     cfg.loop_h0_anchor = "h0_anchor_gate" in keys
@@ -108,6 +108,7 @@ def infer_model_config_from_shapes(
     # Keep top_k=1 when using Aurelius Stage-2 23/28 expert layout
     if cfg.parent_experts > 0 or cfg.n_experts >= 23:
         cfg.top_k = 1
+        cfg.topk1_ste = True
     if cfg.stream_attnres_only:
         cfg.rms_vis_scale = True
     return cfg
@@ -123,6 +124,21 @@ def infer_model_config_from_state_dict(
     )
 
 
+def _overlay_sibling_meta_cfg(cfg: ModelConfig, ckpt_path: Path) -> None:
+    meta_p = ckpt_path.parent / "meta.json"
+    if not meta_p.is_file():
+        return
+    try:
+        meta = json.loads(meta_p.read_text())
+        mcfg = meta.get("model_cfg")
+        if isinstance(mcfg, dict):
+            for k in ("topk1_ste", "skip_expert_tau", "gqa_log_scaling_alpha", "gqa_log_scaling_n_floor", "gdn_horizon_max", "seq_len"):
+                if k in mcfg and hasattr(cfg, k):
+                    setattr(cfg, k, mcfg[k])
+    except Exception:
+        pass
+
+
 def infer_model_config_from_ckpt(
     ckpt_path: Path | str,
     base_preset: str = "zero-4b-a1b-loop2",
@@ -131,7 +147,9 @@ def infer_model_config_from_ckpt(
     p = Path(ckpt_path)
     with safe_open(str(p), framework="pt", device="cpu") as f:
         shapes = {k: tuple(f.get_slice(k).get_shape()) for k in f.keys()}
-    return infer_model_config_from_shapes(shapes, base_preset=base_preset), len(shapes)
+    cfg = infer_model_config_from_shapes(shapes, base_preset=base_preset)
+    _overlay_sibling_meta_cfg(cfg, p)
+    return cfg, len(shapes)
 
 
 def load_aurelius_checkpoint(
@@ -148,6 +166,7 @@ def load_aurelius_checkpoint(
     assert p.is_file(), f"Checkpoint not found: {p}"
     sd = load_file(str(p), device="cpu")
     cfg = infer_model_config_from_state_dict(sd, base_preset=base_preset)
+    _overlay_sibling_meta_cfg(cfg, p)
     if config_overrides:
         for k, v in config_overrides.items():
             if hasattr(cfg, k):
@@ -159,11 +178,11 @@ def load_aurelius_checkpoint(
     m.head.weight = m.emb.weight
     _restore_fp32_router_buffers(m)
     m = m.to(device=device)
-    model_canon_keys = {k.replace("._orig_mod.", ".") for k in m.state_dict().keys()}
+    model_canon_keys = {_strip_orig_mod(k) for k in m.state_dict().keys()}
     raw_unexpected = [
         k for k in sd.keys()
-        if k.replace("._orig_mod.", ".") not in model_canon_keys
-        and k.replace("._orig_mod.", ".") != "head.weight"
+        if _strip_orig_mod(k) not in model_canon_keys
+        and _strip_orig_mod(k) != "head.weight"
         and not k.endswith(("._cos", "._sin"))
     ]
     unexpected = sorted(set(incompatible.unexpected_keys) | set(raw_unexpected))
