@@ -1,0 +1,69 @@
+{
+  "experiment": "colab_tpu_gdhc_residual_retention",
+  "suite": "gdhc_residual_retention",
+  "arms": [
+    {
+      "name": "xhc_base",
+      "steps_done": 4000,
+      "elapsed_s": 299.21,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.5637,
+      "val_loss_p2": 4.4645,
+      "val_loss_p3": 4.5009,
+      "val_loss_p4": 4.5696,
+      "agree_p1_p2": 0.791,
+      "agree_p1_p3": 0.7041,
+      "has_nan": false
+    },
+    {
+      "name": "gdhc_decay_only",
+      "steps_done": 4000,
+      "elapsed_s": 331.95,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.5613,
+      "val_loss_p2": 4.4666,
+      "val_loss_p3": 4.5119,
+      "val_loss_p4": 4.6014,
+      "common_mode_ratio": 6336.848,
+      "agree_p1_p2": 0.7864,
+      "agree_p1_p3": 0.6997,
+      "has_nan": false
+    },
+    {
+      "name": "gdhc_decay_erasure",
+      "steps_done": 4000,
+      "elapsed_s": 321.55,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.5722,
+      "val_loss_p2": 4.4642,
+      "val_loss_p3": 4.5055,
+      "val_loss_p4": 4.5887,
+      "common_mode_ratio": 6264.461,
+      "agree_p1_p2": 0.793,
+      "agree_p1_p3": 0.7014,
+      "has_nan": false
+    },
+    {
+      "name": "gdhc_decay_erasure_cayley",
+      "steps_done": 4000,
+      "elapsed_s": 333.01,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.7127,
+      "val_loss_p2": 4.4841,
+      "val_loss_p3": 4.5428,
+      "val_loss_p4": 4.6511,
+      "common_mode_ratio": 5595.752,
+      "agree_p1_p2": 0.7092,
+      "agree_p1_p3": 0.6304,
+      "has_nan": false
+    }
+  ]
+}

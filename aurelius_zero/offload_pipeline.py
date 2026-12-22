@@ -202,10 +202,15 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
             (REPORTS_DIR / f"{jid}.json").write_text(json.dumps(payload, indent=2) + "\n")
             jinfo["status"] = "completed"
             jinfo["finished_at"] = now
-        elif any(k in txt for k in ("HTTP 503", "capacity", "Backend rejected")):
+        elif any(k in txt for k in ("HTTP 503", "capacity", "Backend rejected", "timed out", "TimeoutError")):
             c_accts_acct = c_accts.setdefault(jinfo["acct"], {})
-            c_accts_acct["cooldown_until"] = now + float(cfg["colab_503_cooldown_s"])
-            c_accts_acct["next_tpu"] = "V5E1"
+            if jinfo.get("mode") == "tpu":
+                c_accts_acct["prefer_t4_until"] = now + 1800.0
+                c_accts_acct["cooldown_until"] = now + 10.0
+                c_accts_acct["next_tpu"] = "V5E1"
+            else:
+                c_accts_acct["prefer_t4_until"] = 0.0
+                c_accts_acct["cooldown_until"] = now + float(cfg["colab_503_cooldown_s"])
             del c_jobs[jid]  # Re-queue as pending without burning a retry
         else:
             c_retries = state.setdefault("colab_retries", {})
@@ -259,8 +264,29 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
                 c_jobs[jid] = {"status": "running", "mode": "gpu", "acct": acct, "pid": proc.pid, "log_path": str(log_p), "started_at": now}
                 continue
 
-        # Free-tier TPU v5e-1 backlog
+        # Free-tier dual-pool fallback: if V5E1 hit 503 recently, try free T4 PyTorch GPU job
         c_ra = state.get("colab_retry_after", {})
+        if now < float(ainfo.get("prefer_t4_until", 0.0)):
+            pending_t4 = [j for j in queue.get("colab_free_t4", []) if j["id"] not in c_jobs and now >= float(c_ra.get(j["id"], 0.0))]
+            pref_t4 = [j for j in pending_t4 if j.get("preferred_acct") == acct]
+            t4_job = pref_t4[0] if pref_t4 else (pending_t4[0] if pending_t4 else None)
+            if t4_job:
+                jid = t4_job["id"]
+                if dry_run:
+                    print(f"[dry-run] Would launch Colab free T4 {jid} on colab{acct}")
+                    continue
+                LOGS_DIR.mkdir(parents=True, exist_ok=True)
+                log_p = LOGS_DIR / f"{jid}.log"
+                cmd = [COLAB_ACCTS[acct]["bin"], "run", "--gpu", "T4", "--timeout", "3600"]
+                if hf_tok:
+                    cmd.extend(["--env", f"HF_TOKEN={hf_tok}"])
+                cmd.append(t4_job["script"])
+                with open(log_p, "w") as lf:
+                    proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
+                c_jobs[jid] = {"status": "running", "mode": "t4", "acct": acct, "pid": proc.pid, "log_path": str(log_p), "started_at": now}
+                continue
+
+        # Free-tier TPU v5e-1 backlog
         pending_tpu = [j for j in queue["colab_tpu"] if j["id"] not in c_jobs and now >= float(c_ra.get(j["id"], 0.0))]
         # Prefer matching preferred_acct first if available
         pref = [j for j in pending_tpu if j.get("preferred_acct") == acct]
@@ -291,8 +317,10 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
             else:
                 cmd.extend([
                     str(BASE_DIR / "colab_tpu_foundry.py"),
-                    "--suite", job["suite"], "--job-id", jid, "--budget-s", "540",
+                    "--suite", job["suite"], "--job-id", jid, "--budget-s", str(job.get("budget_s", 540)),
                 ])
+                if job.get("max_steps") is not None:
+                    cmd.extend(["--max-steps", str(job["max_steps"])])
             with open(log_p, "w") as lf:
                 proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
             c_jobs[jid] = {"status": "running", "mode": "tpu", "acct": acct, "tpu": tpu_variant, "pid": proc.pid, "log_path": str(log_p), "started_at": now}

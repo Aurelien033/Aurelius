@@ -13,7 +13,8 @@ import torch
 import torch.nn.functional as F
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from train_4b_a1b import AureliusZeroLM, ModelConfig, PRESETS, _remap_state_dict
+from ckpt_config_utils import load_aurelius_checkpoint
+from serve_zero_spec import forward_logits
 
 
 @torch.no_grad()
@@ -50,17 +51,7 @@ def eval_associative_recall(m: AureliusZeroLM, vocab_size: int, distances=(16, 6
             val = int(torch.randint(10, vocab_size, (1,)).item())
             noise = torch.randint(10, vocab_size, (1, dist), device=dev)
             seq = torch.cat([torch.tensor([[2, key, val]], device=dev), noise, torch.tensor([[key]], device=dev)], dim=1)
-            # Run model forward up to logits via forward_loss? Use blocks directly for next-token prob
-            h = m.emb(seq)
-            if m.cfg.use_xhc:
-                h = h.unsqueeze(2).repeat(1, 1, 4, 1)
-                h[:, :, 1:, :] = 0
-            pos_ids = torch.arange(seq.shape[1], device=dev).unsqueeze(0)
-            for bi in range(m.cfg.n_layers):
-                h, _ = m.blocks[bi](h, pass_idx=0, pos_ids=pos_ids)
-            if m.cfg.use_xhc:
-                h = h[:, :, 0, :]
-            logits = m.head(m.norm(h[:, -1, :])).float()
+            logits = forward_logits(m, seq, n_passes=m.cfg.loop_passes)[:, -1, :].float()
             probs = F.softmax(logits, dim=-1)
             prob_sum += float(probs[0, val].item())
             if int(logits.argmax(dim=-1).item()) == val:
@@ -118,8 +109,40 @@ def eval_generation_probes(m: AureliusZeroLM, tok_path: Path | None = None, max_
     return out_probes
 
 
+@torch.no_grad()
+def eval_expert_coactivation(m: AureliusZeroLM, seqs: torch.Tensor, window: int = 8) -> dict:
+    """Measure unique top-1 experts per window (Apple arXiv:2609.22471 DRAM BW proxy)."""
+    m.eval()
+    dev = next(m.parameters()).device
+    x = seqs[:1, :-1].to(dev)
+    h = m.emb(x)
+    if m.cfg.use_xhc:
+        streams = h.new_zeros((h.shape[0], h.shape[1], 4, h.shape[-1]))
+        streams[:, :, 0, :] = h
+        h = streams
+    p_end = m.cfg.loop_prelude
+    c_end = p_end + m.cfg.loop_core
+    exec_plan = [(i, 0) for i in range(p_end)] + [(i, 0) for i in range(p_end, c_end)] + [(i, 0) for i in range(c_end, m.cfg.n_layers)]
+    uniq_counts = []
+    for bi, p_idx in exec_plan:
+        blk = m.blocks[bi]
+        if hasattr(blk.moe, "routers"):
+            xin_moe = blk.n2(blk.xhc2.read(h, pass_idx=p_idx) if m.cfg.use_xhc else h)
+            r_idx = min(p_idx, len(blk.moe.routers) - 1)
+            top1 = (blk.moe.routers[r_idx](xin_moe).float() + blk.moe.router_bias[r_idx].float()).argmax(dim=-1)[0].tolist()
+            for s in range(0, len(top1) - window + 1, window):
+                uniq_counts.append(len(set(top1[s : s + window])))
+        h, _ = blk(h, pass_idx=p_idx)
+    return {
+        "window": window,
+        "mean_unique_experts": round(sum(uniq_counts) / max(1, len(uniq_counts)), 3),
+        "n_router_outputs": (m.cfg.parent_experts if m.cfg.parent_experts > 0 else m.cfg.n_experts),
+    }
+
+
 def run_smoke() -> None:
     torch.manual_seed(0)
+    from train_4b_a1b import AureliusZeroLM, ModelConfig
     cfg = ModelConfig(
         d=64, n_layers=6, n_heads=4, n_kv=2, n_experts=4, top_k=1, h_exp=32,
         vocab_size=256, seq_len=64, chunk_size=16, use_xhc=True,
@@ -131,6 +154,7 @@ def run_smoke() -> None:
         "EVAL_LADDER_SMOKE": "PASS",
         "pass_scaling": eval_pass_scaling(m, seqs, bs=2),
         "recall": eval_associative_recall(m, 256, distances=(16,), n_trials=2),
+        "coactivation": eval_expert_coactivation(m, seqs, window=8),
         "geometry": eval_geometry(m),
         "probes": eval_generation_probes(m, tok_path=None, max_new_tokens=8),
     }
@@ -143,32 +167,46 @@ def main() -> None:
     ap.add_argument("--ckpt", type=Path)
     ap.add_argument("--val-shard", type=Path)
     ap.add_argument("--max-seqs", type=int, default=4)
+    ap.add_argument("--n-experts", type=int, default=23)
+    ap.add_argument("--model-config-json", type=Path, default=None)
     ap.add_argument("--out-json", type=Path)
     args = ap.parse_args()
     if args.smoke:
         run_smoke()
         return
     assert args.ckpt and args.val_shard, "--ckpt and --val-shard required"
-    from safetensors.torch import load_file
-    cfg = PRESETS["zero-4b-a1b-loop2"]
-    cfg.n_experts = 23
-    cfg.top_k = 1
-    cfg.shared_expert = True
-    m = AureliusZeroLM(cfg)
-    sd = load_file(str(args.ckpt))
-    m.load_state_dict(_remap_state_dict(sd, m, allow_missing_optin=True), strict=False)
+    overrides = None
+    if args.model_config_json is not None and args.model_config_json.exists():
+        mc = json.loads(args.model_config_json.read_text())
+        overrides = mc.get("dst_cfg", mc)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    m, cfg, load_report = load_aurelius_checkpoint(
+        args.ckpt,
+        device=device,
+        dtype=(torch.bfloat16 if device == "cuda" else torch.float32),
+        config_overrides=overrides,
+    )
     arr = np.memmap(args.val_shard, dtype=np.uint16, mode="r")
     stride = cfg.seq_len + 1
     n = min(args.max_seqs, len(arr) // stride)
     seqs = torch.from_numpy(np.array(arr[: n * stride], dtype=np.int64).reshape(n, stride))
     res = {
         "ckpt": str(args.ckpt),
+        "load_report": {
+            "total_ckpt_keys": load_report["total_ckpt_keys"],
+            "loaded_keys": load_report["loaded_keys"],
+            "unexpected_keys": load_report["unexpected_keys"],
+            "n_experts": cfg.n_experts,
+            "parent_experts": cfg.parent_experts,
+        },
         "pass_scaling": eval_pass_scaling(m, seqs, bs=1),
-        "recall": eval_associative_recall(m, cfg.vocab_size, distances=(16, 64, 256), n_trials=4),
+        "recall": eval_associative_recall(m, cfg.vocab_size, distances=(16, 64, 128, 256), n_trials=4),
+        "coactivation": eval_expert_coactivation(m, seqs, window=8),
         "geometry": eval_geometry(m),
         "probes": eval_generation_probes(m, tok_path=Path(__file__).resolve().parent / "tokenizer" / "tokenizer.json", max_new_tokens=24),
     }
     if args.out_json:
+        args.out_json.parent.mkdir(parents=True, exist_ok=True)
         args.out_json.write_text(json.dumps(res, indent=2) + "\n")
     print(json.dumps(res, indent=2))
 

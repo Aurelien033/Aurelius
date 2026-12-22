@@ -1,0 +1,66 @@
+{
+  "experiment": "colab_tpu_muon_ns3_stabilized_pe",
+  "suite": "muon_ns3_stabilized_pe",
+  "arms": [
+    {
+      "name": "ns_3_base",
+      "steps_done": 4000,
+      "elapsed_s": 291.55,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.6499,
+      "val_loss_p2": 4.5632,
+      "val_loss_p3": 4.5886,
+      "val_loss_p4": 4.6429,
+      "agree_p1_p2": 0.8093,
+      "agree_p1_p3": 0.7239,
+      "has_nan": false
+    },
+    {
+      "name": "ns_3_cautious",
+      "steps_done": 4000,
+      "elapsed_s": 294.78,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.5656,
+      "val_loss_p2": 4.4728,
+      "val_loss_p3": 4.5082,
+      "val_loss_p4": 4.5743,
+      "agree_p1_p2": 0.8054,
+      "agree_p1_p3": 0.7107,
+      "has_nan": false
+    },
+    {
+      "name": "pe_4_fp32_cautious",
+      "steps_done": 4000,
+      "elapsed_s": 300.05,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.4866,
+      "val_loss_p2": 4.3983,
+      "val_loss_p3": 4.4265,
+      "val_loss_p4": 4.4847,
+      "agree_p1_p2": 0.804,
+      "agree_p1_p3": 0.718,
+      "has_nan": false
+    },
+    {
+      "name": "ns_3_qkclip_muon",
+      "steps_done": 4000,
+      "elapsed_s": 291.46,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.6499,
+      "val_loss_p2": 4.5632,
+      "val_loss_p3": 4.5886,
+      "val_loss_p4": 4.6429,
+      "agree_p1_p2": 0.8093,
+      "agree_p1_p3": 0.7239,
+      "has_nan": false
+    }
+  ]
+}
