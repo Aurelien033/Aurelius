@@ -36,6 +36,7 @@ def _to_bf16_sr(t: torch.Tensor, gen: torch.Generator) -> torch.Tensor:
 
 
 def _polar_express_5(G: torch.Tensor, steps: int = 5) -> torch.Tensor:
+    """Zero-state exact Schatten-8 Polar Express (PE-Mixed-5-S8)."""
     coeffs = [
         (8.2051, -22.9019, 16.4607),
         (4.0664, -2.8612, 0.5184),
@@ -49,12 +50,40 @@ def _polar_express_5(G: torch.Tensor, steps: int = 5) -> torch.Tensor:
     if tr:
         X = X.transpose(-1, -2)
     X = X / (X.norm(dim=(-2, -1), keepdim=True) + 1e-7)
-    for a, b, c in coeffs[:steps]:
+    for i, (a, b, c) in enumerate(coeffs[:steps]):
         A = torch.bmm(X, X.transpose(-1, -2))
-        X = a * X + torch.bmm(b * A + c * torch.bmm(A, A), X)
+        B = torch.bmm(A, A)
+        if i == 0:
+            s8 = (B * B).sum(dim=(-2, -1), keepdim=True).clamp(min=1e-30).pow(0.125)
+            alpha = (1.0 / (1.01 * s8)).clamp(max=1e6)
+            X = (a * alpha) * X + torch.bmm((b * (alpha ** 3)) * A + (c * (alpha ** 5)) * B, X)
+        else:
+            X = a * X + torch.bmm(b * A + c * B, X)
     if tr:
         X = X.transpose(-1, -2)
     return X.squeeze(0) if is_2d else X
+
+
+def _sparse_compress_delta(d: torch.Tensor, k_frac: float, use_2bit: bool = False) -> torch.Tensor:
+    """SparsePolarMuLoCo Top-k sparsification with optional optimal-scale 2-bit quantization."""
+    flat = d.reshape(-1)
+    if flat.numel() == 0:
+        return d
+    k = max(1, int(math.ceil(flat.numel() * k_frac)))
+    _, idx = torch.topk(flat.abs(), k, sorted=False)
+    vals = flat[idx]
+    if use_2bit:
+        mag = vals.abs()
+        scale = mag.mean().clamp(min=1e-12)
+        q_mag = torch.where(mag >= scale, torch.full_like(mag, 1.5), torch.full_like(mag, 0.5))
+        q_vals = torch.sign(vals) * q_mag * scale
+        alpha = (vals * q_vals).sum() / (q_vals * q_vals).sum().clamp(min=1e-12)
+        q_vals = q_vals * alpha
+    else:
+        q_vals = vals
+    recon = torch.zeros_like(flat)
+    recon[idx] = q_vals
+    return recon.reshape(d.shape)
 
 
 def merge_diloco(
@@ -76,6 +105,9 @@ def merge_diloco(
     min_cosine: float = -1.0,
     allow_low_cosine: bool = False,
     polar_cautious: bool = False,
+    sparse_k_frac: float = 0.0,
+    sparse_2bit: bool = False,
+    diagnostics_only: bool = False,
 ):
     n = len(branch_paths)
     assert n >= 1, "Need at least 1 branch"
@@ -169,17 +201,28 @@ def merge_diloco(
                         t_orig = orig_handles[branch_base_paths[bi]].get_tensor(orig_maps[bi][ck])
                         if t_orig.shape != tb.shape:
                             raise ValueError(f"Base shape mismatch in branch {bi} tensor {k}: {tuple(t_orig.shape)} != {tuple(tb.shape)}")
-                        d = t_orig.float() - t_br.float()
+                        ref_f = t_orig.float()
                     else:
-                        d = tb_f - t_br.float()
-                    if not torch.isfinite(d).all():
-                        raise ValueError(f"Non-finite delta in branch {bi} tensor {k}")
+                        ref_f = tb_f
+                    br_f = t_br.float()
+                    if ck.endswith(".split_cut"):
+                        fin_both = torch.isfinite(br_f) & torch.isfinite(ref_f)
+                        d = torch.where(fin_both, ref_f - br_f, torch.zeros_like(ref_f))
+                    else:
+                        d = ref_f - br_f
+                        if not torch.isfinite(d).all():
+                            raise ValueError(f"Non-finite delta in branch {bi} tensor {k}")
+                    if sparse_k_frac > 0.0 and not ck.endswith(".split_cut"):
+                        d = _sparse_compress_delta(d, sparse_k_frac, use_2bit=sparse_2bit)
                     branch_l2[bi] += float(d.pow(2).sum().item())
                     deltas.append(d)
                 for i in range(n):
                     for j in range(i + 1, n):
                         pair_dots[(i, j)] += float((deltas[i] * deltas[j]).sum().item())
+                if diagnostics_only:
+                    continue
                 avg_d = sum(w * s * d for w, s, d in zip(weights, delta_scales, deltas))
+                is_round1 = (ck not in prev_v) and (k not in prev_v)
                 if ck in prev_v:
                     v = prev_v[ck]
                 elif k in prev_v:
@@ -191,16 +234,17 @@ def merge_diloco(
                 v = v.float()
                 v = outer_mom * v + avg_d
                 new_v[ck] = v.bfloat16() if v.numel() > 0 else v
+                nesterov_d = avg_d if is_round1 else (avg_d + outer_mom * v)
                 if polar_cautious and tb.ndim in (2, 3) and not any(t in ck for t in ("emb", "head", "router", "xhc", "log_h", "engram")):
-                    raw_u = avg_d + outer_mom * v
+                    raw_u = nesterov_d
                     u_hat = _polar_express_5(raw_u, steps=5)
                     caut = (u_hat * avg_d > 0).float()
                     u_tilde = u_hat * (caut / (caut.mean() + 1e-3))
                     scale = raw_u.pow(2).mean().sqrt() / (u_tilde.pow(2).mean().sqrt() + 1e-8)
                     m_t = tb_f - outer_lr * scale * u_tilde
                 else:
-                    m_t = tb_f - outer_lr * (avg_d + outer_mom * v)
-                if not torch.isfinite(m_t).all():
+                    m_t = tb_f - outer_lr * nesterov_d
+                if not ck.endswith(".split_cut") and not torch.isfinite(m_t).all():
                     raise ValueError(f"Non-finite merged tensor {k}")
                 if tb.dtype == torch.float32:
                     merged[k] = m_t.float().contiguous()
@@ -224,17 +268,20 @@ def merge_diloco(
     if n >= 2 and min_cosine > -1.0 and mean_cos is not None and mean_cos < min_cosine and not allow_low_cosine:
         raise ValueError(f"DiLoCo cosine safety gate tripped: mean_pairwise_cosine={mean_cos:.6f} < min_cosine={min_cosine:.6f}")
 
-    out_p = Path(out_path)
-    out_p.parent.mkdir(parents=True, exist_ok=True)
-    tmp_out = str(out_p) + ".tmp"
-    st_save_file(merged, tmp_out)
-    os.replace(tmp_out, out_p)
+    if not diagnostics_only:
+        out_p = Path(out_path)
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        tmp_out = str(out_p) + ".tmp"
+        st_save_file(merged, tmp_out)
+        os.replace(tmp_out, out_p)
 
-    if outer_state_path:
-        os.makedirs(os.path.dirname(os.path.abspath(outer_state_path)), exist_ok=True)
-        tmp_st = outer_state_path + ".tmp"
-        torch.save(new_v, tmp_st)
-        os.replace(tmp_st, outer_state_path)
+        if outer_state_path:
+            os.makedirs(os.path.dirname(os.path.abspath(outer_state_path)), exist_ok=True)
+            tmp_st = outer_state_path + ".tmp"
+            torch.save(new_v, tmp_st)
+            os.replace(tmp_st, outer_state_path)
+    else:
+        out_p = Path(out_path)
 
     rec = {
         "complete": True,
@@ -258,6 +305,9 @@ def merge_diloco(
         "implied_nsr": implied_nsr,
         "recommended_max_outer_lr": rec_max_lr,
         "polar_cautious": bool(polar_cautious),
+        "sparse_k_frac": float(sparse_k_frac),
+        "sparse_2bit": bool(sparse_2bit),
+        "diagnostics_only": bool(diagnostics_only),
     }
     if receipt_path:
         tmp_r = receipt_path + ".tmp"
@@ -354,7 +404,16 @@ def run_self_test():
         assert not gate_out.exists(), "Aborted merge must not write output file"
         pc_rec = merge_diloco(str(td_p / "sr_base.safetensors"), [str(td_p / "sr_b1.safetensors")], str(td_p / "pc_out.safetensors"), outer_lr=0.8, outer_mom=0.0, polar_cautious=True)
         assert pc_rec["polar_cautious"] is True
-        print(json.dumps({"DILOCO_SELF_TEST": "PASS", "negative_tests": "PASS", "sr_test": "PASS", "staggered_base": "PASS", "norm_equalized_sqrt": "PASS", "cosine_gate": "PASS", "polar_cautious": "PASS", "rec": rec}, indent=2))
+        # Test split_cut inf preservation + sparse 2-bit compression + diagnostics_only
+        st_save_file({"blocks.0.moe.split_cut": torch.tensor([0.5, float("inf")]), "w": torch.randn(8, 8, dtype=torch.bfloat16)}, str(td_p / "sc_base.safetensors"))
+        st_save_file({"blocks.0.moe.split_cut": torch.tensor([0.4, float("inf")]), "w": torch.randn(8, 8, dtype=torch.bfloat16)}, str(td_p / "sc_b1.safetensors"))
+        sc_rec = merge_diloco(str(td_p / "sc_base.safetensors"), [str(td_p / "sc_b1.safetensors")], str(td_p / "sc_out.safetensors"), outer_lr=0.7, outer_mom=0.0, polar_cautious=True, sparse_k_frac=0.25, sparse_2bit=True)
+        with safe_open(str(td_p / "sc_out.safetensors"), framework="pt", device="cpu") as fm:
+            sc_out = fm.get_tensor("blocks.0.moe.split_cut")
+            assert torch.isinf(sc_out[1]) and torch.isfinite(sc_out[0])
+        diag_rec = merge_diloco(str(td_p / "sc_base.safetensors"), [str(td_p / "sc_b1.safetensors")], str(td_p / "never_written.safetensors"), diagnostics_only=True)
+        assert diag_rec["diagnostics_only"] is True and not (td_p / "never_written.safetensors").exists()
+        print(json.dumps({"DILOCO_SELF_TEST": "PASS", "negative_tests": "PASS", "sr_test": "PASS", "staggered_base": "PASS", "norm_equalized_sqrt": "PASS", "cosine_gate": "PASS", "polar_cautious": "PASS", "split_cut_sparse_diag": "PASS", "rec": rec}, indent=2))
 
 
 def main():
@@ -377,6 +436,9 @@ def main():
     ap.add_argument("--stochastic-rounding", action="store_true")
     ap.add_argument("--sr-seed", type=int, default=42)
     ap.add_argument("--polar-cautious", action="store_true")
+    ap.add_argument("--sparse-k-frac", type=float, default=0.0)
+    ap.add_argument("--sparse-2bit", action="store_true")
+    ap.add_argument("--diagnostics-only", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
@@ -389,7 +451,7 @@ def main():
         args.stochastic_rounding, args.sr_seed,
         args.branch_bases, args.branch_weights, args.expected_branch_base_sha256s,
         args.branch_tokens, args.weighting, args.min_cosine, args.allow_low_cosine,
-        args.polar_cautious,
+        args.polar_cautious, args.sparse_k_frac, args.sparse_2bit, args.diagnostics_only,
     )
     print(json.dumps(rec, indent=2))
 

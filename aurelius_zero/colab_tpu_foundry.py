@@ -701,6 +701,11 @@ def run_foundry(args: argparse.Namespace) -> dict:
         arms_out.append(run_arm("s8_hg_stochk", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, stochastic_k=True))
         arms_out.append(run_arm("s8_hg_loopbeta085", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, loop_beta=0.85))
         arms_out.append(run_arm("s8_hg_cayley_gdhc", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, pass_gated_cayley=True, gdhc_mode="decay_erase"))
+    elif args.suite == "pe_s8_cautious_best_stack":
+        arms_out.append(run_arm("s8_hg_base", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True))
+        arms_out.append(run_arm("s8_hg_beta085_smebu1e4", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, loop_beta=0.85, rb_mode="smebu", rb_lr=1e-4))
+        arms_out.append(run_arm("s8_hg_stochk_smebu1e4", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, stochastic_k=True, rb_mode="smebu", rb_lr=1e-4))
+        arms_out.append(run_arm("s8_hg_beta090_zamba8", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, loop_beta=0.90, lora_rank=8))
 
     res = {"experiment": args.job_id, "suite": args.suite, "arms": arms_out}
     Path("results.json").write_text(json.dumps(res, indent=2))
@@ -728,7 +733,7 @@ def main() -> None:
         "gdhc_residual_retention", "smebu_router_balancing", "zamba_per_pass_lora_pretrain",
         "muon_ns3_stabilized_pe", "liquid_tri_hybrid_swa_conv", "opd_topk_self_distill_pretrain",
         "pe_mixed5_s8_vs_frob", "huginn_tbptd_v2_vs_full_k2",
-        "pe_s8_cautious_combo", "pe_s8_cautious_extrap",
+        "pe_s8_cautious_combo", "pe_s8_cautious_extrap", "pe_s8_cautious_best_stack",
     ])
     ap.add_argument("--job-id", default="colab_tpu_foundry")
     ap.add_argument("--budget-s", type=float, default=540.0)

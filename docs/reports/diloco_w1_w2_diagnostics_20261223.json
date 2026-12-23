@@ -1,0 +1,43 @@
+{
+  "complete": true,
+  "base": "/home/aurelien033/aurelius_zero/runs/stage2_v2_10b_loop2_xhc/ckpt_step_012000/model.safetensors",
+  "base_sha256": "b45936a5a9bd8a19285414c0fd88d99ff8e1821a313fc69c614f1cd3c9adba5e",
+  "branches": [
+    "/home/aurelien033/aurelius_zero/diloco_branches/colab_gpu_diloco_w1/model.safetensors",
+    "/home/aurelien033/aurelius_zero/diloco_branches/colab_gpu_diloco_w2/model.safetensors"
+  ],
+  "branch_sha256": [
+    "f104d9155abd3f85ae2fc3350cd16f15e01100315a2e8efed1eece7e2f22026f",
+    "e9f7f8b7d51ffbbbb2371f76d68df5c87a332f4d5e8033642e75753446d38e10"
+  ],
+  "out": "/tmp/unused_diag.safetensors",
+  "outer_lr": 0.7,
+  "outer_mom": 0.9,
+  "branch_bases": null,
+  "branch_base_sha256": null,
+  "weighting": "manual",
+  "branch_tokens": null,
+  "delta_scales": [
+    1.0,
+    1.0
+  ],
+  "branch_weights": [
+    0.5,
+    0.5
+  ],
+  "branch_delta_l2": [
+    606.608816,
+    606.720149
+  ],
+  "branch_0_1_cosine": 0.05626,
+  "pairwise_cosines": {
+    "0_1": 0.05626
+  },
+  "mean_pairwise_cosine": 0.05626,
+  "implied_nsr": 16.7746,
+  "recommended_max_outer_lr": 0.1125,
+  "polar_cautious": false,
+  "sparse_k_frac": 0.0,
+  "sparse_2bit": false,
+  "diagnostics_only": true
+}

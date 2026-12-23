@@ -1,0 +1,33 @@
+{
+  "suite": "kaggle_frontier_loramuon_lcpr_20261223",
+  "stage_a_opd_loramuon": [
+    {
+      "name": "adamw_1e2",
+      "val_ce_p3": 7.677,
+      "val_ce_p1": 7.6778,
+      "val_kl": 0.00546,
+      "ms_per_step": 324.3
+    },
+    {
+      "name": "lora_muon_3e2",
+      "val_ce_p3": 7.697,
+      "val_ce_p1": 7.697,
+      "val_kl": 0.00296,
+      "ms_per_step": 842.8
+    }
+  ],
+  "stage_c_skewon_so4": [
+    {
+      "name": "cayley_adamw",
+      "final_loss": 0.08919477,
+      "orth_err": 2.1e-07,
+      "elapsed_s": 0.367
+    },
+    {
+      "name": "hodge_skewon_so4",
+      "final_loss": 0.00819448,
+      "orth_err": 1.2e-07,
+      "elapsed_s": 0.604
+    }
+  ]
+}

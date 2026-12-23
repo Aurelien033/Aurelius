@@ -97,7 +97,9 @@ def _extract_scalar_answer(text: str) -> str:
     return text.strip()
 
 
-def ast_validate_candidate(code: str, max_nodes: int = 256) -> tuple[bool, str]:
+def ast_validate_candidate(
+    code: str, max_nodes: int = 256, max_lookup_dict_size: int = 2, max_literal_branches: int = 2
+) -> tuple[bool, str]:
     try:
         tree = ast.parse(code)
     except SyntaxError as e:
@@ -105,12 +107,12 @@ def ast_validate_candidate(code: str, max_nodes: int = 256) -> tuple[bool, str]:
     nodes = list(ast.walk(tree))
     if len(nodes) > max_nodes:
         return False, "AST too large"
-    has_def_f = False
+    fn_node = None
     for node in nodes:
         if isinstance(node, FORBIDDEN_AST_NODES):
             return False, f"Forbidden AST node: {type(node).__name__}"
         if isinstance(node, ast.FunctionDef) and node.name == "f":
-            has_def_f = True
+            fn_node = node
         if isinstance(node, ast.Attribute) and node.attr.startswith("_"):
             return False, f"Forbidden attribute: {node.attr}"
         if isinstance(node, ast.Name) and (node.id.startswith("__") or node.id in FORBIDDEN_NAMES):
@@ -120,11 +122,35 @@ def ast_validate_candidate(code: str, max_nodes: int = 256) -> tuple[bool, str]:
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Pow):
             if isinstance(node.right, ast.Constant) and isinstance(node.right.value, (int, float)) and abs(node.right.value) > 20:
                 return False, "Exponent too large"
-    if not has_def_f:
+        if isinstance(node, ast.Dict) and len(node.keys) >= max_lookup_dict_size:
+            if all(isinstance(k, ast.Constant) for k in node.keys):
+                return False, f"Suspicious lookup dict ({len(node.keys)} constant entries)"
+    if fn_node is None:
         return False, "Missing def f(x)"
     for stmt in tree.body:
         if not isinstance(stmt, (ast.FunctionDef, ast.Assign)):
             return False, f"Forbidden top-level stmt: {type(stmt).__name__}"
+    # ProofCarryingVerifier anti-reward-hacking guards
+    arg_names = [a.arg for a in fn_node.args.args]
+    if len(arg_names) == 1:
+        param = arg_names[0]
+        if not any(isinstance(n, ast.Name) and n.id == param and isinstance(n.ctx, ast.Load) for n in ast.walk(fn_node)):
+            return False, f"Degenerate constant return: parameter '{param}' unused"
+        literal_eq_branches = 0
+        for n in ast.walk(fn_node):
+            if isinstance(n, ast.Compare) and len(n.ops) == 1 and len(n.comparators) == 1:
+                op, left, right = n.ops[0], n.left, n.comparators[0]
+                is_param_cmp = (
+                    (isinstance(left, ast.Name) and left.id == param and isinstance(right, ast.Constant))
+                    or (isinstance(right, ast.Name) and right.id == param and isinstance(left, ast.Constant))
+                )
+                if isinstance(op, ast.Eq) and is_param_cmp:
+                    literal_eq_branches += 1
+                if isinstance(op, ast.In) and isinstance(left, ast.Name) and left.id == param:
+                    if isinstance(right, (ast.Dict, ast.Set, ast.List, ast.Tuple)):
+                        return False, "Suspicious membership lookup table on input parameter"
+        if literal_eq_branches >= max_literal_branches:
+            return False, f"Suspicious hardcoded branches ({literal_eq_branches} literal equality tests)"
     return True, "OK"
 
 

@@ -208,6 +208,11 @@
       "id": "kaggle_frontier_nvfp4_bridge_20261223",
       "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_frontier_nvfp4_bridge_20261223.py",
       "slug": "aurelius-frontier-nvfp4-bridge-20261223"
+    },
+    {
+      "id": "kaggle_wave2_ttt_flow_muloco_20261223",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_wave2_ttt_flow_muloco_20261223.py",
+      "slug": "aurelius-wave2-ttt-flow-muloco-20261223"
     }
   ],
   "colab_tpu": [
@@ -301,6 +306,13 @@
       "id": "colab_tpu_pe_s8_cautious_extrap",
       "suite": "pe_s8_cautious_extrap",
       "preferred_acct": "2",
+      "max_steps": 4000,
+      "budget_s": 720
+    },
+    {
+      "id": "colab_tpu_pe_s8_cautious_best_stack",
+      "suite": "pe_s8_cautious_best_stack",
+      "preferred_acct": "1",
       "max_steps": 4000,
       "budget_s": 720
     }

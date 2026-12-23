@@ -1,0 +1,35 @@
+{
+  "suite": "kaggle_v2_cap_smebu_coact_20261222",
+  "arms": [
+    {
+      "name": "uniform_smebu_leg1",
+      "steps_done": 39,
+      "routing_entropy": 0.7305,
+      "max_load_skew": 6.963,
+      "split_cut_finite_frac": 1.0,
+      "mean_unique_experts_w8": 5.268,
+      "val_loss_p1": 6.5547,
+      "val_loss_p2": 6.5405
+    },
+    {
+      "name": "cap_smebu_v2",
+      "steps_done": 39,
+      "routing_entropy": 0.7305,
+      "max_load_skew": 6.963,
+      "split_cut_finite_frac": 1.0,
+      "mean_unique_experts_w8": 5.268,
+      "val_loss_p1": 6.5547,
+      "val_loss_p2": 6.5405
+    },
+    {
+      "name": "cap_smebu_v2_coact",
+      "steps_done": 39,
+      "routing_entropy": 0.7247,
+      "max_load_skew": 7.131,
+      "split_cut_finite_frac": 1.0,
+      "mean_unique_experts_w8": 5.201,
+      "val_loss_p1": 6.5479,
+      "val_loss_p2": 6.5443
+    }
+  ]
+}

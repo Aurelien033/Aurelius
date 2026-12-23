@@ -1,0 +1,37 @@
+{
+  "suite": "kaggle_frontier_lpgdn_vaf_20261223",
+  "stage_a_lpgdn_mod5": [
+    {
+      "name": "chunk_gdn_k2_fresh",
+      "elapsed_s": 6.8,
+      "mod5_t16": 0.4258,
+      "mod5_t32": 0.2876,
+      "mod5_t64": 0.2424
+    },
+    {
+      "name": "lp_gdn_v3_k2_surp",
+      "elapsed_s": 7.3,
+      "mod5_t16": 0.4863,
+      "mod5_t32": 0.3438,
+      "mod5_t64": 0.2639
+    }
+  ],
+  "stage_b_vaf_lm": [
+    {
+      "name": "unconstrained_k2",
+      "steps_done": 41,
+      "val_loss_p1": 6.5701,
+      "val_loss_p2": 6.5181,
+      "val_loss_p3": 6.5283,
+      "k2_minus_k1": -0.052
+    },
+    {
+      "name": "vaf_loop_prox_m8",
+      "steps_done": 39,
+      "val_loss_p1": 6.71,
+      "val_loss_p2": 6.6289,
+      "val_loss_p3": 6.6339,
+      "k2_minus_k1": -0.0811
+    }
+  ]
+}

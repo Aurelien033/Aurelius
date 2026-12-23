@@ -1,0 +1,32 @@
+{
+  "suite": "kaggle_frontier_nvfp4_bridge_20261223",
+  "stage_a_nvfp4": {
+    "steps_pretrained": 29,
+    "fp32": {
+      "p1": 7.9235,
+      "p2": 8.0127,
+      "k2_minus_k1": 0.0892
+    },
+    "nvfp4_rtn": {
+      "p1": 7.9314,
+      "p2": 8.0183,
+      "k2_minus_k1": 0.0869
+    },
+    "nvfp4_h16": {
+      "p1": 7.9264,
+      "p2": 8.0173,
+      "k2_minus_k1": 0.0908
+    },
+    "pa_qad_v2_30s": {
+      "p1": 7.9202,
+      "p2": 7.9734,
+      "k2_minus_k1": 0.0532
+    }
+  },
+  "stage_c_dg_memory": {
+    "n_keys": 40,
+    "overload_writes": 280,
+    "overwrites": 40,
+    "fresh_recall_frac": 1.0
+  }
+}
