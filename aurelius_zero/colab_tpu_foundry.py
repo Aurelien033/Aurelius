@@ -585,7 +585,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
         has_nan = False
         for vname, vdata in val_sets.items():
             n_vb = 1 if args.self_test else min(32, max(1, len(vdata) // bs))
-            max_p = 6 if args.suite in ("k1k2_switch_sweep", "pass_extrap_reg", "zamba_per_pass_lora_pretrain", "huginn_tbptd_v2_vs_full_k2") else 4
+            max_p = 6 if args.suite in ("k1k2_switch_sweep", "pass_extrap_reg", "zamba_per_pass_lora_pretrain", "huginn_tbptd_v2_vs_full_k2", "pe_s8_cautious_extrap") else 4
             pfx = "" if vname == "val" else f"{vname}_"
             vl_acc: dict[int, list[float]] = {p_eval: [] for p_eval in range(1, max_p + 1)}
             cm_acc: list[float] = []
@@ -691,6 +691,16 @@ def run_foundry(args: argparse.Namespace) -> dict:
         arms_out.append(run_arm("full_k2_35_65", tr_s, {"val": val_s}, switch_frac=0.35))
         arms_out.append(run_arm("tbptd_raw_35_65", tr_s, {"val": val_s}, tbptd_mode="raw"))
         arms_out.append(run_arm("tbptd_joint_nm_ramp", tr_s, {"val": val_s}, tbptd_mode="joint_nm_ramp"))
+    elif args.suite == "pe_s8_cautious_combo":
+        arms_out.append(run_arm("base_s8_cautious", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True))
+        arms_out.append(run_arm("s8_cautious_headgate", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True))
+        arms_out.append(run_arm("s8_cautious_headgate_smebu", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, rb_mode="smebu", rb_lr=2e-4))
+        arms_out.append(run_arm("s8_cautious_headgate_smebu_lr020", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, rb_mode="smebu", rb_lr=2e-4, muon_lr=0.020))
+    elif args.suite == "pe_s8_cautious_extrap":
+        arms_out.append(run_arm("s8_hg_base_k2", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True))
+        arms_out.append(run_arm("s8_hg_stochk", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, stochastic_k=True))
+        arms_out.append(run_arm("s8_hg_loopbeta085", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, loop_beta=0.85))
+        arms_out.append(run_arm("s8_hg_cayley_gdhc", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, pass_gated_cayley=True, gdhc_mode="decay_erase"))
 
     res = {"experiment": args.job_id, "suite": args.suite, "arms": arms_out}
     Path("results.json").write_text(json.dumps(res, indent=2))
@@ -718,6 +728,7 @@ def main() -> None:
         "gdhc_residual_retention", "smebu_router_balancing", "zamba_per_pass_lora_pretrain",
         "muon_ns3_stabilized_pe", "liquid_tri_hybrid_swa_conv", "opd_topk_self_distill_pretrain",
         "pe_mixed5_s8_vs_frob", "huginn_tbptd_v2_vs_full_k2",
+        "pe_s8_cautious_combo", "pe_s8_cautious_extrap",
     ])
     ap.add_argument("--job-id", default="colab_tpu_foundry")
     ap.add_argument("--budget-s", type=float, default=540.0)

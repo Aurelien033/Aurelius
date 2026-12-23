@@ -1,0 +1,66 @@
+{
+  "experiment": "colab_tpu_pe_mixed5_s8_vs_frob",
+  "suite": "pe_mixed5_s8_vs_frob",
+  "arms": [
+    {
+      "name": "pe_bf16_4_base",
+      "steps_done": 4000,
+      "elapsed_s": 303.03,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.3711,
+      "val_loss_p2": 4.2701,
+      "val_loss_p3": 4.301,
+      "val_loss_p4": 4.365,
+      "agree_p1_p2": 0.803,
+      "agree_p1_p3": 0.7177,
+      "has_nan": false
+    },
+    {
+      "name": "pe_mixed5_frob",
+      "steps_done": 4000,
+      "elapsed_s": 311.29,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 10.3972,
+      "val_loss_p2": 10.3972,
+      "val_loss_p3": 10.3972,
+      "val_loss_p4": 10.3972,
+      "agree_p1_p2": 1.0,
+      "agree_p1_p3": 1.0,
+      "has_nan": false
+    },
+    {
+      "name": "pe_mixed5_s8",
+      "steps_done": 4000,
+      "elapsed_s": 317.56,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.3634,
+      "val_loss_p2": 4.2633,
+      "val_loss_p3": 4.2962,
+      "val_loss_p4": 4.365,
+      "agree_p1_p2": 0.7993,
+      "agree_p1_p3": 0.7144,
+      "has_nan": false
+    },
+    {
+      "name": "pe_mixed5_s8_cautious",
+      "steps_done": 4000,
+      "elapsed_s": 320.63,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.3154,
+      "val_loss_p2": 4.2104,
+      "val_loss_p3": 4.2349,
+      "val_loss_p4": 4.2933,
+      "agree_p1_p2": 0.801,
+      "agree_p1_p3": 0.7171,
+      "has_nan": false
+    }
+  ]
+}

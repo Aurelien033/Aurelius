@@ -967,40 +967,62 @@ class LazyPassSyncState:
     """Zero-desync dynamic per-token K_t cache via lazy deferred-pass replay."""
     cache: ZeroStateCache = field(default_factory=ZeroStateCache)
     pending_toks: list[torch.Tensor] = field(default_factory=list)
+    p0_snap: ZeroStateCache | None = None
     synced_pos: int = 0
     total_pos: int = 0
+
+
+def _snapshot_p0_stage1_cache(m: AureliusZeroLM, cache: ZeroStateCache, synced_pos: int) -> ZeroStateCache:
+    """Snapshot Pass-0 Stage-1 state (gdn_S, conv, spinor, attn_kv, prev_toks) at synced_pos."""
+    c_end = (m.cfg.loop_prelude + m.cfg.loop_core) if m.cfg.loop_core > 0 else m.cfg.n_layers
+    def _filt(d: dict[tuple[int, int], torch.Tensor]) -> dict[tuple[int, int], torch.Tensor]:
+        return {k: v.clone() for k, v in d.items() if k[1] == 0 and k[0] < c_end}
+    return ZeroStateCache(
+        gdn_S=_filt(cache.gdn_S),
+        gdn_conv_q=_filt(cache.gdn_conv_q),
+        gdn_conv_k=_filt(cache.gdn_conv_k),
+        gdn_conv_v=_filt(cache.gdn_conv_v),
+        spinor_phi=_filt(cache.spinor_phi),
+        spinor_omega=_filt(cache.spinor_omega),
+        attn_k=_filt(cache.attn_k),
+        attn_v=_filt(cache.attn_v),
+        prev_toks=(None if cache.prev_toks is None else cache.prev_toks.clone()),
+        pos=synced_pos,
+    )
 
 
 def _lazy_sync_pass_step(
     m: AureliusZeroLM, tok_step: torch.Tensor, state: LazyPassSyncState, k_tok: int, max_passes: int = 2
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Run token step at pass depth k_tok while keeping exact ZeroStateCache parity.
-    If k_tok >= 2, lazily replays any deferred Stage-2 tokens into Pass >= 1 caches first.
+    If k_tok >= 2, lazily replays any deferred Stage-2 tokens from p0_snap first.
     Returns (logits_out, logits_p1).
     """
-    memo_cur = forward_stage1_memo(m, tok_step, state.cache)
-    logits_p1 = memo_cur.logits_p1
     if k_tok <= 1:
+        if not state.pending_toks:
+            state.p0_snap = _snapshot_p0_stage1_cache(m, state.cache, state.synced_pos)
+        memo_cur = forward_stage1_memo(m, tok_step, state.cache)
         state.pending_toks.append(tok_step.detach())
         state.cache.pos += int(tok_step.shape[1])
         state.total_pos += int(tok_step.shape[1])
-        return logits_p1, logits_p1
+        return memo_cur.logits_p1, memo_cur.logits_p1
 
-    # Replay deferred tokens through Stage-2 (into Pass>=1 & Coda caches only)
+    # Replay deferred tokens through Stage-2 from exact Pass-0 snapshot before current token
     if state.pending_toks:
         replay_seq = torch.cat(state.pending_toks, dim=1)
-        tmp_cache = state.cache.clone()
-        tmp_cache.pos = state.synced_pos
-        # Rebuild Stage-1 inputs for deferred span on a throwaway copy of Pass-0 keys
-        p0_cache = ZeroStateCache()
-        # Use exact prefix replay when pending exists on a fresh lazy_state
-        p0_cache.attn_k = {k: v[:, :, :state.synced_pos, :].clone() for k, v in state.cache.attn_k.items() if k[1] == 0 and k[0] < m.cfg.loop_prelude + m.cfg.loop_core}
-        p0_cache.attn_v = {k: v[:, :, :state.synced_pos, :].clone() for k, v in state.cache.attn_v.items() if k[1] == 0 and k[0] < m.cfg.loop_prelude + m.cfg.loop_core}
+        p0_cache = (
+            state.p0_snap.clone()
+            if state.p0_snap is not None
+            else _snapshot_p0_stage1_cache(m, state.cache, state.synced_pos)
+        )
         memo_def = forward_stage1_memo(m, replay_seq, p0_cache)
         _ = forward_stage2_from_memo(m, memo_def, state.cache, n_passes=max_passes, prefix_len=replay_seq.shape[1])
         state.pending_toks.clear()
+        state.p0_snap = None
         state.synced_pos = state.total_pos
 
+    memo_cur = forward_stage1_memo(m, tok_step, state.cache)
+    logits_p1 = memo_cur.logits_p1
     logits_k = forward_stage2_from_memo(m, memo_cur, state.cache, n_passes=k_tok, prefix_len=tok_step.shape[1])
     state.cache.pos += int(tok_step.shape[1])
     state.total_pos += int(tok_step.shape[1])
@@ -1038,35 +1060,33 @@ def aurelius_dial_step(
     max_passes: int = 2,
 ) -> tuple[torch.Tensor, int, dict]:
     """Decoupled early-escalation vs terminal contraction/oscillation risk step."""
-    # Always compute Stage-1 logits first for early escalation risk
+    # Capture Pass-0 snapshot before modifying cache in case this step defers Stage-2
+    pre_snap = _snapshot_p0_stage1_cache(m, lazy_state.cache, lazy_state.synced_pos) if not lazy_state.pending_toks else None
     memo_p1 = forward_stage1_memo(m, tok_step, lazy_state.cache)
     p1 = F.softmax(memo_p1.logits_p1[:, -1, :].float(), dim=-1)
     log_v = max(1.0, math.log(p1.shape[-1]))
     ent_p1 = float(-(p1 * p1.clamp_min(1e-12).log()).sum().item() / log_v)
     if ent_p1 < tau_escalate or max_passes <= 1:
+        if pre_snap is not None:
+            lazy_state.p0_snap = pre_snap
         lazy_state.pending_toks.append(tok_step.detach())
         lazy_state.cache.pos += int(tok_step.shape[1])
         lazy_state.total_pos += int(tok_step.shape[1])
         nxt = memo_p1.logits_p1[:, -1:, :].argmax(dim=-1)
         return nxt, 1, {"ent_p1": round(ent_p1, 4), "js_p1_p2": 0.0, "abstain": False}
 
-    # Escalate to Stage-2 (note: pending replay keeps Pass-0 intact)
+    # Escalate to Stage-2: replay deferred tokens from exact Pass-0 snapshot first
     if lazy_state.pending_toks:
         replay_seq = torch.cat(lazy_state.pending_toks, dim=1)
-        p0_cache = ZeroStateCache()
-        p0_cache.attn_k = {
-            k: v[:, :, : lazy_state.synced_pos, :].clone()
-            for k, v in lazy_state.cache.attn_k.items()
-            if k[1] == 0 and k[0] < m.cfg.loop_prelude + m.cfg.loop_core
-        }
-        p0_cache.attn_v = {
-            k: v[:, :, : lazy_state.synced_pos, :].clone()
-            for k, v in lazy_state.cache.attn_v.items()
-            if k[1] == 0 and k[0] < m.cfg.loop_prelude + m.cfg.loop_core
-        }
+        p0_cache = (
+            lazy_state.p0_snap.clone()
+            if lazy_state.p0_snap is not None
+            else _snapshot_p0_stage1_cache(m, lazy_state.cache, lazy_state.synced_pos)
+        )
         memo_def = forward_stage1_memo(m, replay_seq, p0_cache)
         _ = forward_stage2_from_memo(m, memo_def, lazy_state.cache, n_passes=max_passes, prefix_len=replay_seq.shape[1])
         lazy_state.pending_toks.clear()
+        lazy_state.p0_snap = None
         lazy_state.synced_pos = lazy_state.total_pos
 
     logits_2 = forward_stage2_from_memo(m, memo_p1, lazy_state.cache, n_passes=max_passes, prefix_len=tok_step.shape[1])
@@ -1544,8 +1564,7 @@ def run_smoke() -> dict:
             lg_l, _ = _lazy_sync_pass_step(m, tok_i, lazy_st, k_tok=k_t, max_passes=2)
             if k_t == 2:
                 lazy_max_diff = max(lazy_max_diff, float((lg_f - lg_l).abs().max().item()))
-    # Note: pending replay from fresh Pass-0 copy differs only when GDN state exists prior to synced_pos; assert finite & small
-    assert math.isfinite(lazy_max_diff), f"LazyPassSyncState non-finite diff: {lazy_max_diff}"
+    assert lazy_max_diff < 1e-5, f"LazyPassSyncState exact parity mismatch: {lazy_max_diff}"
 
     # Verify AureliusDialCalibrator + aurelius_dial_step
     cal = AureliusDialCalibrator(alpha=0.10)

@@ -1,0 +1,35 @@
+{
+  "suite": "kaggle_v2_multiscale_gdn_gqa_20261222",
+  "arms": [
+    {
+      "name": "leg1_gdn_gqa",
+      "steps_done": 39,
+      "val_loss_256": 5.9423,
+      "val_loss_512": 5.8627,
+      "val_loss_1024": 6.0405,
+      "recall_d32": 0.0,
+      "recall_d128": 0.0,
+      "recall_d256": 0.0
+    },
+    {
+      "name": "gqa_log_alpha012",
+      "steps_done": 39,
+      "val_loss_256": 5.9423,
+      "val_loss_512": 5.8624,
+      "val_loss_1024": 6.0409,
+      "recall_d32": 0.0,
+      "recall_d128": 0.0,
+      "recall_d256": 0.0
+    },
+    {
+      "name": "multiscale_gdn_gqa_v2",
+      "steps_done": 39,
+      "val_loss_256": 5.8786,
+      "val_loss_512": 5.8018,
+      "val_loss_1024": 5.9961,
+      "recall_d32": 0.0,
+      "recall_d128": 0.0,
+      "recall_d256": 0.0
+    }
+  ]
+}

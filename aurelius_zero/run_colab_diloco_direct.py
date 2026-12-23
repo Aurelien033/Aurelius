@@ -118,8 +118,14 @@ def verify_branch_safetensors(base_path: Path, branch_path: Path):
             tb, tr = fb.get_tensor(b_map[ck]), fr.get_tensor(r_map[ck])
             assert tb.shape == tr.shape, f"Shape mismatch on {ck}: {tb.shape} vs {tr.shape}"
             if tr.is_floating_point():
-                assert torch.isfinite(tr).all(), f"Non-finite tensor in branch: {ck}"
-                d = float((tr.float() - tb.float()).abs().max().item())
+                if ck.endswith(".split_cut"):
+                    fin_b = torch.isfinite(tb)
+                    assert torch.isfinite(tr[fin_b]).all(), f"Non-finite split_cut slot in branch where base was finite: {ck}"
+                    fin_both = torch.isfinite(tr) & fin_b
+                    d = float((tr[fin_both].float() - tb[fin_both].float()).abs().max().item()) if fin_both.any() else 0.0
+                else:
+                    assert torch.isfinite(tr).all(), f"Non-finite tensor in branch: {ck}"
+                    d = float((tr.float() - tb.float()).abs().max().item())
                 if d > max_delta:
                     max_delta = d
     assert max_delta > 0.0, "Branch checkpoint has zero delta vs base"

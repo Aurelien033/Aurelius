@@ -1,0 +1,7 @@
+{
+  "job_id": "colab_gpu_diloco_w1",
+  "acct": "2",
+  "rc": 1,
+  "init_ckpt": "/home/aurelien033/aurelius_zero/runs/stage2_v2_10b_loop2_xhc/ckpt_step_012000/model.safetensors",
+  "out_dir": "/home/aurelien033/aurelius_zero/diloco_branches/colab_gpu_diloco_w1"
+}

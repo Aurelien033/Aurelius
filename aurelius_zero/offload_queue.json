@@ -193,6 +193,21 @@
       "id": "kaggle_v2_multiscale_gdn_gqa_20261222",
       "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_v2_multiscale_gdn_gqa_20261222.py",
       "slug": "aurelius-v2-multiscale-gdn-gqa-20261222"
+    },
+    {
+      "id": "kaggle_frontier_lpgdn_vaf_20261223",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_frontier_lpgdn_vaf_20261223.py",
+      "slug": "aurelius-frontier-lpgdn-vaf-20261223"
+    },
+    {
+      "id": "kaggle_frontier_loramuon_lcpr_20261223",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_frontier_loramuon_lcpr_20261223.py",
+      "slug": "aurelius-frontier-loramuon-lcpr-20261223"
+    },
+    {
+      "id": "kaggle_frontier_nvfp4_bridge_20261223",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_frontier_nvfp4_bridge_20261223.py",
+      "slug": "aurelius-frontier-nvfp4-bridge-20261223"
     }
   ],
   "colab_tpu": [
@@ -274,6 +289,20 @@
       "preferred_acct": "2",
       "max_steps": 4000,
       "budget_s": 720
+    },
+    {
+      "id": "colab_tpu_pe_s8_cautious_combo",
+      "suite": "pe_s8_cautious_combo",
+      "preferred_acct": "1",
+      "max_steps": 4000,
+      "budget_s": 720
+    },
+    {
+      "id": "colab_tpu_pe_s8_cautious_extrap",
+      "suite": "pe_s8_cautious_extrap",
+      "preferred_acct": "2",
+      "max_steps": 4000,
+      "budget_s": 720
     }
   ],
   "colab_gpu": [
@@ -281,28 +310,28 @@
       "id": "colab_gpu_diloco_w1",
       "shard_start": 0,
       "shard_end": 10,
-      "gpus": "A100,L4,G4,T4",
+      "gpus": "A100,L4,G4",
       "steps": 400
     },
     {
       "id": "colab_gpu_diloco_w2",
       "shard_start": 10,
       "shard_end": 20,
-      "gpus": "A100,L4,G4,T4",
+      "gpus": "A100,L4,G4",
       "steps": 400
     },
     {
       "id": "colab_gpu_diloco_w3",
       "shard_start": 20,
       "shard_end": 30,
-      "gpus": "A100,L4,G4,T4",
+      "gpus": "A100,L4,G4",
       "steps": 400
     },
     {
       "id": "colab_gpu_diloco_w4",
       "shard_start": 30,
       "shard_end": 40,
-      "gpus": "A100,L4,G4,T4",
+      "gpus": "A100,L4,G4",
       "steps": 400
     }
   ],

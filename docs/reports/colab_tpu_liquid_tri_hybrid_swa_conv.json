@@ -1,0 +1,66 @@
+{
+  "experiment": "colab_tpu_liquid_tri_hybrid_swa_conv",
+  "suite": "liquid_tri_hybrid_swa_conv",
+  "arms": [
+    {
+      "name": "gqa_base",
+      "steps_done": 4000,
+      "elapsed_s": 300.22,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.4021,
+      "val_loss_p2": 4.3028,
+      "val_loss_p3": 4.3397,
+      "val_loss_p4": 4.411,
+      "agree_p1_p2": 0.7919,
+      "agree_p1_p3": 0.705,
+      "has_nan": false
+    },
+    {
+      "name": "lfm3_head_gate",
+      "steps_done": 4000,
+      "elapsed_s": 309.99,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.3333,
+      "val_loss_p2": 4.2495,
+      "val_loss_p3": 4.2864,
+      "val_loss_p4": 4.3582,
+      "agree_p1_p2": 0.7993,
+      "agree_p1_p3": 0.7108,
+      "has_nan": false
+    },
+    {
+      "name": "lfm3_conv7_gate",
+      "steps_done": 4000,
+      "elapsed_s": 331.48,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.9199,
+      "val_loss_p2": 4.8519,
+      "val_loss_p3": 4.8732,
+      "val_loss_p4": 4.9153,
+      "agree_p1_p2": 0.8079,
+      "agree_p1_p3": 0.7239,
+      "has_nan": false
+    },
+    {
+      "name": "tri_hybrid_conv7_swa128_global",
+      "steps_done": 4000,
+      "elapsed_s": 331.87,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.892,
+      "val_loss_p2": 4.8134,
+      "val_loss_p3": 4.8362,
+      "val_loss_p4": 4.883,
+      "agree_p1_p2": 0.7992,
+      "agree_p1_p3": 0.7099,
+      "has_nan": false
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "experiment": "colab_tpu_opd_topk_self_distill_pretrain",
+  "suite": "opd_topk_self_distill_pretrain",
+  "arms": [
+    {
+      "name": "no_self_kd",
+      "steps_done": 4000,
+      "elapsed_s": 432.66,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.3535,
+      "val_loss_p2": 4.2815,
+      "val_loss_p3": 4.3011,
+      "val_loss_p4": 4.347,
+      "agree_p1_p2": 0.842,
+      "agree_p1_p3": 0.7716,
+      "has_nan": false
+    },
+    {
+      "name": "full_kl_010",
+      "steps_done": 4000,
+      "elapsed_s": 435.44,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.3397,
+      "val_loss_p2": 4.2877,
+      "val_loss_p3": 4.308,
+      "val_loss_p4": 4.3497,
+      "agree_p1_p2": 0.859,
+      "agree_p1_p3": 0.7922,
+      "has_nan": false
+    },
+    {
+      "name": "decoupled_top64_fwd_010",
+      "steps_done": 4000,
+      "elapsed_s": 607.34,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.3506,
+      "val_loss_p2": 4.2974,
+      "val_loss_p3": 4.319,
+      "val_loss_p4": 4.3622,
+      "agree_p1_p2": 0.8607,
+      "agree_p1_p3": 0.793,
+      "has_nan": false
+    },
+    {
+      "name": "decoupled_top64_rev_010",
+      "steps_done": 4000,
+      "elapsed_s": 605.63,
+      "tokens_seen": 16384000,
+      "train_seqs": 50000,
+      "epochs_seen": 0.64,
+      "val_loss_p1": 4.3446,
+      "val_loss_p2": 4.292,
+      "val_loss_p3": 4.3133,
+      "val_loss_p4": 4.3571,
+      "agree_p1_p2": 0.8599,
+      "agree_p1_p3": 0.7913,
+      "has_nan": false
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "suite": "kaggle_v2_tbptd_relph_20261222",
+  "arms": [
+    {
+      "name": "k1_baseline",
+      "steps_done": 58,
+      "tok_per_s": 1578.6,
+      "peak_mb": 2815.2,
+      "val_loss_p1": 5.5332,
+      "val_loss_p2": 5.5474,
+      "val_loss_p3": 5.5776,
+      "val_loss_p4": 5.6091,
+      "k2_minus_k1": 0.0142
+    },
+    {
+      "name": "full_k2_bptt",
+      "steps_done": 39,
+      "tok_per_s": 1057.4,
+      "peak_mb": 4157.2,
+      "val_loss_p1": 6.125,
+      "val_loss_p2": 6.0998,
+      "val_loss_p3": 6.1033,
+      "val_loss_p4": 6.112,
+      "k2_minus_k1": -0.0252
+    },
+    {
+      "name": "joint_frob_tbptd_relph",
+      "steps_done": 39,
+      "tok_per_s": 1063.5,
+      "peak_mb": 4524.5,
+      "val_loss_p1": 5.9513,
+      "val_loss_p2": 5.9537,
+      "val_loss_p3": 5.9671,
+      "val_loss_p4": 5.9804,
+      "k2_minus_k1": 0.0024
+    }
+  ]
+}

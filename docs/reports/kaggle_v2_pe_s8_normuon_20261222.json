@@ -1,0 +1,35 @@
+{
+  "suite": "kaggle_v2_pe_s8_normuon_20261222",
+  "arms": [
+    {
+      "name": "leg1_baseline",
+      "steps_done": 39,
+      "nan_count": 0,
+      "core_max_sigma_max": 1.138,
+      "core_min_sigma_max": 0.664,
+      "val_loss_p1": 6.5939,
+      "val_loss_p2": 6.5765,
+      "val_loss_p3": 6.5879
+    },
+    {
+      "name": "pe_s8_normuon_v2",
+      "steps_done": 39,
+      "nan_count": 0,
+      "core_max_sigma_max": 1.148,
+      "core_min_sigma_max": 0.667,
+      "val_loss_p1": 6.5856,
+      "val_loss_p2": 6.5564,
+      "val_loss_p3": 6.5666
+    },
+    {
+      "name": "pe_s8_normuon_v2_core_cap",
+      "steps_done": 39,
+      "nan_count": 0,
+      "core_max_sigma_max": 1.13,
+      "core_min_sigma_max": 0.664,
+      "val_loss_p1": 6.5842,
+      "val_loss_p2": 6.5542,
+      "val_loss_p3": 6.566
+    }
+  ]
+}

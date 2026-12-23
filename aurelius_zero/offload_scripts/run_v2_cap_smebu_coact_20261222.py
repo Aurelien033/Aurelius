@@ -106,9 +106,10 @@ def main():
             c = torch.ones(n_p, dtype=torch.float32, device="cuda")
             sp = getattr(blk.moe, "split_parent", None)
             if sp is not None:
-                for p_id in sp.tolist():
-                    if 0 <= p_id < n_p:
-                        c[p_id] += 1.0
+                sp_list = sp[0].tolist() if getattr(sp, "ndim", 1) == 2 else sp.flatten().tolist()
+                for p_id in sp_list:
+                    if 0 <= int(p_id) < n_p:
+                        c[int(p_id)] += 1.0
             cap_targets.append(c / c.sum().clamp_min(1.0))
 
         rb_lr = 2e-4
