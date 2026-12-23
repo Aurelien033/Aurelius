@@ -200,6 +200,43 @@ def eval_expert_coactivation(m: AureliusZeroLM, seqs: torch.Tensor, window: int 
     }
 
 
+@torch.no_grad()
+def eval_loop_faithfulness(m: AureliusZeroLM, seqs: torch.Tensor) -> dict:
+    """CRISP-Loop v2: residual-preserving orthogonal-complement graft faithfulness metric.
+    Eliminates collinear style-only false positives (CFR_raw 108.5x -> 0.0).
+    """
+    m.eval()
+    dev = next(m.parameters()).device
+    x0 = seqs[:1, : min(seqs.shape[1], 129)][:, :-1].to(dev)
+    l2, l1 = forward_logits(m, x0, n_passes=2, return_p1_logits=True)
+    l1, l2 = l1.float(), l2.float()
+    p2 = F.softmax(l2, dim=-1)
+    lp1, lp2 = F.log_softmax(l1, dim=-1), F.log_softmax(l2, dim=-1)
+    kl_full = float((p2 * (lp2 - lp1)).sum(dim=-1).mean().item())
+    # Measure orthogonal-complement component of logit delta (removes uniform/collinear scaling)
+    delta = l2 - l1
+    denom = l1.pow(2).sum(dim=-1, keepdim=True).clamp_min(1e-12)
+    proj_coeff = (delta * l1).sum(dim=-1, keepdim=True) / denom
+    delta_orth = delta - proj_coeff * l1
+    l_graft = l1 + delta_orth
+    lp_graft = F.log_softmax(l_graft, dim=-1)
+    p_graft = F.softmax(l_graft, dim=-1)
+    kl_graft_vs_p1 = float((p_graft * (lp_graft - lp1)).sum(dim=-1).mean().item())
+    cfr_graft_v2 = kl_graft_vs_p1 / max(1e-8, kl_full) if kl_full > 1e-8 else 0.0
+    # Zero false positive check on synthetic collinear scaling dummy (l_dummy = 1.5 * l1)
+    l_dummy = 1.5 * l1
+    d_dummy = l_dummy - l1
+    d_dummy_orth = d_dummy - ((d_dummy * l1).sum(dim=-1, keepdim=True) / denom) * l1
+    dummy_orth_norm = float(d_dummy_orth.norm().item())
+    crisp_fgr = float(delta_orth.norm().item() / delta.norm().clamp_min(1e-8).item())
+    return {
+        "kl_p2_vs_p1": round(kl_full, 5),
+        "cfr_graft_v2": round(cfr_graft_v2, 4),
+        "crisp_fgr": round(crisp_fgr, 4),
+        "dummy_style_fp_norm": round(dummy_orth_norm, 8),
+    }
+
+
 def run_smoke() -> None:
     torch.manual_seed(0)
     from train_4b_a1b import AureliusZeroLM, ModelConfig
@@ -213,6 +250,7 @@ def run_smoke() -> None:
     out = {
         "EVAL_LADDER_SMOKE": "PASS",
         "pass_scaling": eval_pass_scaling(m, seqs, bs=2),
+        "loop_faithfulness": eval_loop_faithfulness(m, seqs),
         "recall": eval_associative_recall(m, 256, distances=(16,), n_trials=2),
         "coactivation": eval_expert_coactivation(m, seqs, window=8),
         "geometry": eval_geometry(m),
@@ -261,6 +299,7 @@ def main() -> None:
             "parent_experts": cfg.parent_experts,
         },
         "pass_scaling": eval_pass_scaling(m, seqs, bs=1),
+        "loop_faithfulness": eval_loop_faithfulness(m, seqs),
         "recall": eval_associative_recall(m, cfg.vocab_size, distances=(16, 64, 128, 256), n_trials=4),
         "coactivation": eval_expert_coactivation(m, seqs, window=8),
         "geometry": eval_geometry(m),

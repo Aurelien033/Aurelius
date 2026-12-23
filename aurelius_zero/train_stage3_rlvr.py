@@ -89,6 +89,90 @@ def tar_length_multiplier(length: int, allow: int = 96, scale: float = 128.0) ->
     return 1.0 / (1.0 + (float(length - allow) / max(1.0, float(scale))))
 
 
+def compute_lcpr_token_weights(
+    ref_logits_p1: torch.Tensor,
+    ref_logits_p2: torch.Tensor,
+    mask: torch.Tensor | None = None,
+    alpha: float = 0.5,
+    w_min: float = 0.5,
+    w_max: float = 2.5,
+) -> torch.Tensor:
+    """Frozen OPD reference-anchored LCPR weights (100% un-gameable, 0.0 gaming grad).
+    Uses D_KL(p2_ref || p1_ref) per token to concentrate RLVR credit on reasoning forks.
+    """
+    with torch.no_grad():
+        lp2 = F.log_softmax(ref_logits_p2.detach().float(), dim=-1)
+        lp1 = F.log_softmax(ref_logits_p1.detach().float(), dim=-1)
+        p2 = torch.exp(lp2)
+        kl_tok = (p2 * (lp2 - lp1)).sum(dim=-1).clamp_min(0.0)
+        if mask is not None:
+            mk = mask.float()
+            mean_kl = (kl_tok * mk).sum() / mk.sum().clamp_min(1.0)
+        else:
+            mean_kl = kl_tok.mean()
+        norm_kl = kl_tok / mean_kl.clamp_min(1e-6)
+        w = (1.0 + float(alpha) * norm_kl).clamp(float(w_min), float(w_max))
+    return w.detach()
+
+
+class FanoEntroPICController:
+    """Fano-consistent surprisal-gated PI controller updating RLVR kl_beta without bias collapse."""
+
+    def __init__(
+        self,
+        h_target: float = 0.8,
+        kp: float = 0.05,
+        ki: float = 0.005,
+        beta_init: float = 0.20,
+        beta_min: float = 0.02,
+        beta_max: float = 1.0,
+    ):
+        self.h_target = float(h_target)
+        self.kp = float(kp)
+        self.ki = float(ki)
+        self.beta = float(beta_init)
+        self.beta_min = float(beta_min)
+        self.beta_max = float(beta_max)
+        self.err_int = 0.0
+
+    def step(self, fork_entropy: float) -> float:
+        err = float(fork_entropy) - self.h_target
+        self.err_int = max(-5.0, min(5.0, self.err_int + err))
+        self.beta = max(self.beta_min, min(self.beta_max, self.beta + self.kp * err + self.ki * self.err_int))
+        return self.beta
+
+
+def j_clip_cov_mask(
+    logp_tok: torch.Tensor,
+    adv: float,
+    mask: torch.Tensor | None = None,
+    k_sigma: float = 2.5,
+    min_keep_frac: float = 0.5,
+) -> torch.Tensor:
+    """Exact-Jacobian spike-gated covariance mask suppressing outlier leverage tokens."""
+    with torch.no_grad():
+        m = torch.ones_like(logp_tok, dtype=torch.float32) if mask is None else mask.float()
+        active = m > 0.5
+        n_act = int(active.sum().item())
+        if n_act <= 2:
+            return m
+        p_t = torch.exp(logp_tok.detach().float().clamp(-20.0, 0.0))
+        lev = ((1.0 - p_t) * abs(float(adv))).abs()
+        vals = lev[active]
+        mu = vals.mean()
+        sd = vals.std(unbiased=False).clamp_min(1e-6)
+        keep = (lev <= (mu + float(k_sigma) * sd)).float() * m
+        min_keep = max(1, int(math.ceil(float(min_keep_frac) * n_act)))
+        if int(keep.sum().item()) < min_keep:
+            # Always retain lowest-leverage min_keep active tokens
+            masked_lev = lev.masked_fill(~active, float("inf"))
+            idx_keep = torch.topk(-masked_lev.flatten(), min_keep).indices
+            k_flat = torch.zeros_like(masked_lev.flatten())
+            k_flat[idx_keep] = 1.0
+            keep = k_flat.view_as(lev) * m
+        return keep.detach()
+
+
 def trust_gated_gspo_cispo_loss(
     logp_tok: torch.Tensor,
     old_logp_tok: torch.Tensor,
@@ -101,8 +185,9 @@ def trust_gated_gspo_cispo_loss(
     outer_low: float = 0.60,
     outer_high: float = 1.56,
     denom: float | None = None,
+    token_weights: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """Trust-Gated GSPO + CISPO + Dual-Clip with EOS masking and DAPO/Dr.GRPO length debiasing."""
+    """Trust-Gated GSPO + CISPO + Dual-Clip with EOS masking and optional LCPR token_weights."""
     m = torch.ones_like(logp_tok) if mask is None else mask.float()
     tok_count = m.sum().clamp_min(1.0)
     log_r_tok = (logp_tok - old_logp_tok.detach()).clamp(-10.0, 10.0)
@@ -121,7 +206,8 @@ def trust_gated_gspo_cispo_loss(
         active_gate = (r_tok.detach() >= outer_low).float()
 
     loss_gspo = -gspo_obj * (tok_count / float(denom)) if denom is not None else -gspo_obj
-    w_cispo = r_tok.detach().clamp(1.0 - eps_low, 1.0 + eps_high) * active_gate
+    tw = torch.ones_like(r_tok) if token_weights is None else token_weights.detach().float()
+    w_cispo = r_tok.detach().clamp(1.0 - eps_low, 1.0 + eps_high) * active_gate * tw
     loss_cispo = -(w_cispo * adv_f * logp_tok * m).sum() / (float(denom) if denom is not None else tok_count)
     return alpha_gspo * loss_gspo + (1.0 - alpha_gspo) * loss_cispo
 
@@ -293,6 +379,44 @@ def run_smoke() -> None:
             (0.5 * trust_gated_gspo_cispo_loss(cur_lp_chk, old_lp_chk[gi : gi + 1], adv_i)).backward()
         opt_chk.step()
     assert max_ep2_ratio_dev > 1e-5, f"Epoch 2 ratio did not deviate from 1.0: {max_ep2_ratio_dev}"
+
+    # Verify Mandate #6: LCPR (0 gaming grad, fork > 1.5x flat), EntroPIC, J-Clip-Cov
+    r_p1 = torch.zeros(1, 2, 10, requires_grad=True)
+    r_p2 = torch.tensor([[[0.0] * 10, [5.0] + [0.0] * 9]], requires_grad=True)
+    w_lcpr = compute_lcpr_token_weights(r_p1, r_p2, alpha=0.5, w_min=0.5, w_max=2.5)
+    assert not w_lcpr.requires_grad, "LCPR weight must be detached!"
+    assert float(w_lcpr[0, 1].item()) > 1.5 * float(w_lcpr[0, 0].item()), f"LCPR fork weighting too weak: {w_lcpr}"
+    epic = FanoEntroPICController(h_target=0.8, kp=0.05, ki=0.005, beta_init=0.20)
+    b_down = epic.step(0.4)
+    b_up = epic.step(1.6)
+    assert b_down < 0.20 and b_up > b_down, f"EntroPIC direction error: {b_down}, {b_up}"
+    lp_spike = torch.tensor([-0.05, -0.05, -0.05, -0.05, -0.05, -0.05, -0.05, -0.05, -0.05, -6.0])
+    j_mk = j_clip_cov_mask(lp_spike, adv=1.0, k_sigma=2.0, min_keep_frac=0.5)
+    assert float(j_mk[-1].item()) == 0.0 and float(j_mk[:-1].sum().item()) >= 5.0, f"J-Clip-Cov failed: {j_mk}"
+
+    # Verify Mandate #3: LoRAMuon 2-step RLVR update & exact 0.0 inactive Pass-2 drift
+    from lora_muon import LoRAMuon
+    m_lm = AureliusZeroLM(cfg_r).train()
+    attach_all_linear_lora(m_lm, rank=4, expert_rank=1, per_pass_lora=True, n_passes=3)
+    opt_lm = LoRAMuon(m_lm, lr=1e-2, momentum=0.5, gamma=0.15, max_spectral_norm=0.25, rank_norm_kl=True)
+    p2_snap_lm = [
+        (pr["L"][2].detach().clone(), pr["R"][2].detach().clone())
+        for pr in opt_lm.pairs
+        if pr["is_3d"] and pr["L"].shape[0] == 3
+    ]
+    for _ in range(2):
+        opt_lm.zero_grad(set_to_none=True)
+        lp_lm = F.log_softmax(forward_logits(m_lm, seq_chk[0:1, :-1], n_passes=2)[:, 5:, :].float(), dim=-1).gather(-1, tgt_chk[0:1].unsqueeze(-1)).squeeze(-1)
+        l_lm = trust_gated_gspo_cispo_loss(lp_lm, old_lp_chk[0:1], adv=1.0, token_weights=torch.ones_like(lp_lm))
+        assert torch.isfinite(l_lm)
+        l_lm.backward()
+        opt_lm.step()
+    lm_p2_drift = max(
+        max(float((pr["L"][2] - s0).abs().max().item()), float((pr["R"][2] - s1).abs().max().item()))
+        for pr, (s0, s1) in zip((p for p in opt_lm.pairs if p["is_3d"] and p["L"].shape[0] == 3), p2_snap_lm)
+    )
+    assert lm_p2_drift == 0.0, f"RLVR LoRAMuon Pass-2 drifted: {lm_p2_drift}"
+
     print(json.dumps({
         "STAGE3_RLVR_SMOKE": "PASS",
         "rank": 1,
@@ -305,6 +429,9 @@ def run_smoke() -> None:
         "huber_k3_far_grad": round(float(lp_far.grad.item()), 4),
         "dr_grpo_tar_adv": round(float(adv_dr[-1]), 6),
         "ep2_max_ratio_dev": round(max_ep2_ratio_dev, 6),
+        "lcpr_fork_ratio": round(float(w_lcpr[0, 1].item() / max(1e-6, w_lcpr[0, 0].item())), 3),
+        "j_clip_cov_spike_zeroed": True,
+        "lora_muon_pass2_drift": lm_p2_drift,
         "chain_adapter_keys": f"{n_loaded}/{n_saved}",
         "tokenizer_32k_verified": tok is not None,
     }))
@@ -401,7 +528,18 @@ def run_rlvr_loop(args) -> dict:
     trainable_named = [(n, p) for n, p in m.named_parameters() if p.requires_grad]
     trainable_params = [p for _, p in trainable_named]
     ref_lora_snapshot = {n: p.detach().clone() for n, p in trainable_named} if init_adapter_keys > 0 else None
-    opt = torch.optim.AdamW(trainable_params, lr=args.lr)
+    if getattr(args, "opt", "adamw") == "lora_muon":
+        from lora_muon import LoRAMuon
+        opt = LoRAMuon(
+            m,
+            lr=args.lr,
+            momentum=float(getattr(args, "lora_muon_momentum", 0.5)),
+            gamma=float(getattr(args, "lora_muon_gamma", 0.15)),
+            max_spectral_norm=float(getattr(args, "lora_muon_cap", 0.25)),
+            rank_norm_kl=True,
+        )
+    else:
+        opt = torch.optim.AdamW(trainable_params, lr=args.lr)
     rollout_passes = min(2, max(1, cfg.loop_passes))
     ppo_epochs = max(1, int(getattr(args, "ppo_epochs", 3)))
     adv_mode = getattr(args, "adv_mode", "dr_grpo")
@@ -409,6 +547,13 @@ def run_rlvr_loop(args) -> dict:
     target_kl = float(getattr(args, "target_kl", 0.05))
     max_resample_tries = max(1, int(getattr(args, "max_resample_tries", 3)))
     use_act_ckpt = bool(getattr(args, "act_ckpt", device == "cuda"))
+    lcpr_alpha = float(getattr(args, "lcpr_alpha", 0.0))
+    use_j_clip_cov = bool(getattr(args, "use_j_clip_cov", False))
+    entropic_ctrl = (
+        FanoEntroPICController(h_target=float(getattr(args, "entropic_target", 0.8)), beta_init=args.kl_beta)
+        if getattr(args, "use_entropic", False)
+        else None
+    )
 
     tok = None if args.tiny_demo else _load_tokenizer(args.tokenizer)
     svs_rng = random.Random(42)
@@ -470,15 +615,22 @@ def run_rlvr_loop(args) -> dict:
         m.eval()
         lora_mods = [mod for mod in m.modules() if hasattr(mod, "scale") and hasattr(mod, "base")]
         saved_scales = [mod.scale for mod in lora_mods]
-        ref_logps, tgts = [], []
+        ref_logps, tgts, lcpr_weights = [], [], []
         with torch.no_grad():
             if ref_lora_snapshot is not None:
                 cur_backup = {n: p.detach().clone() for n, p in trainable_named}
                 try:
                     for n, p in trainable_named:
                         p.data.copy_(ref_lora_snapshot[n])
-                    for seq in rollouts:
-                        ref_logits = forward_logits(m, seq[:, :-1], n_passes=rollout_passes)[:, len(p_ids) - 1 :, :].float()
+                    for g_i, seq in enumerate(rollouts):
+                        if lcpr_alpha > 0.0:
+                            rl_f, rl_p1 = forward_logits(m, seq[:, :-1], n_passes=rollout_passes, return_p1_logits=True)
+                            ref_logits = rl_f[:, len(p_ids) - 1 :, :].float()
+                            ref_p1_logits = rl_p1[:, len(p_ids) - 1 :, :].float()
+                            lcpr_weights.append(compute_lcpr_token_weights(ref_p1_logits, ref_logits, mask=masks[g_i], alpha=lcpr_alpha))
+                        else:
+                            ref_logits = forward_logits(m, seq[:, :-1], n_passes=rollout_passes)[:, len(p_ids) - 1 :, :].float()
+                            lcpr_weights.append(None)
                         tgt = seq[:, len(p_ids) :]
                         tgts.append(tgt)
                         ref_logps.append(F.log_softmax(ref_logits, dim=-1).gather(-1, tgt.unsqueeze(-1)).squeeze(-1))
@@ -489,8 +641,15 @@ def run_rlvr_loop(args) -> dict:
                 try:
                     for mod in lora_mods:
                         mod.scale = 0.0
-                    for seq in rollouts:
-                        ref_logits = forward_logits(m, seq[:, :-1], n_passes=rollout_passes)[:, len(p_ids) - 1 :, :].float()
+                    for g_i, seq in enumerate(rollouts):
+                        if lcpr_alpha > 0.0:
+                            rl_f, rl_p1 = forward_logits(m, seq[:, :-1], n_passes=rollout_passes, return_p1_logits=True)
+                            ref_logits = rl_f[:, len(p_ids) - 1 :, :].float()
+                            ref_p1_logits = rl_p1[:, len(p_ids) - 1 :, :].float()
+                            lcpr_weights.append(compute_lcpr_token_weights(ref_p1_logits, ref_logits, mask=masks[g_i], alpha=lcpr_alpha))
+                        else:
+                            ref_logits = forward_logits(m, seq[:, :-1], n_passes=rollout_passes)[:, len(p_ids) - 1 :, :].float()
+                            lcpr_weights.append(None)
                         tgt = seq[:, len(p_ids) :]
                         tgts.append(tgt)
                         ref_logps.append(F.log_softmax(ref_logits, dim=-1).gather(-1, tgt.unsqueeze(-1)).squeeze(-1))
@@ -508,22 +667,31 @@ def run_rlvr_loop(args) -> dict:
                 logits = forward_logits(m, seq[:, :-1], n_passes=rollout_passes, act_ckpt=use_act_ckpt)[:, len(p_ids) - 1 :, :].float()
                 logp_tok = F.log_softmax(logits, dim=-1).gather(-1, tgts[g_i].unsqueeze(-1)).squeeze(-1)
                 mk = masks[g_i]
+                if use_j_clip_cov:
+                    mk = j_clip_cov_mask(logp_tok, adv[g_i], mask=mk)
                 denom_i = total_active_toks if len_norm == "dapo_tok" else (float(args.group_size * args.max_new_tokens) if len_norm == "dr_grpo" else None)
                 scale_i = 1.0 if denom_i is not None else (1.0 / float(len(rollouts)))
+                eff_kl_beta = entropic_ctrl.beta if entropic_ctrl is not None else args.kl_beta
                 kl = huberized_k3_kl(logp_tok, ref_logps[g_i], mask=mk, denom=denom_i)
                 if args.loss_mode == "gspo_cispo":
                     pg_term = trust_gated_gspo_cispo_loss(
                         logp_tok, old_logps[g_i], adv[g_i], mask=mk,
-                        eps_low=args.eps_low, eps_high=args.eps_high, alpha_gspo=args.alpha_gspo, denom=denom_i,
+                        eps_low=args.eps_low, eps_high=args.eps_high, alpha_gspo=args.alpha_gspo,
+                        denom=denom_i, token_weights=lcpr_weights[g_i],
                     )
                 else:
-                    pg_term = -(adv[g_i] * logp_tok * mk).sum() / (denom_i if denom_i is not None else mk.sum().clamp_min(1.0))
-                term = (pg_term + args.kl_beta * kl) * scale_i
+                    tw = torch.ones_like(logp_tok) if lcpr_weights[g_i] is None else lcpr_weights[g_i].detach().float()
+                    pg_term = -(adv[g_i] * tw * logp_tok * mk).sum() / (denom_i if denom_i is not None else mk.sum().clamp_min(1.0))
+                term = (pg_term + eff_kl_beta * kl) * scale_i
                 assert torch.isfinite(term), f"Non-finite RLVR term at step {step}, g={g_i}"
                 term.backward()
                 ep_loss_val += float(term.item())
                 with torch.no_grad():
                     ep_kl_num += float((0.5 * (logp_tok - old_logps[g_i]).pow(2) * mk).sum().item())
+                    if entropic_ctrl is not None:
+                        p_dist = F.softmax(logits.detach(), dim=-1)
+                        h_tok = -(p_dist * p_dist.clamp_min(1e-12).log()).sum(dim=-1)
+                        entropic_ctrl.step(float((h_tok * mk).sum().item() / mk.sum().clamp_min(1.0).item()))
             torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
             opt.step()
             last_loss = round(ep_loss_val, 4)
@@ -587,6 +755,14 @@ def main() -> None:
     ap.add_argument("--max-resample-tries", type=int, default=3)
     ap.add_argument("--act-ckpt", action="store_true", default=False)
     ap.add_argument("--auto-adapter-cfg", action="store_true", default=True)
+    ap.add_argument("--opt", choices=("adamw", "lora_muon"), default="adamw")
+    ap.add_argument("--lora-muon-cap", type=float, default=0.25)
+    ap.add_argument("--lora-muon-gamma", type=float, default=0.15)
+    ap.add_argument("--lora-muon-momentum", type=float, default=0.5)
+    ap.add_argument("--lcpr-alpha", type=float, default=0.0)
+    ap.add_argument("--use-j-clip-cov", action="store_true", default=False)
+    ap.add_argument("--use-entropic", action="store_true", default=False)
+    ap.add_argument("--entropic-target", type=float, default=0.8)
     args = ap.parse_args()
     if args.smoke:
         run_smoke()

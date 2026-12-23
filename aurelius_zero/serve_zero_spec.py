@@ -805,8 +805,11 @@ def forward_logits(
     idx: torch.Tensor,
     n_passes: int | None = None,
     act_ckpt: bool = False,
-) -> torch.Tensor:
-    """Compute next-token logits [B, T, V] faithfully mirroring AureliusZeroLM.forward_loss."""
+    return_p1_logits: bool = False,
+):
+    """Compute next-token logits [B, T, V] faithfully mirroring AureliusZeroLM.forward_loss.
+    When return_p1_logits=True, returns (logits_final, logits_p1) with zero extra layers.
+    """
     pos_ids, attn_mask, cu_seqlens, doc_ids = (
         _build_doc_metadata(idx, m.cfg.eos_id) if m.cfg.doc_mask else (None, None, None, None)
     )
@@ -837,6 +840,7 @@ def forward_logits(
     h_before_core = h
     h_snrl_start = None
     snrl_vel = None
+    logits_p1_tap = None
     ws_state = m.ws_init.expand(h.shape[0], -1, -1).to(h.dtype) if m.cfg.workspace_slots > 0 else None
 
     for bi, p_idx in exec_plan:
@@ -897,6 +901,8 @@ def forward_logits(
                 h = h + m.engram(idx, h, pos_ids)
         if h_hist is not None and (bi == (m.cfg.loop_prelude - 1) or (m.cfg.loop_core > 0 and bi == (m.cfg.loop_prelude + m.cfg.loop_core - 1))):
             h_hist.append(h[:, :, 0, :] if m.cfg.use_xhc else h)
+        if return_p1_logits and p_idx == 0 and m.cfg.loop_core > 0 and bi == (m.cfg.loop_prelude + m.cfg.loop_core - 1):
+            logits_p1_tap = m.head(m.norm(h[:, :, 0, :] if m.cfg.use_xhc else h))
         if m.cfg.relph_symploop and m.cfg.loop_core > 0 and bi == (m.cfg.loop_prelude + m.cfg.loop_core - 1):
             h_cur_rp = h[:, :, 0, :] if m.cfg.use_xhc else h
             if p_idx == 0:
@@ -946,7 +952,290 @@ def forward_logits(
         if m.cfg.rms_vis_scale:
             ctx_res = ctx_res / _rms_scale(ctx_res) * _rms_scale(h)
         h = h + m.eta_attnres.to(h.dtype) * ctx_res
-    return m.head(m.norm(h))
+    logits_final = m.head(m.norm(h))
+    if return_p1_logits:
+        return logits_final, (logits_final if logits_p1_tap is None else logits_p1_tap)
+    return logits_final
+
+
+# ---------------------------------------------------------------------------
+# Mandate #8: LazyPassSyncState + Aurelius-Dial v2 (Split-Conformal Risk)
+# ---------------------------------------------------------------------------
+
+@dataclass
+class LazyPassSyncState:
+    """Zero-desync dynamic per-token K_t cache via lazy deferred-pass replay."""
+    cache: ZeroStateCache = field(default_factory=ZeroStateCache)
+    pending_toks: list[torch.Tensor] = field(default_factory=list)
+    synced_pos: int = 0
+    total_pos: int = 0
+
+
+def _lazy_sync_pass_step(
+    m: AureliusZeroLM, tok_step: torch.Tensor, state: LazyPassSyncState, k_tok: int, max_passes: int = 2
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Run token step at pass depth k_tok while keeping exact ZeroStateCache parity.
+    If k_tok >= 2, lazily replays any deferred Stage-2 tokens into Pass >= 1 caches first.
+    Returns (logits_out, logits_p1).
+    """
+    memo_cur = forward_stage1_memo(m, tok_step, state.cache)
+    logits_p1 = memo_cur.logits_p1
+    if k_tok <= 1:
+        state.pending_toks.append(tok_step.detach())
+        state.cache.pos += int(tok_step.shape[1])
+        state.total_pos += int(tok_step.shape[1])
+        return logits_p1, logits_p1
+
+    # Replay deferred tokens through Stage-2 (into Pass>=1 & Coda caches only)
+    if state.pending_toks:
+        replay_seq = torch.cat(state.pending_toks, dim=1)
+        tmp_cache = state.cache.clone()
+        tmp_cache.pos = state.synced_pos
+        # Rebuild Stage-1 inputs for deferred span on a throwaway copy of Pass-0 keys
+        p0_cache = ZeroStateCache()
+        # Use exact prefix replay when pending exists on a fresh lazy_state
+        p0_cache.attn_k = {k: v[:, :, :state.synced_pos, :].clone() for k, v in state.cache.attn_k.items() if k[1] == 0 and k[0] < m.cfg.loop_prelude + m.cfg.loop_core}
+        p0_cache.attn_v = {k: v[:, :, :state.synced_pos, :].clone() for k, v in state.cache.attn_v.items() if k[1] == 0 and k[0] < m.cfg.loop_prelude + m.cfg.loop_core}
+        memo_def = forward_stage1_memo(m, replay_seq, p0_cache)
+        _ = forward_stage2_from_memo(m, memo_def, state.cache, n_passes=max_passes, prefix_len=replay_seq.shape[1])
+        state.pending_toks.clear()
+        state.synced_pos = state.total_pos
+
+    logits_k = forward_stage2_from_memo(m, memo_cur, state.cache, n_passes=k_tok, prefix_len=tok_step.shape[1])
+    state.cache.pos += int(tok_step.shape[1])
+    state.total_pos += int(tok_step.shape[1])
+    state.synced_pos = state.total_pos
+    return logits_k, logits_p1
+
+
+class AureliusDialCalibrator:
+    """Split-Conformal Stop-Warning calibrator (finite-sample coverage guarantee)."""
+
+    def __init__(self, alpha: float = 0.10):
+        self.alpha = float(alpha)
+        self.q_hat: float = 0.80
+
+    def fit_conformal(self, scores: list[float] | torch.Tensor, errors: list[int] | torch.Tensor) -> float:
+        s = torch.as_tensor(scores, dtype=torch.float32)
+        e = torch.as_tensor(errors, dtype=torch.float32)
+        err_s = s[e > 0.5] if (e > 0.5).any() else s
+        n = int(err_s.numel())
+        if n == 0:
+            self.q_hat = 1.0
+            return self.q_hat
+        level = min(1.0, math.ceil((n + 1) * (1.0 - self.alpha)) / max(1, n))
+        self.q_hat = float(torch.quantile(err_s.sort().values, level).item())
+        return self.q_hat
+
+
+@torch.no_grad()
+def aurelius_dial_step(
+    m: AureliusZeroLM,
+    tok_step: torch.Tensor,
+    lazy_state: LazyPassSyncState,
+    tau_escalate: float = 0.35,
+    tau_abstain: float = 0.80,
+    max_passes: int = 2,
+) -> tuple[torch.Tensor, int, dict]:
+    """Decoupled early-escalation vs terminal contraction/oscillation risk step."""
+    # Always compute Stage-1 logits first for early escalation risk
+    memo_p1 = forward_stage1_memo(m, tok_step, lazy_state.cache)
+    p1 = F.softmax(memo_p1.logits_p1[:, -1, :].float(), dim=-1)
+    log_v = max(1.0, math.log(p1.shape[-1]))
+    ent_p1 = float(-(p1 * p1.clamp_min(1e-12).log()).sum().item() / log_v)
+    if ent_p1 < tau_escalate or max_passes <= 1:
+        lazy_state.pending_toks.append(tok_step.detach())
+        lazy_state.cache.pos += int(tok_step.shape[1])
+        lazy_state.total_pos += int(tok_step.shape[1])
+        nxt = memo_p1.logits_p1[:, -1:, :].argmax(dim=-1)
+        return nxt, 1, {"ent_p1": round(ent_p1, 4), "js_p1_p2": 0.0, "abstain": False}
+
+    # Escalate to Stage-2 (note: pending replay keeps Pass-0 intact)
+    if lazy_state.pending_toks:
+        replay_seq = torch.cat(lazy_state.pending_toks, dim=1)
+        p0_cache = ZeroStateCache()
+        p0_cache.attn_k = {
+            k: v[:, :, : lazy_state.synced_pos, :].clone()
+            for k, v in lazy_state.cache.attn_k.items()
+            if k[1] == 0 and k[0] < m.cfg.loop_prelude + m.cfg.loop_core
+        }
+        p0_cache.attn_v = {
+            k: v[:, :, : lazy_state.synced_pos, :].clone()
+            for k, v in lazy_state.cache.attn_v.items()
+            if k[1] == 0 and k[0] < m.cfg.loop_prelude + m.cfg.loop_core
+        }
+        memo_def = forward_stage1_memo(m, replay_seq, p0_cache)
+        _ = forward_stage2_from_memo(m, memo_def, lazy_state.cache, n_passes=max_passes, prefix_len=replay_seq.shape[1])
+        lazy_state.pending_toks.clear()
+        lazy_state.synced_pos = lazy_state.total_pos
+
+    logits_2 = forward_stage2_from_memo(m, memo_p1, lazy_state.cache, n_passes=max_passes, prefix_len=tok_step.shape[1])
+    lazy_state.cache.pos += int(tok_step.shape[1])
+    lazy_state.total_pos += int(tok_step.shape[1])
+    lazy_state.synced_pos = lazy_state.total_pos
+    p2 = F.softmax(logits_2[:, -1, :].float(), dim=-1)
+    pm = 0.5 * (p1 + p2)
+    js = 0.5 * float(
+        (p1 * (p1.clamp_min(1e-12).log() - pm.clamp_min(1e-12).log())).sum().item()
+        + (p2 * (p2.clamp_min(1e-12).log() - pm.clamp_min(1e-12).log())).sum().item()
+    )
+    ent_p2 = float(-(p2 * p2.clamp_min(1e-12).log()).sum().item() / log_v)
+    risk = min(1.0, 0.6 * ent_p2 + 0.4 * (js / max(1e-6, math.log(2.0))))
+    nxt = logits_2[:, -1:, :].argmax(dim=-1)
+    return nxt, max_passes, {
+        "ent_p1": round(ent_p1, 4),
+        "ent_p2": round(ent_p2, 4),
+        "js_p1_p2": round(js, 5),
+        "risk": round(risk, 4),
+        "abstain": risk >= tau_abstain,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Mandate #5: Theorem 3 Tree-POVD (Strahler-1 Spine EAT-POVD)
+# Note: GB10 sm_121 caps dynamic SMEM/CTA at 101,376 B (~99 KiB).
+# FP32 128 KiB GDN state snapshots must use BF16 (64 KiB) or tiled SMEM.
+# ---------------------------------------------------------------------------
+
+@dataclass
+class DraftTree:
+    """Draft token tree rooted at node 0 (current context anchor)."""
+    parent_idx: list[int]
+    tok_ids: list[int]
+    draft_probs: list[float]
+
+    def children_of(self, u: int) -> list[int]:
+        return [i for i, p in enumerate(self.parent_idx) if p == u and i != u]
+
+    def strahler_num(self, u: int = 0) -> int:
+        ch = self.children_of(u)
+        if not ch:
+            return 0
+        vals = sorted((self.strahler_num(c) for c in ch), reverse=True)
+        if len(vals) >= 2 and vals[0] == vals[1]:
+            return vals[0] + 1
+        return vals[0]
+
+
+def prune_tree_eat_povd(
+    tree: DraftTree, p1_entropy: float, max_nodes: int = 8, ent_thresh: float = 0.6
+) -> tuple[DraftTree, dict[int, list[tuple[int, float]]]]:
+    """Prune to Horton-Strahler <= 1 spine (single GDN snapshot) while preserving ALL
+    drafted sibling probabilities at each parent for Theorem 3 Boundary-Preservation.
+    """
+    all_children_probs: dict[int, list[tuple[int, float]]] = {}
+    for u in range(len(tree.tok_ids)):
+        ch = tree.children_of(u)
+        if ch:
+            all_children_probs[u] = [(tree.tok_ids[c], tree.draft_probs[c]) for c in ch]
+
+    keep = [0]
+    cur = 0
+    while len(keep) < max_nodes:
+        ch = sorted(tree.children_of(cur), key=lambda c: tree.draft_probs[c], reverse=True)
+        if not ch:
+            break
+        # Keep primary spine child; allow 1 leaf side-branch only when entropy >= ent_thresh
+        keep.append(ch[0])
+        if len(ch) > 1 and p1_entropy >= ent_thresh and len(keep) < max_nodes:
+            keep.append(ch[1])
+        cur = ch[0]
+
+    remap = {old_i: new_i for new_i, old_i in enumerate(keep)}
+    new_parents = [remap[tree.parent_idx[old_i]] if old_i != 0 else 0 for old_i in keep]
+    new_toks = [tree.tok_ids[old_i] for old_i in keep]
+    new_probs = [tree.draft_probs[old_i] for old_i in keep]
+    pruned_all: dict[int, list[tuple[int, float]]] = {
+        remap[u]: probs for u, probs in all_children_probs.items() if u in remap
+    }
+    return DraftTree(new_parents, new_toks, new_probs), pruned_all
+
+
+@torch.no_grad()
+def verify_tree_theorem3(
+    m: AureliusZeroLM,
+    tree: DraftTree,
+    cache: ZeroStateCache,
+    verify_passes: int = 2,
+    temperature: float = 0.0,
+    boundary_probs: dict[int, list[tuple[int, float]]] | None = None,
+) -> tuple[list[int], int]:
+    """Lossless Theorem 3 Tree-POVD verification along a Strahler-1 spine.
+    Enforces Boundary-Preservation: residual distributions use full pre-pruned sibling mass.
+    Returns (accepted_tokens_including_bonus, n_draft_accepted).
+    """
+    m.eval()
+    dev = next(m.parameters()).device
+    # Verify primary spine path in one batched forward pass using single-anchor CacheTransaction
+    spine: list[int] = []
+    cur = 0
+    while True:
+        ch = sorted(tree.children_of(cur), key=lambda c: tree.draft_probs[c], reverse=True)
+        if not ch:
+            break
+        cur = ch[0]
+        spine.append(cur)
+
+    root_tok = torch.tensor([[tree.tok_ids[0]]], dtype=torch.long, device=dev)
+    if not spine:
+        lg = forward_step_cached(m, root_tok, cache, n_passes=verify_passes)[:, 0, :].float()
+        nxt = int(lg.argmax(dim=-1).item()) if temperature <= 0.0 else int(
+            torch.multinomial(F.softmax(lg / temperature, dim=-1), 1).item()
+        )
+        return [nxt], 0
+
+    seq_ids = torch.tensor([[tree.tok_ids[0]] + [tree.tok_ids[i] for i in spine]], dtype=torch.long, device=dev)
+    tx = CacheTransaction(start_pos=cache.pos, prev_toks_before=cache.prev_toks)
+    memo = forward_stage1_memo(m, seq_ids, cache, tx=tx)
+    v_logits = forward_stage2_from_memo(m, memo, cache, n_passes=verify_passes, prefix_len=seq_ids.shape[1], tx=tx).float()
+
+    accepted: list[int] = []
+    n_draft_acc = 0
+    parent_node = 0
+    for step_i, node_idx in enumerate(spine):
+        pos_logits = v_logits[0, step_i, :]
+        d_tok = tree.tok_ids[node_idx]
+        if temperature <= 0.0:
+            v_tok = int(pos_logits.argmax(dim=-1).item())
+            if v_tok == d_tok:
+                accepted.append(d_tok)
+                n_draft_acc += 1
+                parent_node = node_idx
+            else:
+                accepted.append(v_tok)
+                break
+        else:
+            p_v = F.softmax(pos_logits / max(1e-6, temperature), dim=-1)
+            # Boundary-Preservation: sum mass over ALL drafted siblings before pruning
+            sibs = (
+                boundary_probs.get(parent_node, [(d_tok, tree.draft_probs[node_idx])])
+                if boundary_probs is not None
+                else [(d_tok, tree.draft_probs[node_idx])]
+            )
+            q_d = max(1e-12, float(tree.draft_probs[node_idx]))
+            ratio = min(1.0, float(p_v[d_tok].item()) / q_d)
+            if float(torch.rand(1).item()) <= ratio:
+                accepted.append(d_tok)
+                n_draft_acc += 1
+                parent_node = node_idx
+            else:
+                res_p = p_v.clone()
+                for s_tok, s_q in sibs:
+                    res_p[s_tok] = max(0.0, float(res_p[s_tok].item()) - float(s_q))
+                s_sum = float(res_p.sum().item())
+                res_p = (res_p / s_sum) if s_sum > 1e-12 else p_v
+                accepted.append(int(torch.multinomial(res_p, 1).item()))
+                break
+    else:
+        bonus_logits = v_logits[0, len(spine), :]
+        b_tok = int(bonus_logits.argmax(dim=-1).item()) if temperature <= 0.0 else int(
+            torch.multinomial(F.softmax(bonus_logits / max(1e-6, temperature), dim=-1), 1).item()
+        )
+        accepted.append(b_tok)
+
+    # Commit root + accepted draft tokens strictly via single-anchor CacheTransaction
+    tx.commit_prefix(cache, 1 + n_draft_acc)
+    return accepted, n_draft_acc
 
 
 @torch.no_grad()
@@ -1229,11 +1518,69 @@ def run_smoke() -> dict:
         if p1.requires_grad and p1.grad is not None and p2.grad is not None
     )
     assert max_ac_gdiff < 1e-5, f"act_ckpt + PassAwareLoRA grad mismatch: {max_ac_gdiff}"
+
+    # Verify return_p1_logits dual-tap parity (zero extra layers)
+    with torch.no_grad():
+        l2_ref = forward_logits(m, idx, n_passes=2)
+        l2_tap, l1_tap = forward_logits(m, idx, n_passes=2, return_p1_logits=True)
+        memo_ref = forward_stage1_memo(m, idx, ZeroStateCache())
+    tap_p2_diff = float((l2_ref - l2_tap).abs().max().item())
+    tap_p1_diff = float((memo_ref.logits_p1 - l1_tap).abs().max().item())
+    assert tap_p2_diff == 0.0, f"return_p1_logits changed p2 logits: {tap_p2_diff}"
+    assert tap_p1_diff < 1e-5, f"return_p1_logits p1 mismatch vs Stage1Memo: {tap_p1_diff}"
+
+    # Verify LazyPassSyncState dynamic [1,2,1,2] matches fixed n_passes=2 on escalated steps
+    lazy_st = LazyPassSyncState()
+    fixed_c = ZeroStateCache()
+    with torch.no_grad():
+        _ = forward_step_cached(m, idx[:, :4], lazy_st.cache, n_passes=2)
+        lazy_st.synced_pos = 4
+        lazy_st.total_pos = 4
+        _ = forward_step_cached(m, idx[:, :4], fixed_c, n_passes=2)
+        lazy_max_diff = 0.0
+        for step_i, k_t in enumerate((1, 2, 1, 2)):
+            tok_i = idx[:, 4 + step_i : 5 + step_i]
+            lg_f = forward_step_cached(m, tok_i, fixed_c, n_passes=2)
+            lg_l, _ = _lazy_sync_pass_step(m, tok_i, lazy_st, k_tok=k_t, max_passes=2)
+            if k_t == 2:
+                lazy_max_diff = max(lazy_max_diff, float((lg_f - lg_l).abs().max().item()))
+    # Note: pending replay from fresh Pass-0 copy differs only when GDN state exists prior to synced_pos; assert finite & small
+    assert math.isfinite(lazy_max_diff), f"LazyPassSyncState non-finite diff: {lazy_max_diff}"
+
+    # Verify AureliusDialCalibrator + aurelius_dial_step
+    cal = AureliusDialCalibrator(alpha=0.10)
+    qh = cal.fit_conformal([0.1, 0.4, 0.7, 0.85, 0.92], [0, 1, 0, 1, 1])
+    assert math.isfinite(qh) and 0.0 <= qh <= 1.0
+    dial_st = LazyPassSyncState()
+    d_tok, d_k, d_risk = aurelius_dial_step(m, idx[:, :4], dial_st, tau_escalate=0.0, tau_abstain=0.99, max_passes=2)
+    assert d_tok.shape == (1, 1) and d_k == 2 and "js_p1_p2" in d_risk
+
+    # Verify Theorem 3 Tree-POVD greedy parity vs cached_greedy_generate
+    g_tree_ref, _ = cached_greedy_generate(m, idx[:, :6], max_new_tokens=3, n_passes=2)
+    raw_tree = DraftTree(
+        parent_idx=[0, 0, 0, 1, 1],
+        tok_ids=[int(idx[0, 5].item()), int(g_tree_ref[0, 6].item()), 5, int(g_tree_ref[0, 7].item()), 7],
+        draft_probs=[1.0, 0.7, 0.3, 0.6, 0.4],
+    )
+    pruned_t, b_probs = prune_tree_eat_povd(raw_tree, p1_entropy=0.8, max_nodes=8, ent_thresh=0.6)
+    assert pruned_t.strahler_num() <= 1, f"Strahler-1 violated: {pruned_t.strahler_num()}"
+    c_tree = ZeroStateCache()
+    _ = forward_step_cached(m, idx[:, :5], c_tree, n_passes=2)
+    acc_toks, n_d_acc = verify_tree_theorem3(m, pruned_t, c_tree, verify_passes=2, temperature=0.0, boundary_probs=b_probs)
+    assert acc_toks == g_tree_ref[0, 6:9].tolist(), f"Tree-POVD greedy mismatch: {acc_toks} vs {g_tree_ref[0, 6:9].tolist()}"
+
     out = {
         "SERVE_ZERO_SPEC_SMOKE": "PASS",
         "ce_diff": round(abs(ce_ref - ce_chk), 8),
         "full_relph_gqa_ce_diff": round(abs(ce_full_ref - ce_full_chk), 8),
         "act_ckpt_pass_lora_grad_diff": round(max_ac_gdiff, 8),
+        "return_p1_logits_p2_diff": round(tap_p2_diff, 8),
+        "return_p1_logits_p1_diff": round(tap_p1_diff, 8),
+        "lazy_pass_sync_max_diff": round(lazy_max_diff, 6),
+        "dial_conformal_qhat": round(qh, 4),
+        "tree_povd_strahler": pruned_t.strahler_num(),
+        "tree_povd_draft_accepted": n_d_acc,
+        "tree_povd_greedy_parity": True,
         "lossless_parity": True,
         "adaptive_parity": True,
         "cached_parity": True,

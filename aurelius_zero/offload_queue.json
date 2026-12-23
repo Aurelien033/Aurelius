@@ -173,6 +173,26 @@
       "id": "kaggle_foundry_bddspark_hfinal_coact_20261220",
       "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_bddspark_hfinal_coact_20261220.py",
       "slug": "aurelius-foundry-bddspark-hfinal-coact-20261220"
+    },
+    {
+      "id": "kaggle_v2_pe_s8_normuon_20261222",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_v2_pe_s8_normuon_20261222.py",
+      "slug": "aurelius-v2-pe-s8-normuon-20261222"
+    },
+    {
+      "id": "kaggle_v2_cap_smebu_coact_20261222",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_v2_cap_smebu_coact_20261222.py",
+      "slug": "aurelius-v2-cap-smebu-coact-20261222"
+    },
+    {
+      "id": "kaggle_v2_tbptd_relph_20261222",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_v2_tbptd_relph_20261222.py",
+      "slug": "aurelius-v2-tbptd-relph-20261222"
+    },
+    {
+      "id": "kaggle_v2_multiscale_gdn_gqa_20261222",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_v2_multiscale_gdn_gqa_20261222.py",
+      "slug": "aurelius-v2-multiscale-gdn-gqa-20261222"
     }
   ],
   "colab_tpu": [

@@ -381,6 +381,17 @@ def run_smoke() -> None:
         inf_cfg = infer_lora_config_from_adapter(ap)
         assert inf_cfg == {"lora_rank": 16, "expert_rank": 1, "per_pass_lora": True, "n_passes": 3}, inf_cfg
 
+    # Verify Mandate #3: LoRAMuon 2-step OPD update
+    from lora_muon import LoRAMuon
+    opt_lm = LoRAMuon(m_sp, lr=2e-2, momentum=0.9, gamma=0.0, max_spectral_norm=0.0, rank_norm_kl=False)
+    for _ in range(2):
+        opt_lm.zero_grad(set_to_none=True)
+        lg_lm = forward_logits(m_sp, idx, n_passes=3).float()
+        l_lm = F.cross_entropy(lg_lm.reshape(-1, cfg.vocab_size), tgt.reshape(-1))
+        assert torch.isfinite(l_lm)
+        l_lm.backward()
+        opt_lm.step()
+
     print(json.dumps({
         "STAGE3_OPD_SMOKE": "PASS",
         "wrapped_layers": n_wrapped,
@@ -388,6 +399,7 @@ def run_smoke() -> None:
         "decoupled_topk_kl": round(float(kl_p1_p3.item()), 5),
         "skewed_rkl_bounded": round(float(sk_kl.item()), 5),
         "split_backward_max_gdiff": round(max_split_gdiff, 8),
+        "lora_muon_final_loss": round(float(l_lm.item()), 4),
         "zero_shock_diff": round(abs(l1 - l0), 9),
         "final_loss": round(float(loss.item()), 4),
     }))
@@ -422,6 +434,10 @@ def main() -> None:
     ap.add_argument("--min-lr-ratio", type=float, default=0.1)
     ap.add_argument("--per-pass-lora", action="store_true")
     ap.add_argument("--ext-teacher-weight", type=float, default=0.0)
+    ap.add_argument("--opt", choices=("adamw", "lora_muon"), default="adamw")
+    ap.add_argument("--lora-muon-cap", type=float, default=0.0)
+    ap.add_argument("--lora-muon-gamma", type=float, default=0.0)
+    ap.add_argument("--lora-muon-momentum", type=float, default=0.9)
     args = ap.parse_args()
     if args.smoke:
         run_smoke()
@@ -436,7 +452,18 @@ def main() -> None:
     print(json.dumps({"load_keys": load_report["loaded_keys"], "n_experts": cfg.n_experts, "parent_experts": cfg.parent_experts}), flush=True)
     attach_all_linear_lora(m, args.lora_rank, expert_rank=args.expert_rank, per_pass_lora=args.per_pass_lora, n_passes=3)
     trainable = [p for p in m.parameters() if p.requires_grad]
-    opt = torch.optim.AdamW(trainable, lr=args.lora_lr)
+    if args.opt == "lora_muon":
+        from lora_muon import LoRAMuon
+        opt = LoRAMuon(
+            m,
+            lr=args.lora_lr,
+            momentum=args.lora_muon_momentum,
+            max_spectral_norm=args.lora_muon_cap,
+            gamma=args.lora_muon_gamma,
+            rank_norm_kl=False,
+        )
+    else:
+        opt = torch.optim.AdamW(trainable, lr=args.lora_lr)
     arr = np.memmap(args.train_bin, dtype=np.uint16, mode="r")
     eff_seq = min(int(cfg.seq_len), max(16, int(args.seq_len)))
     stride = eff_seq + 1
