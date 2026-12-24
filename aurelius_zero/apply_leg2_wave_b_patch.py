@@ -113,8 +113,20 @@ NEW_GDN = """                alphas = torch.exp(torch.linspace(math.log(0.70), m
 
 
 def _live_train_running() -> bool:
-    r = subprocess.run(["pgrep", "-f", "train_4b_a1b.py"], capture_output=True, text=True)
-    return r.returncode == 0 and bool(r.stdout.strip())
+    import os
+    r = subprocess.run(["pgrep", "-af", "train_4b_a1b\\.py"], capture_output=True, text=True)
+    if r.returncode != 0:
+        return False
+    me = str(os.getpid())
+    for ln in r.stdout.splitlines():
+        parts = ln.strip().split(None, 1)
+        if not parts or parts[0] == me:
+            continue
+        cmd = parts[1] if len(parts) > 1 else ""
+        if "apply_leg2_wave_b_patch.py" in cmd or "run_post_leg1_transition.sh" in cmd:
+            continue
+        return True
+    return False
 
 
 def apply_patch(target: Path) -> dict:

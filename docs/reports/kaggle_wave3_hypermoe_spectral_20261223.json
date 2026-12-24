@@ -1,0 +1,48 @@
+{
+  "experiment": "kaggle_wave3_hypermoe_spectral_20261223",
+  "device": "cuda",
+  "data_source": "train_0013.bin",
+  "stage_a_hypermoe": [
+    {
+      "arm": "indep_moe_base",
+      "val_loss": 5.1614,
+      "moe_param_mb": 8.016,
+      "elapsed_s": 14.58
+    },
+    {
+      "arm": "hypermoe_B4_r0",
+      "val_loss": 5.3501,
+      "moe_param_mb": 2.016,
+      "elapsed_s": 15.23
+    },
+    {
+      "arm": "hypermoe_B4_r16",
+      "val_loss": 5.1318,
+      "moe_param_mb": 2.516,
+      "elapsed_s": 16.01
+    },
+    {
+      "arm": "hypermoe_B8_r16",
+      "val_loss": 5.1012,
+      "moe_param_mb": 4.516,
+      "elapsed_s": 15.99
+    }
+  ],
+  "stage_b_spectral_mem": {
+    "N_256": {
+      "cos_ungated": 0.577,
+      "cos_sparse_topk16": 0.5802,
+      "gain": 0.0032
+    },
+    "N_1024": {
+      "cos_ungated": 0.333,
+      "cos_sparse_topk16": 0.332,
+      "gain": -0.001
+    },
+    "N_4096": {
+      "cos_ungated": 0.1745,
+      "cos_sparse_topk16": 0.1747,
+      "gain": 0.0002
+    }
+  }
+}

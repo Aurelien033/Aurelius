@@ -109,6 +109,9 @@ def infer_model_config_from_shapes(
     if cfg.parent_experts > 0 or cfg.n_experts >= 23:
         cfg.top_k = 1
         cfg.topk1_ste = True
+        cfg.doc_mask = True
+        cfg.skip_expert_tau = 0.005
+        cfg.grouped_moe = True
     if cfg.stream_attnres_only:
         cfg.rms_vis_scale = True
     return cfg
@@ -172,12 +175,13 @@ def load_aurelius_checkpoint(
             if hasattr(cfg, k):
                 setattr(cfg, k, v)
     target_dtype = dtype if dtype is not None else (torch.bfloat16 if device == "cuda" else torch.float32)
-    m = AureliusZeroLM(cfg).to(dtype=target_dtype)
+    if device != "cuda":
+        cfg.grouped_moe = False
+    m = AureliusZeroLM(cfg).to(device=device, dtype=target_dtype)
+    _restore_fp32_router_buffers(m)
     remapped = _remap_state_dict(sd, m, allow_missing_optin=allow_missing_optin)
     incompatible = m.load_state_dict(remapped, strict=False)
     m.head.weight = m.emb.weight
-    _restore_fp32_router_buffers(m)
-    m = m.to(device=device)
     model_canon_keys = {_strip_orig_mod(k) for k in m.state_dict().keys()}
     raw_unexpected = [
         k for k in sd.keys()

@@ -1,0 +1,43 @@
+{
+  "experiment": "kaggle_pretrain_aux_router_engram_20261223",
+  "device": "cuda",
+  "data_source": "train_0025.bin",
+  "arms": [
+    {
+      "arm": "base_gqa_rope_moe",
+      "elapsed_s": 163.25,
+      "router_ent": 0.9248,
+      "router_max_skew": 1.7926,
+      "val_loss_L128": 3.4393,
+      "val_loss_L256": 3.3699,
+      "val_loss_L512": 3.3792
+    },
+    {
+      "arm": "plus_value_residual_v0",
+      "elapsed_s": 164.37,
+      "router_ent": 0.9221,
+      "router_max_skew": 1.9746,
+      "val_loss_L128": 3.3588,
+      "val_loss_L256": 3.2773,
+      "val_loss_L512": 3.2822
+    },
+    {
+      "arm": "plus_nope_every_4th",
+      "elapsed_s": 161.86,
+      "router_ent": 0.8138,
+      "router_max_skew": 2.9316,
+      "val_loss_L128": 3.4613,
+      "val_loss_L256": 3.3945,
+      "val_loss_L512": 3.4053
+    },
+    {
+      "arm": "plus_engram_smebu_v0_nope",
+      "elapsed_s": 164.16,
+      "router_ent": 0.8475,
+      "router_max_skew": 2.9388,
+      "val_loss_L128": 3.3088,
+      "val_loss_L256": 3.2319,
+      "val_loss_L512": 3.2407
+    }
+  ]
+}

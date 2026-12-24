@@ -31,9 +31,26 @@ echo "[3/4] Running GB10 sm_121 NVFP4 MoE canary..."
 GB10_GPU_FRAC=0.85 "$PY" "$AZ/gb10_sm121_moe_canary.py" --bench-cuda \
   --out-json "/home/aurelien033/Aurelius/docs/reports/gb10_sm121_moe_canary_live.json"
 
-echo "[4/4] Running Phase-2 canary gate to unlock gb10-zero-stage2-leg2..."
+echo "[4/4] Running 20-step Leg-2 resume canary and Phase-2 gate..."
+CANARY_DIR="$AZ/runs/stage2_leg2_canary_20step"
+rm -rf "$CANARY_DIR"
+mkdir -p "$CANARY_DIR"
+cp -al "$RUN_DIR/ckpt_final" "$CANARY_DIR/ckpt_step_015259"
+
+GB10_GPU_FRAC=0.85 \
+  STAGE2_RUN_DIR_OVERRIDE="$CANARY_DIR" \
+  STAGE2_TARGET_STEPS_OVERRIDE=15279 \
+  STAGE2_VAL_EVERY_OVERRIDE=20 \
+  STAGE2_CKPT_EVERY_OVERRIDE=1000 \
+  bash "$AZ/run_stage2_1b_leg.sh" 2
+
 "$PY" "$AZ/phase2_canary_gate.py" \
-  --metrics-jsonl "$RUN_DIR/train_metrics.jsonl" \
-  --gate-out "$RUN_DIR/PHASE2_LEG2_READY.gate" \
-  --min-steps 20
+  --metrics-jsonl "$CANARY_DIR/train_metrics.jsonl" \
+  --leg1-final-loss 2.35 \
+  --min-steps 20 \
+  --min-tps 1800.0 \
+  --gate-out "$RUN_DIR/PHASE2_LEG2_READY.gate"
+
+cp "$CANARY_DIR/train_metrics.jsonl" "/home/aurelien033/Aurelius/docs/reports/stage2_leg2_canary_20step_metrics.jsonl"
+rm -rf "$CANARY_DIR"
 echo "Transition complete: PHASE2_LEG2_READY.gate created."

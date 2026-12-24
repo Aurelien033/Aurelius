@@ -1,0 +1,43 @@
+{
+  "experiment": "kaggle_pretrain_hypermoe_xsa_muonh_20261223",
+  "device": "cuda",
+  "data_source": "train_0025.bin",
+  "arms": [
+    {
+      "arm": "indep_moe_s8_base",
+      "moe_param_mb": 32.062,
+      "elapsed_s": 127.43,
+      "max_weight_norm_drift": 0.936922,
+      "val_loss_p1": 4.0309,
+      "val_loss_p2": 4.016,
+      "val_loss_p3": 4.0524
+    },
+    {
+      "arm": "hypermoe_b8_r16",
+      "moe_param_mb": 18.064,
+      "elapsed_s": 167.92,
+      "max_weight_norm_drift": 1.436133,
+      "val_loss_p1": 4.067,
+      "val_loss_p2": 4.0775,
+      "val_loss_p3": 4.1416
+    },
+    {
+      "arm": "hypermoe_b8_r16_xsa_qk166",
+      "moe_param_mb": 18.064,
+      "elapsed_s": 170.13,
+      "max_weight_norm_drift": 1.12864,
+      "val_loss_p1": 4.0819,
+      "val_loss_p2": 4.0938,
+      "val_loss_p3": 4.1544
+    },
+    {
+      "arm": "hypermoe_b8_r16_xsa_muonh_stochk",
+      "moe_param_mb": 18.064,
+      "elapsed_s": 170.22,
+      "max_weight_norm_drift": 0.0,
+      "val_loss_p1": 4.0927,
+      "val_loss_p2": 4.1068,
+      "val_loss_p3": 4.1361
+    }
+  ]
+}

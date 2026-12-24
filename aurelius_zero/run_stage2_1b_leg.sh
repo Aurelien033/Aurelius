@@ -3,7 +3,7 @@ set -euo pipefail
 
 LEG_NUM="${1:?Usage: run_stage2_1b_leg.sh <1..8>}"
 [[ "$LEG_NUM" =~ ^[1-8]$ ]] || { echo "Expected leg 1..8" >&2; exit 2; }
-TARGET_STEPS=$(( LEG_NUM * 15259 ))
+TARGET_STEPS="${STAGE2_TARGET_STEPS_OVERRIDE:-$(( LEG_NUM * 15259 ))}"
 STAGE2_SEQ_LEN=2048
 STAGE2_MBS=8
 STAGE2_GACC=4
@@ -45,7 +45,7 @@ PREV_STEPS=$(( (LEG_NUM - 1) * 15259 ))
 TOTAL_STEPS=122072
 
 RECEIPT="/home/aurelien033/aurelius_zero/gb10_prelaunch_gate_receipt.json"
-RUN_DIR="/home/aurelien033/aurelius_zero/runs/stage2_v2_10b_loop2_xhc"
+RUN_DIR="${STAGE2_RUN_DIR_OVERRIDE:-/home/aurelien033/aurelius_zero/runs/stage2_v2_10b_loop2_xhc}"
 INIT_ST=$(/home/aurelien033/.venvs/q35/bin/python -c "
 import json
 from pathlib import Path
@@ -228,6 +228,6 @@ exec /home/aurelien033/.venvs/q35/bin/python -I -u /home/aurelien033/aurelius_ze
   --ns-steps-cooldown 4 \
   --lr-schedule wsd \
   --warmup-steps 500 \
-  --val-every 250 \
-  --ckpt-every 500 \
+  --val-every "${STAGE2_VAL_EVERY_OVERRIDE:-250}" \
+  --ckpt-every "${STAGE2_CKPT_EVERY_OVERRIDE:-500}" \
   --router-bias-lr 2e-4

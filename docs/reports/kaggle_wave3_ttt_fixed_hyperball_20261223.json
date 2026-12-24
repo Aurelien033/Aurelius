@@ -1,0 +1,66 @@
+{
+  "experiment": "kaggle_wave3_ttt_fixed_hyperball_20261223",
+  "device": "cuda",
+  "data_source": "train_0013.bin (7,782 seqs)",
+  "stage_a_ttt_fixed": {
+    "L_64": {
+      "cos_base": -0.0076,
+      "mse_base": 0.0315,
+      "cos_ttt_delta": 0.737,
+      "mse_ttt_delta": 0.0079,
+      "cos_gain": 0.7446
+    },
+    "L_256": {
+      "cos_base": 0.0022,
+      "mse_base": 0.0312,
+      "cos_ttt_delta": 0.3495,
+      "mse_ttt_delta": 0.014,
+      "cos_gain": 0.3474
+    },
+    "L_512": {
+      "cos_base": 0.0022,
+      "mse_base": 0.0312,
+      "cos_ttt_delta": 0.1915,
+      "mse_ttt_delta": 0.0165,
+      "cos_gain": 0.1892
+    }
+  },
+  "stage_b_hyperball_xsa": [
+    {
+      "arm": "s8_base",
+      "elapsed_s": 41.87,
+      "tok_per_s": 29345.4,
+      "max_weight_norm_drift": 0.760169,
+      "val_loss_p1": 5.2072,
+      "val_loss_p2": 5.2142,
+      "val_loss_p3": 5.2408
+    },
+    {
+      "arm": "s8_hyperball_muonh",
+      "elapsed_s": 45.07,
+      "tok_per_s": 27263.1,
+      "max_weight_norm_drift": 0.0,
+      "val_loss_p1": 5.244,
+      "val_loss_p2": 5.2302,
+      "val_loss_p3": 5.2662
+    },
+    {
+      "arm": "s8_xsa",
+      "elapsed_s": 51.62,
+      "tok_per_s": 23803.5,
+      "max_weight_norm_drift": 0.764464,
+      "val_loss_p1": 5.2325,
+      "val_loss_p2": 5.2393,
+      "val_loss_p3": 5.2701
+    },
+    {
+      "arm": "s8_muonh_xsa_qk166",
+      "elapsed_s": 49.99,
+      "tok_per_s": 24579.4,
+      "max_weight_norm_drift": 0.0,
+      "val_loss_p1": 5.2906,
+      "val_loss_p2": 5.2891,
+      "val_loss_p3": 5.3328
+    }
+  ]
+}

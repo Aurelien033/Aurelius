@@ -1,0 +1,45 @@
+{
+  "suite": "kaggle_wave2_ttt_flow_muloco_20261223",
+  "stage_a_ttt_loop": [
+    {
+      "mode": "frozen",
+      "lr": 0.0,
+      "p0_cos": 0.0131,
+      "p1_cos": 0.0131,
+      "p1_mse": 0.0078
+    },
+    {
+      "mode": "sgd",
+      "lr": 10.0,
+      "p0_cos": 0.035,
+      "p1_cos": 0.0328,
+      "p1_mse": 0.0078
+    },
+    {
+      "mode": "muon",
+      "lr": 1.0,
+      "p0_cos": 0.0131,
+      "p1_cos": 0.0108,
+      "p1_mse": 0.0144
+    }
+  ],
+  "stage_b_latent_flow": [
+    {
+      "name": "euler_noreg",
+      "k2_mse": 0.59589,
+      "k4_mse": 0.61876,
+      "k8_mse": 0.63343,
+      "k16_mse": 0.63811
+    },
+    {
+      "name": "heun_vm_str",
+      "k2_mse": 0.62642,
+      "k4_mse": 0.63215,
+      "k8_mse": 0.63569,
+      "k16_mse": 0.63587
+    }
+  ],
+  "stage_c_sparse_polar_muloco": {
+    "finite": true
+  }
+}

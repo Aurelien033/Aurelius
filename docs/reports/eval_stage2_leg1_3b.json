@@ -1,0 +1,87 @@
+{
+  "ckpt": "/home/aurelien033/aurelius_zero/runs/stage2_v2_10b_loop2_xhc/ckpt_final/model.safetensors",
+  "load_report": {
+    "total_ckpt_keys": 794,
+    "loaded_keys": 794,
+    "unexpected_keys": [],
+    "n_experts": 28,
+    "parent_experts": 23
+  },
+  "pass_scaling": {
+    "val_loss_p1": 2.0199,
+    "val_ppl_p1": 7.54,
+    "val_loss_p2": 2.2048,
+    "val_ppl_p2": 9.07,
+    "val_loss_p3": 2.5706,
+    "val_ppl_p3": 13.07,
+    "val_loss_p4": 3.0739,
+    "val_ppl_p4": 21.63,
+    "loss_delta_p2_minus_p1": 0.1849,
+    "loss_delta_p3_minus_p2": 0.3658,
+    "agree_p1_p2": 0.75,
+    "agree_p1_p3": 0.6133,
+    "agree_p2_p3": 0.7812,
+    "kl_p3_p1": 0.7407,
+    "kl_p3_p2": 0.2151
+  },
+  "loop_faithfulness": {
+    "kl_p2_vs_p1": 2.10501,
+    "cfr_graft_v2": 0.7193,
+    "crisp_fgr": 0.505,
+    "dummy_style_fp_norm": 0.0
+  },
+  "recall": {
+    "recall_d16_acc": 0.5,
+    "recall_d16_prob": 0.074671,
+    "recall_d64_acc": 0.25,
+    "recall_d64_prob": 0.023917,
+    "recall_d128_acc": 0.25,
+    "recall_d128_prob": 0.032388,
+    "recall_d256_acc": 0.0,
+    "recall_d256_prob": 0.001834
+  },
+  "coactivation": {
+    "window": 8,
+    "mean_unique_experts": 3.228,
+    "n_router_outputs": 23
+  },
+  "geometry": {
+    "core_mean_cond": 134958.73,
+    "core_mean_erank": 1640.81,
+    "moe_mean_norm_cv": 0.0,
+    "core_mean_sigma_max": 22.5,
+    "core_max_sigma_max": 175.764,
+    "core_p95_sigma_max": 161.279,
+    "core_sigma_over_cap": 13,
+    "core_sigma_cap": 12.0
+  },
+  "moe_router_health": {
+    "split_cut_finite": 102,
+    "split_cut_total": 160,
+    "split_cut_active_frac": 0.6375,
+    "split_cut_p0_active_frac": 0.59,
+    "split_cut_p1_active_frac": 0.7167,
+    "routers_0_1_n_blocks": 12,
+    "routers_0_1_cos_mean": 0.0884,
+    "routers_0_1_cos_min": -0.0256,
+    "routers_0_1_rel_l2_mean": 1.4394
+  },
+  "probes": {
+    "exact_recall": {
+      "completion": " ALPHA-9472-OMEGA.\n- 1 What is the ALPHA-947",
+      "trigram_repeat_rate": 0.1818
+    },
+    "arithmetic": {
+      "completion": "\n\nWe need to multiply the number by the sum of the digits of the number.\n\nSo, 37 *",
+      "trigram_repeat_rate": 0.0
+    },
+    "python_code": {
+      "completion": "\ndef check_sorted(arr, target):\n    if len(arr) == 1:\n        return\n\nif",
+      "trigram_repeat_rate": 0.0
+    },
+    "prose": {
+      "completion": " that they are easy to use and maintain. They are also easy to maintain and maintain.\nThe advantages of a loop",
+      "trigram_repeat_rate": 0.0455
+    }
+  }
+}

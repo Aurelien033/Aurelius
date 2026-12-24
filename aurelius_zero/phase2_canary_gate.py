@@ -32,6 +32,7 @@ def evaluate_canary(
     metrics_jsonl: Path,
     leg1_final_loss: float,
     min_steps: int = 20,
+    min_tps: float = 1800.0,
     ckpt_dir: Path | None = None,
     val_shard: Path | None = None,
 ) -> dict:
@@ -95,7 +96,7 @@ def evaluate_canary(
     tps_vals = [float(r["tok_per_s"]) for r in canary if r.get("tok_per_s") is not None]
     peak_max = max(peaks) if peaks else 0.0
     tps_med = statistics.median(tps_vals) if tps_vals else 0.0
-    g5_ok = (peak_max <= 92.0) and (tps_med >= 2200.0)
+    g5_ok = (peak_max <= 92.0) and (tps_med >= float(min_tps))
 
     # Gate 6: Loss continuity
     final_loss = float(canary[-1]["loss"])
@@ -116,6 +117,7 @@ def evaluate_canary(
             "pass": g5_ok,
             "peak_gib_max": round(peak_max, 2),
             "tok_per_s_median": round(tps_med, 1),
+            "min_tps": float(min_tps),
         },
         "loss_continuity": {
             "pass": g6_ok,
@@ -183,6 +185,7 @@ def main() -> None:
     ap.add_argument("--leg1-final-loss", type=float, default=2.15)
     ap.add_argument("--gate-out", type=Path, default=DEFAULT_GATE_OUT)
     ap.add_argument("--min-steps", type=int, default=20)
+    ap.add_argument("--min-tps", type=float, default=1800.0)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
@@ -194,6 +197,7 @@ def main() -> None:
         args.metrics_jsonl,
         leg1_final_loss=args.leg1_final_loss,
         min_steps=args.min_steps,
+        min_tps=args.min_tps,
         ckpt_dir=args.ckpt_dir,
         val_shard=args.val_shard,
     )

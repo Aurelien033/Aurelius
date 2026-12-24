@@ -1,0 +1,31 @@
+{
+  "experiment": "kaggle_wave3_diloco_h100_muloco_20261223",
+  "device": "cuda",
+  "data_source": "train_0025.bin",
+  "horizons": [
+    {
+      "H": 50,
+      "branch_0_1_cosine": 0.9461,
+      "implied_nsr": 0.0569,
+      "val_loss_base": 10.5117,
+      "val_loss_linear_07": 5.9334,
+      "val_loss_hyperball_07": 7.2815
+    },
+    {
+      "H": 100,
+      "branch_0_1_cosine": 0.9339,
+      "implied_nsr": 0.0707,
+      "val_loss_base": 10.5117,
+      "val_loss_linear_07": 5.6005,
+      "val_loss_hyperball_07": 7.6213
+    },
+    {
+      "H": 400,
+      "branch_0_1_cosine": 0.889,
+      "implied_nsr": 0.1249,
+      "val_loss_base": 10.5117,
+      "val_loss_linear_07": 4.9627,
+      "val_loss_hyperball_07": 8.0109
+    }
+  ]
+}

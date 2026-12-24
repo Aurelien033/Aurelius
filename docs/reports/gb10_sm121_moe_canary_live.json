@@ -1,0 +1,32 @@
+{
+  "device": "NVIDIA GB10",
+  "tiles": {
+    "prefill_optimal": {
+      "tile": "128x128x128_S4",
+      "smem_kib": 74.0,
+      "ok": true
+    },
+    "prefill_highk": {
+      "tile": "128x128x256_S2",
+      "smem_kib": 73.5,
+      "ok": true
+    },
+    "mid_batch_moe": {
+      "tile": "64x128x128_S3",
+      "smem_kib": 43.75,
+      "ok": true
+    },
+    "decode_w4a16": {
+      "tile": "16x64x128_S4",
+      "smem_kib": 38.0,
+      "ok": true
+    },
+    "spec_decode_g8": {
+      "tile": "32x64x128_S3",
+      "smem_kib": 40.75,
+      "ok": true
+    }
+  },
+  "bf16_gemm_ms": 0.5051,
+  "bf16_gemm_tflops": 68.03
+}

@@ -132,6 +132,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
         "k1k2_switch_sweep", "ssbr_lr_sweep", "pass_extrap_reg", "v3_anneal_mix", "muon_ns_steps_sweep",
         "gdhc_residual_retention", "smebu_router_balancing", "zamba_per_pass_lora_pretrain",
         "muon_ns3_stabilized_pe", "liquid_tri_hybrid_swa_conv", "opd_topk_self_distill_pretrain",
+        "marin_hyperball_xsa_tpu", "smebu_qk_mult_anneal_tpu",
     ]
     def init_params(seed=42, lora_rank: int = 0, use_gdhc: bool = False, use_head_gate: bool = False, use_conv7: bool = False):
         key = jax.random.PRNGKey(seed)
@@ -195,7 +196,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
             M = M - jax.nn.logsumexp(M, axis=-2, keepdims=True)
         return jnp.exp(M)
 
-    def block_fwd(h, bp, pass_idx, use_pass_gated_cayley, k_train, gdhc_mode="none", use_lora=False, lora_scale=1.0, use_head_gate=False, use_conv7=False, swa_window=0, r_bias=None):
+    def block_fwd(h, bp, pass_idx, use_pass_gated_cayley, k_train, gdhc_mode="none", use_lora=False, lora_scale=1.0, use_head_gate=False, use_conv7=False, swa_window=0, r_bias=None, use_xsa=False, qk_mult=1.0):
         B, T, _, D = h.shape
         hd = D // cfg.n_heads
         xin = rmsnorm(h[:, :, 0, :], bp["n1"])
@@ -225,13 +226,17 @@ def run_foundry(args: argparse.Namespace) -> dict:
         qf = jnp.transpose(q, (0, 2, 1, 3)).astype(jnp.float32)
         kf = jnp.transpose(kr, (0, 2, 1, 3)).astype(jnp.float32)
         vf = jnp.transpose(vr, (0, 2, 1, 3)).astype(jnp.float32)
-        att = (qf @ jnp.swapaxes(kf, -1, -2)) / math.sqrt(hd)
+        att = (qf @ jnp.swapaxes(kf, -1, -2)) * (qk_mult / math.sqrt(hd))
         idx_t = jnp.arange(T)
         causal = idx_t[:, None] >= idx_t[None, :]
         if swa_window > 0:
             causal = causal & ((idx_t[:, None] - idx_t[None, :]) < swa_window)
         att = jnp.where(causal, att, -1e9)
-        attn_h = jnp.transpose((jax.nn.softmax(att, axis=-1) @ vf).astype(h.dtype), (0, 2, 1, 3))
+        y_h = jax.nn.softmax(att, axis=-1) @ vf
+        if use_xsa:
+            v_unit = vf / (jnp.linalg.norm(vf, axis=-1, keepdims=True) + 1e-6)
+            y_h = y_h - jnp.sum(y_h * v_unit, axis=-1, keepdims=True) * v_unit
+        attn_h = jnp.transpose(y_h.astype(h.dtype), (0, 2, 1, 3))
         if use_head_gate:
             og = (2.0 * jax.nn.sigmoid((xin @ bp["o_gate"].T).astype(jnp.float32))).astype(h.dtype)
             attn_h = attn_h * og[..., None]
@@ -327,7 +332,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
             kl_m = tm * (jnp.log(tm) - jnp.log(sm)) + (1.0 - tm) * (jnp.log(1.0 - tm) - jnp.log(1.0 - sm))
         return jnp.mean(kl_sup + kl_m)
 
-    def hidden_fwd(params, x, n_passes: int, loop_beta: float, pass_gated_cayley: bool, k_train: int, gdhc_mode="none", use_lora=False, lora_scale=1.0, use_head_gate=False, use_conv7=False, swa_window=0, router_biases=None, tbptd_nm=False, tbptd_nm_alpha=1.0):
+    def hidden_fwd(params, x, n_passes: int, loop_beta: float, pass_gated_cayley: bool, k_train: int, gdhc_mode="none", use_lora=False, lora_scale=1.0, use_head_gate=False, use_conv7=False, swa_window=0, router_biases=None, tbptd_nm=False, tbptd_nm_alpha=1.0, use_xsa=False, qk_mult=1.0):
         h0 = params["emb"][x]
         B, T, D = h0.shape
         h = jnp.zeros((B, T, 4, D), dtype=h0.dtype).at[:, :, 0, :].set(h0)
@@ -339,7 +344,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
         def _swa(i):
             return swa_window if (swa_window > 0 and (i % 2 == 0)) else 0
         for i in range(p_end):
-            h, lb = block_fwd(h, params["blocks"][i], 0, False, k_train, gdhc_mode=gdhc_mode, use_lora=False, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=_swa(i), r_bias=_rb(i))
+            h, lb = block_fwd(h, params["blocks"][i], 0, False, k_train, gdhc_mode=gdhc_mode, use_lora=False, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=_swa(i), r_bias=_rb(i), use_xsa=use_xsa, qk_mult=qk_mult)
             layer_loads[i] = layer_loads[i] + lb
             layer_counts[i] += 1
         h_pre = jax.lax.stop_gradient(h)
@@ -351,7 +356,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
                 h = h * jnp.exp(tbptd_nm_alpha * log_r).astype(h.dtype)
             h_prev = h
             for i in range(p_end, c_end):
-                h, lb = block_fwd(h, params["blocks"][i], p_idx, pass_gated_cayley, k_train, gdhc_mode=gdhc_mode, use_lora=use_lora, lora_scale=lora_scale, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=_swa(i), r_bias=_rb(i))
+                h, lb = block_fwd(h, params["blocks"][i], p_idx, pass_gated_cayley, k_train, gdhc_mode=gdhc_mode, use_lora=use_lora, lora_scale=lora_scale, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=_swa(i), r_bias=_rb(i), use_xsa=use_xsa, qk_mult=qk_mult)
                 layer_loads[i] = layer_loads[i] + lb
                 layer_counts[i] += 1
             if loop_beta < 1.0 and p_idx >= 1:
@@ -359,18 +364,18 @@ def run_foundry(args: argparse.Namespace) -> dict:
             if tbptd_nm and p_idx < (n_passes - 1):
                 h = jax.lax.stop_gradient(h)
         for i in range(c_end, cfg.n_layers):
-            h, lb = block_fwd(h, params["blocks"][i], 0, False, k_train, gdhc_mode=gdhc_mode, use_lora=False, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=_swa(i), r_bias=_rb(i))
+            h, lb = block_fwd(h, params["blocks"][i], 0, False, k_train, gdhc_mode=gdhc_mode, use_lora=False, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=_swa(i), r_bias=_rb(i), use_xsa=use_xsa, qk_mult=qk_mult)
             layer_loads[i] = layer_loads[i] + lb
             layer_counts[i] += 1
         avg_loads = [layer_loads[i] / float(max(1, layer_counts[i])) for i in range(cfg.n_layers)]
         return rmsnorm(h[:, :, 0, :], params["norm"]), h, avg_loads
 
-    def loss_fn(params, x, y, n_passes: int, loop_beta: float, pass_gated_cayley: bool, k_train: int, gdhc_mode="none", use_lora=False, lora_scale=1.0, use_head_gate=False, use_conv7=False, swa_window=0, router_biases=None, kd_mode="none", tbptd_nm=False, tbptd_nm_alpha=1.0):
-        out, _, avg_loads = hidden_fwd(params, x, n_passes, loop_beta, pass_gated_cayley, k_train, gdhc_mode=gdhc_mode, use_lora=use_lora, lora_scale=lora_scale, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=swa_window, router_biases=router_biases, tbptd_nm=tbptd_nm, tbptd_nm_alpha=tbptd_nm_alpha)
+    def loss_fn(params, x, y, n_passes: int, loop_beta: float, pass_gated_cayley: bool, k_train: int, gdhc_mode="none", use_lora=False, lora_scale=1.0, use_head_gate=False, use_conv7=False, swa_window=0, router_biases=None, kd_mode="none", tbptd_nm=False, tbptd_nm_alpha=1.0, use_xsa=False, qk_mult=1.0):
+        out, _, avg_loads = hidden_fwd(params, x, n_passes, loop_beta, pass_gated_cayley, k_train, gdhc_mode=gdhc_mode, use_lora=use_lora, lora_scale=lora_scale, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=swa_window, router_biases=router_biases, tbptd_nm=tbptd_nm, tbptd_nm_alpha=tbptd_nm_alpha, use_xsa=use_xsa, qk_mult=qk_mult)
         ce = chunk_ce(out, params["head"], y)
         if kd_mode == "none":
             return ce, avg_loads
-        out_p1, _, _ = hidden_fwd(params, x, 1, loop_beta, pass_gated_cayley, k_train, gdhc_mode=gdhc_mode, use_lora=use_lora, lora_scale=lora_scale, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=swa_window, router_biases=router_biases)
+        out_p1, _, _ = hidden_fwd(params, x, 1, loop_beta, pass_gated_cayley, k_train, gdhc_mode=gdhc_mode, use_lora=use_lora, lora_scale=lora_scale, use_head_gate=use_head_gate, use_conv7=use_conv7, swa_window=swa_window, router_biases=router_biases, use_xsa=use_xsa, qk_mult=qk_mult)
         sl_kd = (out_p1[:, : min(128, x.shape[1])] @ params["head"].T).astype(jnp.float32)
         tl_kd = jax.lax.stop_gradient((out[:, : min(128, x.shape[1])] @ params["head"].T).astype(jnp.float32))
         ce_p1 = jnp.mean(-jnp.take_along_axis(jax.nn.log_softmax(sl_kd, axis=-1), y[:, : min(128, x.shape[1]), None], axis=-1)[..., 0])
@@ -432,7 +437,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
         loop_beta=1.0, pass_gated_cayley=False, stochastic_k=False,
         gdhc_mode="none", rb_mode="none", rb_lr=2e-4, lora_rank=0,
         use_head_gate=False, use_conv7=False, swa_window=0, kd_mode="none",
-        tbptd_mode="none",
+        tbptd_mode="none", use_xsa=False, qk_mult=1.0, hyperball_muon=False,
     ):
         use_gdhc = (gdhc_mode != "none")
         use_lora = (lora_rank > 0)
@@ -446,6 +451,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
                     return False
             return True
 
+        init_norms = jax.tree_util.tree_map(lambda v: jnp.maximum(jnp.linalg.norm(v.astype(jnp.float32)), 1e-6), params)
         muon_m = jax.tree_util.tree_map_with_path(
             lambda p, v: jnp.zeros_like(v) if is_muon_key("/".join(str(x) for x in p), v) else jnp.zeros((), dtype=jnp.bfloat16),
             params,
@@ -471,12 +477,13 @@ def run_foundry(args: argparse.Namespace) -> dict:
                     p, x, y, n_passes, loop_beta, pass_gated_cayley, 2,
                     gdhc_mode, use_lora, lora_scale, use_head_gate, use_conv7, swa_window,
                     (rbs if rb_mode != "none" else None), kd_mode, use_tbptd, nm_alpha,
+                    use_xsa, qk_mult,
                 )
                 gnorm = jnp.sqrt(sum(jnp.sum(g.astype(jnp.float32) ** 2) for g in jax.tree_util.tree_leaves(grads)))
                 clip = jnp.minimum(1.0, 1.0 / (gnorm + 1e-6))
                 grads = jax.tree_util.tree_map(lambda g: g * clip.astype(g.dtype), grads)
                 lr_s = jnp.minimum(1.0, (step_i + 1.0) / 25.0)
-                def upd(path, pv, gv, mv, amv, avv):
+                def upd(path, pv, gv, mv, amv, avv, r0):
                     ps = "/".join(str(z) for z in path)
                     if is_muon_key(ps, pv):
                         nm = 0.95 * mv + gv.astype(pv.dtype)
@@ -484,8 +491,14 @@ def run_foundry(args: argparse.Namespace) -> dict:
                         if cautious_muon:
                             mask = (u.astype(jnp.float32) * gv.astype(jnp.float32) > 0).astype(pv.dtype)
                             u = u * mask
-                        damp = (ssbr_eta / (1.0 + gnorm)) if adaptive_ssbr else ssbr_eta
-                        npv = pv * (1.0 - muon_lr * lr_s * (0.005 + damp)) - (muon_lr * lr_s) * u.astype(pv.dtype)
+                        if hyperball_muon:
+                            u_f = u.astype(jnp.float32)
+                            u_dir = u_f / (jnp.linalg.norm(u_f) + 1e-7)
+                            npv_f = pv.astype(jnp.float32) - (muon_lr * lr_s * r0) * u_dir
+                            npv = (npv_f * (r0 / jnp.maximum(jnp.linalg.norm(npv_f), 1e-6))).astype(pv.dtype)
+                        else:
+                            damp = (ssbr_eta / (1.0 + gnorm)) if adaptive_ssbr else ssbr_eta
+                            npv = pv * (1.0 - muon_lr * lr_s * (0.005 + damp)) - (muon_lr * lr_s) * u.astype(pv.dtype)
                         if qk_clip_cap > 0.0 and ("['q']" in ps or "['k']" in ps):
                             rms = jnp.sqrt(jnp.mean(npv.astype(jnp.float32) ** 2) + 1e-8)
                             sc = jnp.minimum(1.0, qk_clip_cap / rms).astype(pv.dtype)
@@ -496,7 +509,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
                     npv = (pv.astype(jnp.float32) - (3e-4 * lr_s) * nam / (jnp.sqrt(nav) + 1e-8)).astype(pv.dtype)
                     return npv, mv, nam, nav
                 flat_p, td = jax.tree_util.tree_flatten_with_path(p)
-                res = [upd(pp, pv, gv, mv, amv, avv) for (pp, pv), gv, mv, amv, avv in zip(flat_p, jax.tree_util.tree_leaves(grads), jax.tree_util.tree_leaves(mm), jax.tree_util.tree_leaves(am), jax.tree_util.tree_leaves(av))]
+                res = [upd(pp, pv, gv, mv, amv, avv, r0) for (pp, pv), gv, mv, amv, avv, r0 in zip(flat_p, jax.tree_util.tree_leaves(grads), jax.tree_util.tree_leaves(mm), jax.tree_util.tree_leaves(am), jax.tree_util.tree_leaves(av), jax.tree_util.tree_leaves(init_norms))]
                 new_rbs, new_rvs = rbs, rvs
                 if rb_mode != "none":
                     target = 1.0 / float(cfg.n_experts)
@@ -528,7 +541,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
             out, h_full, _ = hidden_fwd(
                 p, x, k_eval, loop_beta, pass_gated_cayley, 2,
                 gdhc_mode, use_lora, lora_scale, use_head_gate, use_conv7, swa_window,
-                (rbs if rb_mode != "none" else None),
+                (rbs if rb_mode != "none" else None), False, 1.0, use_xsa, qk_mult,
             )
             ce = chunk_ce(out, p["head"], y)
             cm_last = jnp.mean(jnp.linalg.norm(jnp.mean(h_full.astype(jnp.float32), axis=2), axis=-1))
@@ -585,7 +598,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
         has_nan = False
         for vname, vdata in val_sets.items():
             n_vb = 1 if args.self_test else min(32, max(1, len(vdata) // bs))
-            max_p = 6 if args.suite in ("k1k2_switch_sweep", "pass_extrap_reg", "zamba_per_pass_lora_pretrain", "huginn_tbptd_v2_vs_full_k2", "pe_s8_cautious_extrap") else 4
+            max_p = 6 if args.suite in ("k1k2_switch_sweep", "pass_extrap_reg", "zamba_per_pass_lora_pretrain", "huginn_tbptd_v2_vs_full_k2", "pe_s8_cautious_extrap", "marin_hyperball_xsa_tpu", "smebu_qk_mult_anneal_tpu") else 4
             pfx = "" if vname == "val" else f"{vname}_"
             vl_acc: dict[int, list[float]] = {p_eval: [] for p_eval in range(1, max_p + 1)}
             cm_acc: list[float] = []
@@ -706,6 +719,16 @@ def run_foundry(args: argparse.Namespace) -> dict:
         arms_out.append(run_arm("s8_hg_beta085_smebu1e4", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, loop_beta=0.85, rb_mode="smebu", rb_lr=1e-4))
         arms_out.append(run_arm("s8_hg_stochk_smebu1e4", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, stochastic_k=True, rb_mode="smebu", rb_lr=1e-4))
         arms_out.append(run_arm("s8_hg_beta090_zamba8", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, loop_beta=0.90, lora_rank=8))
+    elif args.suite == "marin_hyperball_xsa_tpu":
+        arms_out.append(run_arm("s8_hg_base", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True))
+        arms_out.append(run_arm("s8_hg_hyperball_muonh", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, hyperball_muon=True))
+        arms_out.append(run_arm("s8_hg_xsa", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, use_xsa=True))
+        arms_out.append(run_arm("s8_hg_muonh_xsa_stochk", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, hyperball_muon=True, use_xsa=True, stochastic_k=True))
+    elif args.suite == "smebu_qk_mult_anneal_tpu":
+        arms_out.append(run_arm("s8_hg_base", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True))
+        arms_out.append(run_arm("s8_hg_qk166", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, qk_mult=1.66))
+        arms_out.append(run_arm("s8_hg_muonh_smebu1e4", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, hyperball_muon=True, rb_mode="smebu", rb_lr=1e-4))
+        arms_out.append(run_arm("s8_hg_muonh_xsa_beta085", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, hyperball_muon=True, use_xsa=True, loop_beta=0.85))
 
     res = {"experiment": args.job_id, "suite": args.suite, "arms": arms_out}
     Path("results.json").write_text(json.dumps(res, indent=2))
@@ -734,6 +757,7 @@ def main() -> None:
         "muon_ns3_stabilized_pe", "liquid_tri_hybrid_swa_conv", "opd_topk_self_distill_pretrain",
         "pe_mixed5_s8_vs_frob", "huginn_tbptd_v2_vs_full_k2",
         "pe_s8_cautious_combo", "pe_s8_cautious_extrap", "pe_s8_cautious_best_stack",
+        "marin_hyperball_xsa_tpu", "smebu_qk_mult_anneal_tpu",
     ])
     ap.add_argument("--job-id", default="colab_tpu_foundry")
     ap.add_argument("--budget-s", type=float, default=540.0)

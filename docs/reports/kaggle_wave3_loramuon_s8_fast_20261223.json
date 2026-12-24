@@ -1,0 +1,26 @@
+{
+  "experiment": "kaggle_wave3_loramuon_s8_fast_20261223",
+  "device": "cuda",
+  "data_source": "train_0025.bin",
+  "arms": [
+    {
+      "arm": "adamw_base",
+      "val_loss": 4.1868,
+      "ms_per_step": 43.58,
+      "orth_err": 0.0
+    },
+    {
+      "arm": "ts_loramuon_cusolver",
+      "val_loss": 4.1089,
+      "ms_per_step": 41.56,
+      "orth_err": 1.6e-05
+    },
+    {
+      "arm": "ts_loramuon_pe_s8",
+      "val_loss": 4.1089,
+      "ms_per_step": 41.48,
+      "orth_err": 1.224605
+    }
+  ],
+  "speedup_s8_vs_cusolver": 1.002
+}
