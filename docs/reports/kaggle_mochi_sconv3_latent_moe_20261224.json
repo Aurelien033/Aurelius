@@ -1,0 +1,31 @@
+{
+  "job_id": "kaggle_mochi_sconv3_latent_moe_20261224",
+  "status": "ok",
+  "arms": {
+    "base_moe": {
+      "val_L256": 5.30434,
+      "dataset": "train_0013.bin",
+      "val_L512": 5.09805,
+      "tok_per_s": 20328.4
+    },
+    "mochi_sconv3_k4": {
+      "val_L256": 5.21909,
+      "dataset": "train_0013.bin",
+      "val_L512": 5.01449,
+      "tok_per_s": 19320.7
+    },
+    "mochi_latent_quantile_moe": {
+      "val_L256": 5.39366,
+      "dataset": "train_0013.bin",
+      "val_L512": 5.21121,
+      "tok_per_s": 21043.8
+    },
+    "mochi_sconv3_latent_bihyper_lcmhc": {
+      "val_L256": 5.25484,
+      "dataset": "train_0013.bin",
+      "val_L512": 5.10175,
+      "tok_per_s": 27834.2
+    }
+  },
+  "peak_mem_gb": 2.482
+}

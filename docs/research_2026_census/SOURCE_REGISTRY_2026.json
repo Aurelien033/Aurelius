@@ -1,0 +1,1372 @@
+[
+  {
+    "title": "DeepSeek-V3.2 (DSA)",
+    "division": "01_open_weight_models_2026",
+    "date": "2025-12-01",
+    "arxiv_id_or_id": "deepseek-ai/DeepSeek-V3.2 / arXiv:2512.02556",
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V3.2",
+    "category": "open_weight_model",
+    "license": "MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "OLMo 3 (7B, 32B Base/Instruct/Think)",
+    "division": "01_open_weight_models_2026",
+    "date": "2025-12-15",
+    "arxiv_id_or_id": "allenai/Olmo-3-32B-Think / arXiv:2512.13961",
+    "url": "https://huggingface.co/allenai/Olmo-3-32B-Think",
+    "category": "open_weight_model",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "MiMo-V2-Flash",
+    "division": "01_open_weight_models_2026",
+    "date": "2025-12-16",
+    "arxiv_id_or_id": "XiaomiMiMo/MiMo-V2-Flash",
+    "url": "https://huggingface.co/XiaomiMiMo/MiMo-V2-Flash",
+    "category": "open_weight_model",
+    "license": "MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Kimi-K2.5",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-01-01",
+    "arxiv_id_or_id": "moonshotai/Kimi-K2.5",
+    "url": "https://huggingface.co/moonshotai/Kimi-K2.5",
+    "category": "open_weight_model",
+    "license": "Modified MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "LFM2.5 (1.2B)",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-01-06",
+    "arxiv_id_or_id": "LiquidAI/LFM2.5-1.2B-Instruct",
+    "url": "https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct",
+    "category": "open_weight_model",
+    "license": "LFM Open License",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Qwen3-Coder-Next",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-01-30",
+    "arxiv_id_or_id": "Qwen/Qwen3-Coder-Next",
+    "url": "https://huggingface.co/Qwen/Qwen3-Coder-Next",
+    "category": "open_weight_model",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Ring-2.5-1T / Ling-2.5-1T",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-02-10",
+    "arxiv_id_or_id": "inclusionAI/Ring-2.5-1T",
+    "url": "https://huggingface.co/inclusionAI/Ring-2.5-1T",
+    "category": "open_weight_model",
+    "license": "MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "GLM-5",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-02-11",
+    "arxiv_id_or_id": "zai-org/GLM-5",
+    "url": "https://huggingface.co/zai-org/GLM-5",
+    "category": "open_weight_model",
+    "license": "MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Qwen3.5-397B-A17B",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-02-16",
+    "arxiv_id_or_id": "Qwen/Qwen3.5-397B-A17B",
+    "url": "https://huggingface.co/Qwen/Qwen3.5-397B-A17B",
+    "category": "open_weight_model",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "NVIDIA Nemotron-3 Super (120B-A12B)",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-03-10",
+    "arxiv_id_or_id": "nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",
+    "url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16",
+    "category": "open_weight_model",
+    "license": "NVIDIA Open",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Gemma 4 (31B, 26B-A4B, 12B)",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-03-11",
+    "arxiv_id_or_id": "google/gemma-4-31B-it",
+    "url": "https://huggingface.co/google/gemma-4-31B-it",
+    "category": "open_weight_model",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "DeepSeek-V4-Pro & V4-Flash",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-04-22",
+    "arxiv_id_or_id": "deepseek-ai/DeepSeek-V4-Pro",
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4-Pro",
+    "category": "open_weight_model",
+    "license": "MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "MiniMax-M3",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-06-02",
+    "arxiv_id_or_id": "MiniMaxAI/MiniMax-M3",
+    "url": "https://huggingface.co/MiniMaxAI/MiniMax-M3",
+    "category": "open_weight_model",
+    "license": "Modified",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "NVIDIA Nemotron-3 Ultra (550B-A55B)",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-06-03",
+    "arxiv_id_or_id": "nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+    "url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16",
+    "category": "open_weight_model",
+    "license": "NVIDIA Open",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "DeepSeek-V4.1-Flash",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-09-10",
+    "arxiv_id_or_id": "deepseek-ai/DeepSeek-V4.1-Flash",
+    "url": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash",
+    "category": "open_weight_model",
+    "license": "MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "MiMo-V2.6-Pro-RL",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-09-21",
+    "arxiv_id_or_id": "XiaomiMiMo/MiMo-V2.6-Pro-RL",
+    "url": "https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Pro-RL",
+    "category": "open_weight_model",
+    "license": "MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Mistral Large 4 (1T-A52B)",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-10-15",
+    "arxiv_id_or_id": "mistralai/Mistral-Large-4-1T-A52B-NVFP4",
+    "url": "https://huggingface.co/mistralai/Mistral-Large-4-1T-A52B-NVFP4",
+    "category": "open_weight_model",
+    "license": "Custom/MRL",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Kimi-K3.1-Pro",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-11-02",
+    "arxiv_id_or_id": "moonshotai/Kimi-K3.1-Pro",
+    "url": "https://huggingface.co/moonshotai/Kimi-K3.1-Pro",
+    "category": "open_weight_model",
+    "license": "Modified MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Marin-Mochi-535B-A23B",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-11-03",
+    "arxiv_id_or_id": "open-athena/Marin-Mochi-535B-A23B",
+    "url": "https://huggingface.co/open-athena/Marin-Mochi-535B-A23B",
+    "category": "open_weight_model",
+    "license": "OpenMDW-1.1",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Qwen4-35B-A3B",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-12-03",
+    "arxiv_id_or_id": "Qwen/Qwen4-35B-A3B",
+    "url": "https://huggingface.co/Qwen/Qwen4-35B-A3B",
+    "category": "open_weight_model",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Nemotron-Labs-Dory2.0-4B",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-12-20",
+    "arxiv_id_or_id": "nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16",
+    "url": "https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16",
+    "category": "open_weight_model",
+    "license": "NVIDIA Open",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Sage-NCP-Preview-9B-Instruct",
+    "division": "01_open_weight_models_2026",
+    "date": "2026-12-23",
+    "arxiv_id_or_id": "internlm/Sage-NCP-Preview-9B-Instruct",
+    "url": "https://huggingface.co/internlm/Sage-NCP-Preview-9B-Instruct",
+    "category": "open_weight_model",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "DeltaProduct",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2025-02-14",
+    "arxiv_id_or_id": "arXiv:2502.10297",
+    "url": "https://arxiv.org/abs/2502.10297",
+    "category": "linear_attention_ssm",
+    "license": "arXiv.org perpetual",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Native Sparse Attention (NSA)",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2025-02-16",
+    "arxiv_id_or_id": "arXiv:2502.11089",
+    "url": "https://arxiv.org/abs/2502.11089",
+    "category": "sparse_attention",
+    "license": "arXiv.org perpetual",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "MoBA (Mixture of Block Attention)",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2025-02-18",
+    "arxiv_id_or_id": "arXiv:2502.13189",
+    "url": "https://arxiv.org/abs/2502.13189",
+    "category": "sparse_attention",
+    "license": "arXiv.org perpetual",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "RWKV-7 Goose",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2025-03-18",
+    "arxiv_id_or_id": "arXiv:2503.14456",
+    "url": "https://arxiv.org/abs/2503.14456",
+    "category": "linear_attention_ssm",
+    "license": "arXiv.org perpetual",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Kimi Linear (KDA)",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2025-10-30",
+    "arxiv_id_or_id": "arXiv:2510.26692",
+    "url": "https://arxiv.org/abs/2510.26692",
+    "category": "linear_attention_ssm",
+    "license": "arXiv.org perpetual",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "DroPE (Dropping RoPE at Inference)",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2025-12-13",
+    "arxiv_id_or_id": "arXiv:2512.12167",
+    "url": "https://arxiv.org/abs/2512.12167",
+    "category": "positional_encoding",
+    "license": "arXiv.org perpetual",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Canon Layers (Physics of LMs Part 4.1)",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2025-12-19",
+    "arxiv_id_or_id": "arXiv:2512.17351",
+    "url": "https://arxiv.org/abs/2512.17351",
+    "category": "architecture_primitive",
+    "license": "arXiv.org perpetual",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Manifold-Constrained Hyper-Connections (mHC)",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2025-12-31",
+    "arxiv_id_or_id": "arXiv:2512.24880",
+    "url": "https://arxiv.org/abs/2512.24880",
+    "category": "residual_topology",
+    "license": "arXiv.org perpetual",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "mHC-lite",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2026-01-09",
+    "arxiv_id_or_id": "arXiv:2601.05732",
+    "url": "https://arxiv.org/abs/2601.05732",
+    "category": "residual_topology",
+    "license": "CC BY 4.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Differential Transformer V2 (DIFF V2)",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2026-01",
+    "arxiv_id_or_id": "microsoft/diff-attn-v2",
+    "url": "https://huggingface.co/blog/microsoft/diff-attn-v2",
+    "category": "attention_mechanism",
+    "license": "Public / Microsoft",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Exclusive Self Attention (XSA)",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2026-03-10",
+    "arxiv_id_or_id": "arXiv:2603.09078",
+    "url": "https://arxiv.org/abs/2603.09078",
+    "category": "attention_mechanism",
+    "license": "arXiv.org perpetual",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Partial RoPE",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2026-03-12",
+    "arxiv_id_or_id": "arXiv:2603.11611",
+    "url": "https://arxiv.org/abs/2603.11611",
+    "category": "positional_encoding",
+    "license": "arXiv.org perpetual",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Attention Residuals (Block AttnRes)",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2026-03-16",
+    "arxiv_id_or_id": "arXiv:2603.15031",
+    "url": "https://arxiv.org/abs/2603.15031",
+    "category": "residual_topology",
+    "license": "arXiv.org perpetual",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Mamba-3",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2026-03-16",
+    "arxiv_id_or_id": "arXiv:2603.15569",
+    "url": "https://arxiv.org/abs/2603.15569",
+    "category": "linear_attention_ssm",
+    "license": "arXiv.org perpetual",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Gated DeltaNet-2 (GDN-2)",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2026-05-21",
+    "arxiv_id_or_id": "arXiv:2605.22791",
+    "url": "https://arxiv.org/abs/2605.22791",
+    "category": "linear_attention_ssm",
+    "license": "arXiv.org perpetual",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Multi-Head Attention Residuals (MHAR)",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2026-07-22",
+    "arxiv_id_or_id": "arXiv:2607.27230",
+    "url": "https://arxiv.org/abs/2607.27230",
+    "category": "residual_topology",
+    "license": "arXiv.org perpetual",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "KDA+ (Understanding & Mitigating Recurrent State Instability)",
+    "division": "02_hybrid_ssm_attn_topology_2026",
+    "date": "2026-11-25",
+    "arxiv_id_or_id": "arXiv:2611.34051",
+    "url": "https://arxiv.org/abs/2611.34051",
+    "category": "linear_attention_ssm",
+    "license": "arXiv.org perpetual",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Huginn-3.5B",
+    "division": "03_looped_latent_adaptive_compute_2026",
+    "date": "2025-02-07",
+    "arxiv_id_or_id": "arXiv:2502.05171",
+    "url": "https://arxiv.org/abs/2502.05171",
+    "category": "looped_transformer",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Mixture-of-Recursions (MoR)",
+    "division": "03_looped_latent_adaptive_compute_2026",
+    "date": "2025-07-14",
+    "arxiv_id_or_id": "arXiv:2507.10524",
+    "url": "https://arxiv.org/abs/2507.10524",
+    "category": "looped_transformer",
+    "license": "arXiv non-exclusive",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Ouro (LoopLM)",
+    "division": "03_looped_latent_adaptive_compute_2026",
+    "date": "2025-10-29",
+    "arxiv_id_or_id": "arXiv:2510.25741",
+    "url": "https://arxiv.org/abs/2510.25741",
+    "category": "looped_transformer",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "MELT: Memory-Efficient Looped Transformer",
+    "division": "03_looped_latent_adaptive_compute_2026",
+    "date": "2026-05-08",
+    "arxiv_id_or_id": "arXiv:2605.07721",
+    "url": "https://arxiv.org/abs/2605.07721",
+    "category": "looped_transformer",
+    "license": "arXiv non-exclusive",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "FlashLoop: Fast and Memory-Efficient Looped Transformers via Lazy Updates",
+    "division": "03_looped_latent_adaptive_compute_2026",
+    "date": "2026-09-24",
+    "arxiv_id_or_id": "arXiv:2609.29812",
+    "url": "https://arxiv.org/abs/2609.29812",
+    "category": "looped_transformer",
+    "license": "arXiv non-exclusive",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Scheduling Recursive Reasoning in Looped Transformers (TAPS)",
+    "division": "03_looped_latent_adaptive_compute_2026",
+    "date": "2026-09-29",
+    "arxiv_id_or_id": "arXiv:2609.36653",
+    "url": "https://arxiv.org/abs/2609.36653",
+    "category": "looped_transformer",
+    "license": "arXiv non-exclusive",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Towards Looped Models Done Right, Part II",
+    "division": "03_looped_latent_adaptive_compute_2026",
+    "date": "2026-10-05",
+    "arxiv_id_or_id": "arXiv:2610.06833",
+    "url": "https://arxiv.org/abs/2610.06833",
+    "category": "looped_transformer",
+    "license": "arXiv non-exclusive",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Learning When to Think (AIC)",
+    "division": "03_looped_latent_adaptive_compute_2026",
+    "date": "2026-11-07",
+    "arxiv_id_or_id": "arXiv:2611.10822",
+    "url": "https://arxiv.org/abs/2611.10822",
+    "category": "adaptive_compute",
+    "license": "arXiv non-exclusive",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Rethinking Latent Reasoning Methods (Q-Latent)",
+    "division": "03_looped_latent_adaptive_compute_2026",
+    "date": "2026-12-16",
+    "arxiv_id_or_id": "arXiv:2612.26220",
+    "url": "https://arxiv.org/abs/2612.26220",
+    "category": "latent_reasoning",
+    "license": "arXiv non-exclusive",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "ALF-LB Theoretical Framework",
+    "division": "04_moe_routing_scaling_2026",
+    "date": "2025-12-03",
+    "arxiv_id_or_id": "arXiv:2512.03915",
+    "url": "https://arxiv.org/abs/2512.03915",
+    "category": "moe_routing",
+    "license": "arXiv non-exclusive",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "DTop-p MoE",
+    "division": "04_moe_routing_scaling_2026",
+    "date": "2025-12-16",
+    "arxiv_id_or_id": "arXiv:2512.13996",
+    "url": "https://arxiv.org/abs/2512.13996",
+    "category": "moe_routing",
+    "license": "arXiv non-exclusive",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "SonicMoE",
+    "division": "04_moe_routing_scaling_2026",
+    "date": "2025-12-16",
+    "arxiv_id_or_id": "arXiv:2512.14080",
+    "url": "https://arxiv.org/abs/2512.14080",
+    "category": "moe_kernels",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "LatentMoE (NVIDIA)",
+    "division": "04_moe_routing_scaling_2026",
+    "date": "2026-01-26",
+    "arxiv_id_or_id": "arXiv:2601.18089",
+    "url": "https://arxiv.org/abs/2601.18089",
+    "category": "moe_architecture",
+    "license": "arXiv non-exclusive",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Arcee Trinity Large & SMEBU",
+    "division": "04_moe_routing_scaling_2026",
+    "date": "2026-02-19",
+    "arxiv_id_or_id": "arXiv:2602.17004",
+    "url": "https://arxiv.org/abs/2602.17004",
+    "category": "moe_routing",
+    "license": "Apache-2.0 / OpenMDW-1.1",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "BEAM (Binary Mask MoE Pruning)",
+    "division": "04_moe_routing_scaling_2026",
+    "date": "2026-05",
+    "arxiv_id_or_id": "arXiv:2605.14438",
+    "url": "https://arxiv.org/abs/2605.14438",
+    "category": "moe_routing",
+    "license": "arXiv non-exclusive",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Exact Quantile Balancing (EQB) & Load-Error Injection (LEI)",
+    "division": "04_moe_routing_scaling_2026",
+    "date": "2026-09",
+    "arxiv_id_or_id": "arXiv:2609.28053",
+    "url": "https://arxiv.org/abs/2609.28053",
+    "category": "moe_routing",
+    "license": "arXiv non-exclusive",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "TopoEP",
+    "division": "04_moe_routing_scaling_2026",
+    "date": "2026-09",
+    "arxiv_id_or_id": "arXiv:2609.35481",
+    "url": "https://arxiv.org/abs/2609.35481",
+    "category": "moe_parallelism",
+    "license": "arXiv non-exclusive",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Multi-View Latent MoE",
+    "division": "04_moe_routing_scaling_2026",
+    "date": "2026-10",
+    "arxiv_id_or_id": "arXiv:2610.40577",
+    "url": "https://arxiv.org/abs/2610.40577",
+    "category": "moe_architecture",
+    "license": "arXiv non-exclusive",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "DeepEP & DeepGEMM",
+    "division": "04_moe_routing_scaling_2026",
+    "date": "2025-2026",
+    "arxiv_id_or_id": "deepseek-ai/DeepEP",
+    "url": "https://github.com/deepseek-ai/DeepEP",
+    "category": "moe_kernels",
+    "license": "MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Polar Express",
+    "division": "05_optimizers_precision_scaling_2026",
+    "date": "2025-05",
+    "arxiv_id_or_id": "arXiv:2505.16932",
+    "url": "https://arxiv.org/abs/2505.16932",
+    "category": "optimizer",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "WSM (Warmup-Stable-and-Merge)",
+    "division": "05_optimizers_precision_scaling_2026",
+    "date": "2025-07",
+    "arxiv_id_or_id": "arXiv:2507.17634",
+    "url": "https://arxiv.org/abs/2507.17634",
+    "category": "lr_schedule",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "NorMuon",
+    "division": "05_optimizers_precision_scaling_2026",
+    "date": "2025-10",
+    "arxiv_id_or_id": "arXiv:2510.05491",
+    "url": "https://arxiv.org/abs/2510.05491",
+    "category": "optimizer",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Cautious Weight Decay",
+    "division": "05_optimizers_precision_scaling_2026",
+    "date": "2025-10",
+    "arxiv_id_or_id": "arXiv:2510.12402",
+    "url": "https://arxiv.org/abs/2510.12402",
+    "category": "optimizer",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Dion2",
+    "division": "05_optimizers_precision_scaling_2026",
+    "date": "2025-12",
+    "arxiv_id_or_id": "arXiv:2512.16928",
+    "url": "https://arxiv.org/abs/2512.16928",
+    "category": "optimizer",
+    "license": "MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Quartet II (NVFP4 + MS-EDEN)",
+    "division": "05_optimizers_precision_scaling_2026",
+    "date": "2026-01",
+    "arxiv_id_or_id": "arXiv:2601.22813",
+    "url": "https://arxiv.org/abs/2601.22813",
+    "category": "low_precision_training",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "MuonQ (4-bit Muon State Quantization)",
+    "division": "05_optimizers_precision_scaling_2026",
+    "date": "2026-05",
+    "arxiv_id_or_id": "arXiv:2605.11396",
+    "url": "https://arxiv.org/abs/2605.11396",
+    "category": "optimizer",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Hyperball Optimization (MuonH)",
+    "division": "05_optimizers_precision_scaling_2026",
+    "date": "2026-06",
+    "arxiv_id_or_id": "arXiv:2606.16899",
+    "url": "https://arxiv.org/abs/2606.16899",
+    "category": "optimizer",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "WSqD Schedule",
+    "division": "05_optimizers_precision_scaling_2026",
+    "date": "2026-07",
+    "arxiv_id_or_id": "arXiv:2607.10959",
+    "url": "https://arxiv.org/abs/2607.10959",
+    "category": "lr_schedule",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Dion3",
+    "division": "05_optimizers_precision_scaling_2026",
+    "date": "2026-08",
+    "arxiv_id_or_id": "arXiv:2608.11612",
+    "url": "https://arxiv.org/abs/2608.11612",
+    "category": "optimizer",
+    "license": "MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Skewon / Stiefel Muon",
+    "division": "05_optimizers_precision_scaling_2026",
+    "date": "2026-08",
+    "arxiv_id_or_id": "arXiv:2608.06218",
+    "url": "https://arxiv.org/abs/2608.06218",
+    "category": "optimizer",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "End-to-End Scaling Ladders via IRT",
+    "division": "05_optimizers_precision_scaling_2026",
+    "date": "2026-12",
+    "arxiv_id_or_id": "arXiv:2612.36051",
+    "url": "https://arxiv.org/abs/2612.36051",
+    "category": "scaling_laws",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "MuLoCo",
+    "division": "06_kernels_blackwell_wan_distributed_2026",
+    "date": "2025-05",
+    "arxiv_id_or_id": "arXiv:2505.23725",
+    "url": "https://arxiv.org/abs/2505.23725",
+    "category": "wan_distributed_training",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "SparseLoCo",
+    "division": "06_kernels_blackwell_wan_distributed_2026",
+    "date": "2025-08",
+    "arxiv_id_or_id": "arXiv:2508.15706",
+    "url": "https://arxiv.org/abs/2508.15706",
+    "category": "wan_distributed_training",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "FlashAttention-4",
+    "division": "06_kernels_blackwell_wan_distributed_2026",
+    "date": "2026-03-05",
+    "arxiv_id_or_id": "arXiv:2603.05451",
+    "url": "https://arxiv.org/abs/2603.05451",
+    "category": "gpu_kernels",
+    "license": "BSD-3-Clause",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Decoupled DiLoCo",
+    "division": "06_kernels_blackwell_wan_distributed_2026",
+    "date": "2026-04",
+    "arxiv_id_or_id": "arXiv:2604.21428",
+    "url": "https://arxiv.org/abs/2604.21428",
+    "category": "wan_distributed_training",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Hirschberg 0/1 Knapsack SAC",
+    "division": "06_kernels_blackwell_wan_distributed_2026",
+    "date": "2026-08",
+    "arxiv_id_or_id": "arXiv:2608.08740",
+    "url": "https://arxiv.org/abs/2608.08740",
+    "category": "activation_checkpointing",
+    "license": "arXiv / PyTorch 2.10",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Hardware-Aware FP4 FlashAttention-4",
+    "division": "06_kernels_blackwell_wan_distributed_2026",
+    "date": "2026-09",
+    "arxiv_id_or_id": "arXiv:2609.04105",
+    "url": "https://arxiv.org/abs/2609.04105",
+    "category": "gpu_kernels",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "QuACK (CuTe-DSL Kernels)",
+    "division": "06_kernels_blackwell_wan_distributed_2026",
+    "date": "2025-2026",
+    "arxiv_id_or_id": "Dao-AILab/quack",
+    "url": "https://github.com/Dao-AILab/quack",
+    "category": "gpu_kernels",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "TileLang",
+    "division": "06_kernels_blackwell_wan_distributed_2026",
+    "date": "2025-04",
+    "arxiv_id_or_id": "tile-ai/tilelang / arXiv:2504.17577",
+    "url": "https://github.com/tile-ai/tilelang",
+    "category": "kernel_dsl",
+    "license": "MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Dolma 3 Mix (6T)",
+    "division": "07_datasets_curricula_2026",
+    "date": "2025-10-23",
+    "arxiv_id_or_id": "allenai/dolma3_mix-6T-1025",
+    "url": "https://huggingface.co/datasets/allenai/dolma3_mix-6T-1025",
+    "category": "pretraining_dataset",
+    "license": "odc-by",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Nemotron-CC-v2.1",
+    "division": "07_datasets_curricula_2026",
+    "date": "2025-12-12",
+    "arxiv_id_or_id": "nvidia/Nemotron-CC-v2.1",
+    "url": "https://huggingface.co/datasets/nvidia/Nemotron-CC-v2.1",
+    "category": "pretraining_dataset",
+    "license": "NVIDIA Data Agreement (gated)",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Nemotron-Math-v2",
+    "division": "07_datasets_curricula_2026",
+    "date": "2025-12-15",
+    "arxiv_id_or_id": "nvidia/Nemotron-Math-v2 / arXiv:2512.15489",
+    "url": "https://huggingface.co/datasets/nvidia/Nemotron-Math-v2",
+    "category": "math_dataset",
+    "license": "cc-by-4.0 / cc-by-sa-4.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "SWE-rebench V2",
+    "division": "07_datasets_curricula_2026",
+    "date": "2026-02-04",
+    "arxiv_id_or_id": "nebius/SWE-rebench-V2 / arXiv:2602.23866",
+    "url": "https://arxiv.org/abs/2602.23866",
+    "category": "swe_dataset",
+    "license": "cc-by-4.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "SWE-rebench V2 Filtered Verified",
+    "division": "07_datasets_curricula_2026",
+    "date": "2026-04-28",
+    "arxiv_id_or_id": "PrimeIntellect/SWE-rebench-V2-Filtered-Verified",
+    "url": "https://huggingface.co/datasets/PrimeIntellect/SWE-rebench-V2-Filtered-Verified",
+    "category": "swe_dataset",
+    "license": "cc-by-4.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Atlantic-CC (GC-Cascade)",
+    "division": "07_datasets_curricula_2026",
+    "date": "2026-11-03",
+    "arxiv_id_or_id": "marin-community/Atlantic-CC-Sample / arXiv:2612.02061",
+    "url": "https://arxiv.org/abs/2612.02061",
+    "category": "pretraining_dataset",
+    "license": "other",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Goedel-Prover-V3",
+    "division": "07_datasets_curricula_2026",
+    "date": "2026-12-03",
+    "arxiv_id_or_id": "PrincetonPLI/Goedel-Prover-V3 / arXiv:2610.17331",
+    "url": "https://github.com/princeton-pli/Goedel-Prover-V3",
+    "category": "formal_math_prover",
+    "license": "Apache-2.0 / CC BY-SA 4.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Engram: Conditional Memory via Scalable Lookup",
+    "division": "08_posttraining_rlvr_memory_serving_2026",
+    "date": "2026-01-12",
+    "arxiv_id_or_id": "arXiv:2601.07372",
+    "url": "https://arxiv.org/abs/2601.07372",
+    "category": "conditional_memory",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "OPSD (On-Policy Self-Distillation)",
+    "division": "08_posttraining_rlvr_memory_serving_2026",
+    "date": "2026-01-26",
+    "arxiv_id_or_id": "arXiv:2601.18734",
+    "url": "https://arxiv.org/abs/2601.18734",
+    "category": "post_training_opd",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "DFlash (Block-Diffusion Speculative Drafter)",
+    "division": "08_posttraining_rlvr_memory_serving_2026",
+    "date": "2026-02-05",
+    "arxiv_id_or_id": "arXiv:2602.06036",
+    "url": "https://arxiv.org/abs/2602.06036",
+    "category": "speculative_decoding",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "CEPO (Contrastive Evidence Policy Optimization)",
+    "division": "08_posttraining_rlvr_memory_serving_2026",
+    "date": "2026-05-19",
+    "arxiv_id_or_id": "arXiv:2605.19436",
+    "url": "https://arxiv.org/abs/2605.19436",
+    "category": "post_training_rlvr",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Purified OPSD",
+    "division": "08_posttraining_rlvr_memory_serving_2026",
+    "date": "2026-07-02",
+    "arxiv_id_or_id": "arXiv:2607.02234",
+    "url": "https://arxiv.org/abs/2607.02234",
+    "category": "post_training_opd",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "OPDVR (On-Policy Distillation with Verifiable Rewards)",
+    "division": "08_posttraining_rlvr_memory_serving_2026",
+    "date": "2026-08-25",
+    "arxiv_id_or_id": "arXiv:2608.24696",
+    "url": "https://arxiv.org/abs/2608.24696",
+    "category": "post_training_rlvr",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "VAT (Verification-Aware Training)",
+    "division": "08_posttraining_rlvr_memory_serving_2026",
+    "date": "2026-08-31",
+    "arxiv_id_or_id": "arXiv:2608.30135",
+    "url": "https://arxiv.org/abs/2608.30135",
+    "category": "speculative_decoding",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Sequential Beats Joint (OPD-then-RL)",
+    "division": "08_posttraining_rlvr_memory_serving_2026",
+    "date": "2026-09-03",
+    "arxiv_id_or_id": "arXiv:2609.04108",
+    "url": "https://arxiv.org/abs/2609.04108",
+    "category": "post_training_rlvr",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "BranchOPD",
+    "division": "08_posttraining_rlvr_memory_serving_2026",
+    "date": "2026-10-09",
+    "arxiv_id_or_id": "arXiv:2610.13481",
+    "url": "https://arxiv.org/abs/2610.13481",
+    "category": "post_training_opd",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "SpecOPD",
+    "division": "08_posttraining_rlvr_memory_serving_2026",
+    "date": "2026-11",
+    "arxiv_id_or_id": "arXiv:2611.02846",
+    "url": "https://arxiv.org/abs/2611.02846",
+    "category": "speculative_decoding",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "D3D (Decoupled Diffusion Drafting)",
+    "division": "08_posttraining_rlvr_memory_serving_2026",
+    "date": "2026-11-04",
+    "arxiv_id_or_id": "arXiv:2611.06425",
+    "url": "https://arxiv.org/abs/2611.06425",
+    "category": "speculative_decoding",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "ChainFlow",
+    "division": "08_posttraining_rlvr_memory_serving_2026",
+    "date": "2026-11-05",
+    "arxiv_id_or_id": "arXiv:2611.08669",
+    "url": "https://arxiv.org/abs/2611.08669",
+    "category": "speculative_decoding",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "OpenAI GPT-5.3-Codex & GPT-6 (Astra/Sol/Luna/Terra)",
+    "division": "09_frontier_labs_releases_2026",
+    "date": "2026-09-22",
+    "arxiv_id_or_id": "openai-gpt-6-2026",
+    "url": "https://openai.com",
+    "category": "closed_frontier_model",
+    "license": "Proprietary",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Anthropic Claude 5 / Opus 5.6 & Sonnet 5.6",
+    "division": "09_frontier_labs_releases_2026",
+    "date": "2026-12-21",
+    "arxiv_id_or_id": "anthropic-claude-5.6-2026",
+    "url": "https://anthropic.com",
+    "category": "closed_frontier_model",
+    "license": "Proprietary",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Google DeepMind Gemini 3.8 Flash & Gemini 4",
+    "division": "09_frontier_labs_releases_2026",
+    "date": "2026-09-02",
+    "arxiv_id_or_id": "deepmind-gemini-4-2026",
+    "url": "https://deepmind.google",
+    "category": "closed_frontier_model",
+    "license": "Proprietary",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Cohere Command A+",
+    "division": "09_frontier_labs_releases_2026",
+    "date": "2026-06",
+    "arxiv_id_or_id": "cohere-command-a-plus",
+    "url": "https://cohere.com",
+    "category": "open_weight_model",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "LLaDA2.0",
+    "division": "10_diffusion_llms_flow_2026",
+    "date": "2025-12",
+    "arxiv_id_or_id": "arXiv:2512.15745",
+    "url": "https://arxiv.org/abs/2512.15745",
+    "category": "diffusion_llm",
+    "license": "Open-weights",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "LLaDA2.1",
+    "division": "10_diffusion_llms_flow_2026",
+    "date": "2026-02",
+    "arxiv_id_or_id": "arXiv:2602.08676",
+    "url": "https://arxiv.org/abs/2602.08676",
+    "category": "diffusion_llm",
+    "license": "Open-weights",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "DiffusionGemma",
+    "division": "10_diffusion_llms_flow_2026",
+    "date": "2026-08",
+    "arxiv_id_or_id": "arXiv:2608.00146",
+    "url": "https://arxiv.org/abs/2608.00146",
+    "category": "diffusion_llm",
+    "license": "Gemma Terms",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "dLLM-KVQ",
+    "division": "10_diffusion_llms_flow_2026",
+    "date": "2026-10",
+    "arxiv_id_or_id": "arXiv:2610.39853",
+    "url": "https://arxiv.org/abs/2610.39853",
+    "category": "diffusion_llm",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "INTELLECT-3 / prime-rl",
+    "division": "11_autonomous_agents_swe_2026",
+    "date": "2025-12-16",
+    "arxiv_id_or_id": "arXiv:2512.16144",
+    "url": "https://github.com/PrimeIntellect-ai/prime-rl",
+    "category": "agentic_rl",
+    "license": "MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "SWE-Compressor (Context as a Tool)",
+    "division": "11_autonomous_agents_swe_2026",
+    "date": "2025-12-26",
+    "arxiv_id_or_id": "arXiv:2512.22087",
+    "url": "https://arxiv.org/abs/2512.22087",
+    "category": "swe_agent",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "G2PO (Group-Graph Policy Optimization)",
+    "division": "11_autonomous_agents_swe_2026",
+    "date": "2026-06-22",
+    "arxiv_id_or_id": "arXiv:2606.22995",
+    "url": "https://arxiv.org/abs/2606.22995",
+    "category": "agentic_rl",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Coding or Cheating? (SWE Reward Hacking)",
+    "division": "11_autonomous_agents_swe_2026",
+    "date": "2026-11-07",
+    "arxiv_id_or_id": "arXiv:2611.10404",
+    "url": "https://arxiv.org/abs/2611.10404",
+    "category": "swe_safety",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Seed-Prover 1.5",
+    "division": "12_math_formal_ai_science_2026",
+    "date": "2025-12",
+    "arxiv_id_or_id": "arXiv:2512.17260",
+    "url": "https://arxiv.org/abs/2512.17260",
+    "category": "formal_math_prover",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "ARC-AGI-3",
+    "division": "12_math_formal_ai_science_2026",
+    "date": "2026-03-25",
+    "arxiv_id_or_id": "arcprize/ARC-AGI",
+    "url": "https://github.com/arcprize/ARC-AGI",
+    "category": "benchmark",
+    "license": "MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "AlphaEvolve",
+    "division": "12_math_formal_ai_science_2026",
+    "date": "2026-07-09",
+    "arxiv_id_or_id": "arXiv:2506.13131",
+    "url": "https://arxiv.org/abs/2506.13131",
+    "category": "evolutionary_coding",
+    "license": "Proprietary (Google Cloud)",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "OpenProver",
+    "division": "12_math_formal_ai_science_2026",
+    "date": "2026-07",
+    "arxiv_id_or_id": "arXiv:2607.09217",
+    "url": "https://arxiv.org/abs/2607.09217",
+    "category": "formal_math_prover",
+    "license": "Open-Source",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "NanoProof",
+    "division": "12_math_formal_ai_science_2026",
+    "date": "2026-10",
+    "arxiv_id_or_id": "arXiv:2610.11605",
+    "url": "https://arxiv.org/abs/2610.11605",
+    "category": "formal_math_prover",
+    "license": "Open-Source",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "V-JEPA 2.1",
+    "division": "13_multimodal_world_models_vla_2026",
+    "date": "2026-03-15",
+    "arxiv_id_or_id": "arXiv:2603.14482",
+    "url": "https://arxiv.org/abs/2603.14482",
+    "category": "world_model",
+    "license": "MIT (code)",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Cosmos 3 (NVIDIA)",
+    "division": "13_multimodal_world_models_vla_2026",
+    "date": "2026-06-01",
+    "arxiv_id_or_id": "arXiv:2606.02800",
+    "url": "https://arxiv.org/abs/2606.02800",
+    "category": "world_model",
+    "license": "OpenMDW-1.1",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "UniAR",
+    "division": "13_multimodal_world_models_vla_2026",
+    "date": "2026-06",
+    "arxiv_id_or_id": "arXiv:2606.18249",
+    "url": "https://arxiv.org/abs/2606.18249",
+    "category": "multimodal_model",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "World Models' Last Exam in Physics",
+    "division": "13_multimodal_world_models_vla_2026",
+    "date": "2026-10",
+    "arxiv_id_or_id": "arXiv:2610.08791",
+    "url": "https://arxiv.org/abs/2610.08791",
+    "category": "world_model_eval",
+    "license": "Open Research",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Features as Rewards (RLFR)",
+    "division": "14_interp_alignment_evals_2026",
+    "date": "2026-02",
+    "arxiv_id_or_id": "arXiv:2602.10067",
+    "url": "https://arxiv.org/abs/2602.10067",
+    "category": "mechanistic_alignment",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "CLT-Forge",
+    "division": "14_interp_alignment_evals_2026",
+    "date": "2026-03",
+    "arxiv_id_or_id": "arXiv:2603.21014",
+    "url": "https://arxiv.org/abs/2603.21014",
+    "category": "interpretability",
+    "license": "MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "GRIFT (Gradient Fingerprints for Reward Hacking)",
+    "division": "14_interp_alignment_evals_2026",
+    "date": "2026-04",
+    "arxiv_id_or_id": "arXiv:2604.16242",
+    "url": "https://arxiv.org/abs/2604.16242",
+    "category": "rl_safety",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Conditional Misalignment",
+    "division": "14_interp_alignment_evals_2026",
+    "date": "2026-04",
+    "arxiv_id_or_id": "arXiv:2604.25891",
+    "url": "https://arxiv.org/abs/2604.25891",
+    "category": "alignment",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Mechanistic Shaping (Reliance & Expression Shaping)",
+    "division": "14_interp_alignment_evals_2026",
+    "date": "2026-11",
+    "arxiv_id_or_id": "arXiv:2611.07071",
+    "url": "https://arxiv.org/abs/2611.07071",
+    "category": "mechanistic_alignment",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Automating Auditing Games of Sandbagging",
+    "division": "14_interp_alignment_evals_2026",
+    "date": "2026-12",
+    "arxiv_id_or_id": "arXiv:2612.19345",
+    "url": "https://arxiv.org/abs/2612.19345",
+    "category": "alignment_eval",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Predicting and Detecting RLVR Reward Hacking from the Verifier-Truth Gap (AWE)",
+    "division": "14_interp_alignment_evals_2026",
+    "date": "2026-12-12",
+    "arxiv_id_or_id": "arXiv:2612.20932",
+    "url": "https://arxiv.org/abs/2612.20932",
+    "category": "rl_safety",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "iMuon: Intrinsic Spectral Optimization on Riemannian Matrix Manifolds",
+    "division": "15_math_theory_neuro_ai_2026",
+    "date": "2026-05-10",
+    "arxiv_id_or_id": "arXiv:2605.09238",
+    "url": "https://arxiv.org/abs/2605.09238",
+    "category": "optimization_theory",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "xHC: Expanded Hyper-Connections",
+    "division": "15_math_theory_neuro_ai_2026",
+    "date": "2026-07",
+    "arxiv_id_or_id": "arXiv:2607.14530",
+    "url": "https://arxiv.org/abs/2607.14530",
+    "category": "residual_topology",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "The Birkhoff Geometry of Manifold-Constrained Hyper-Connections",
+    "division": "15_math_theory_neuro_ai_2026",
+    "date": "2026-10",
+    "arxiv_id_or_id": "arXiv:2610.06653",
+    "url": "https://arxiv.org/abs/2610.06653",
+    "category": "optimization_theory",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Fenchel Predictive Coding (Fenchel-PC)",
+    "division": "15_math_theory_neuro_ai_2026",
+    "date": "2026-12-19",
+    "arxiv_id_or_id": "arXiv:2612.32214",
+    "url": "https://arxiv.org/abs/2612.32214",
+    "category": "neuro_ai",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Hyperparameter Transfer for Muon under CompleteP",
+    "division": "15_math_theory_neuro_ai_2026",
+    "date": "2026-12-20",
+    "arxiv_id_or_id": "arXiv:2612.32809",
+    "url": "https://arxiv.org/abs/2612.32809",
+    "category": "scaling_theory",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Gated Delta Hyper-Connections (GDHC)",
+    "division": "15_math_theory_neuro_ai_2026",
+    "date": "2026-12",
+    "arxiv_id_or_id": "arXiv:2612.29156",
+    "url": "https://arxiv.org/abs/2612.29156",
+    "category": "residual_topology",
+    "license": "arXiv",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "vLLM (V1 Engine)",
+    "division": "16_infra_inference_hardware_2026",
+    "date": "2026-12",
+    "arxiv_id_or_id": "vllm-project/vllm v0.35.0",
+    "url": "https://github.com/vllm-project/vllm",
+    "category": "inference_engine",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "SGLang (RadixAttention & PD Disaggregation)",
+    "division": "16_infra_inference_hardware_2026",
+    "date": "2026-12",
+    "arxiv_id_or_id": "sgl-project/sglang v1.0.0",
+    "url": "https://github.com/sgl-project/sglang",
+    "category": "inference_engine",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "TensorRT-LLM (PyTorch-native GA)",
+    "division": "16_infra_inference_hardware_2026",
+    "date": "2026-12",
+    "arxiv_id_or_id": "NVIDIA/TensorRT-LLM v1.4.0rc",
+    "url": "https://github.com/NVIDIA/TensorRT-LLM",
+    "category": "inference_engine",
+    "license": "Apache-2.0",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "llama.cpp v1.0.0",
+    "division": "16_infra_inference_hardware_2026",
+    "date": "2026-11",
+    "arxiv_id_or_id": "ggml-org/llama.cpp v1.0.0",
+    "url": "https://github.com/ggml-org/llama.cpp",
+    "category": "edge_inference",
+    "license": "MIT",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "PyTorch 2.13.0",
+    "division": "16_infra_inference_hardware_2026",
+    "date": "2026-07-08",
+    "arxiv_id_or_id": "pytorch/pytorch v2.13.0",
+    "url": "https://github.com/pytorch/pytorch",
+    "category": "training_framework",
+    "license": "BSD-3-Clause",
+    "status": "VERIFIED"
+  },
+  {
+    "title": "Google TPU7x (Ironwood) & TPU v6e (Trillium)",
+    "division": "16_infra_inference_hardware_2026",
+    "date": "2026",
+    "arxiv_id_or_id": "google-cloud-tpu7x",
+    "url": "https://cloud.google.com/tpu/docs",
+    "category": "hardware_accelerator",
+    "license": "Proprietary Hardware",
+    "status": "VERIFIED"
+  }
+]

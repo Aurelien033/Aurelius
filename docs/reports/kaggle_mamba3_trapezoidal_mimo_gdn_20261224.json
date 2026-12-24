@@ -1,0 +1,31 @@
+{
+  "job_id": "kaggle_mamba3_trapezoidal_mimo_gdn_20261224",
+  "status": "ok",
+  "arms": {
+    "chunk_gdn": {
+      "val_L256": 4.28708,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.73226,
+      "tok_per_s": 29510.9
+    },
+    "gdn_trapezoidal": {
+      "val_L256": 4.50111,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.84416,
+      "tok_per_s": 30053.5
+    },
+    "gdn_mimo_r4": {
+      "val_L256": 4.29162,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.72909,
+      "tok_per_s": 31558.8
+    },
+    "gdn_mamba3_kda_plus": {
+      "val_L256": 4.23989,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.63175,
+      "tok_per_s": 29285.3
+    }
+  },
+  "peak_mem_gb": 1.572
+}

@@ -1,0 +1,31 @@
+{
+  "job_id": "kaggle_mochi_emb_rmsnorm_hyperball_head_20261224",
+  "status": "ok",
+  "arms": {
+    "base_gqa": {
+      "val_L256": 4.18127,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.84176,
+      "tok_per_s": 81188.3
+    },
+    "emb_rmsnorm": {
+      "val_L256": 4.17848,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.83994,
+      "tok_per_s": 97803.9
+    },
+    "hyperball_lm_head": {
+      "val_L256": 4.00127,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.7181,
+      "tok_per_s": 83253.5
+    },
+    "mochi_full_norm_qk166": {
+      "val_L256": 3.99157,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.71536,
+      "tok_per_s": 83041.0
+    }
+  },
+  "peak_mem_gb": 1.543
+}

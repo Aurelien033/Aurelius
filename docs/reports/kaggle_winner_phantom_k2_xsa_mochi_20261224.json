@@ -1,0 +1,43 @@
+{
+  "job_id": "kaggle_winner_phantom_k2_xsa_mochi_20261224",
+  "status": "ok",
+  "arms": {
+    "full_k2": {
+      "val_L256": 5.21071,
+      "dataset": "train_0013.bin",
+      "val_L512_p1": 5.09788,
+      "val_L512": 4.99841,
+      "val_L512_p4": 5.05818,
+      "val_L512_p6": 5.18311,
+      "tok_per_s": 57686.5
+    },
+    "phantom_k2": {
+      "val_L256": 5.39088,
+      "dataset": "train_0013.bin",
+      "val_L512_p1": 5.36254,
+      "val_L512": 5.16732,
+      "val_L512_p4": 5.30474,
+      "val_L512_p6": 5.54001,
+      "tok_per_s": 78978.9
+    },
+    "phantom_k2_xsa_qk166": {
+      "val_L256": 5.426,
+      "dataset": "train_0013.bin",
+      "val_L512_p1": 5.4088,
+      "val_L512": 5.23045,
+      "val_L512_p4": 5.34671,
+      "val_L512_p6": 5.53627,
+      "tok_per_s": 69798.0
+    },
+    "phantom_k2_xsa_qk166_v0": {
+      "val_L256": 5.4074,
+      "dataset": "train_0013.bin",
+      "val_L512_p1": 5.38104,
+      "val_L512": 5.22155,
+      "val_L512_p4": 5.3048,
+      "val_L512_p6": 5.43895,
+      "tok_per_s": 65102.3
+    }
+  },
+  "peak_mem_gb": 1.442
+}

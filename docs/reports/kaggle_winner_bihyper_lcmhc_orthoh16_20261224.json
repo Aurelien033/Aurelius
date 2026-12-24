@@ -1,0 +1,31 @@
+{
+  "job_id": "kaggle_winner_bihyper_lcmhc_orthoh16_20261224",
+  "status": "ok",
+  "arms": {
+    "base_gdn_moe": {
+      "val_L256": 4.503,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.91399,
+      "tok_per_s": 11544.3
+    },
+    "bihyper_lcmhc": {
+      "val_L256": 4.46536,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.90673,
+      "tok_per_s": 19918.1
+    },
+    "orthoh16_gdn": {
+      "val_L256": 4.27718,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.69302,
+      "tok_per_s": 11972.1
+    },
+    "bihyper_lcmhc_orthoh16_sconv3": {
+      "val_L256": 4.32522,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.70607,
+      "tok_per_s": 17479.0
+    }
+  },
+  "peak_mem_gb": 2.649
+}

@@ -1,0 +1,26 @@
+{
+  "job_id": "kaggle_winner_diloco_h400_hyperball_swa_20261224",
+  "status": "ok",
+  "elapsed_s": 28.9,
+  "arms": {
+    "single_branch": {
+      "val_L256": 4.94028,
+      "dataset": "train_0013.bin"
+    },
+    "linear_swa": {
+      "val_L256": 4.86577,
+      "dataset": "train_0013.bin"
+    },
+    "mochi_hyperball_swa": {
+      "val_L256": 4.86566,
+      "dataset": "train_0013.bin"
+    },
+    "diloco_h400_snr_sparseloco20": {
+      "val_L256": 5.83206,
+      "cos": 0.9197,
+      "eta_snr": 0.9581,
+      "dataset": "train_0013.bin"
+    }
+  },
+  "peak_mem_gb": 1.274
+}

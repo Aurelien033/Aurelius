@@ -1,0 +1,39 @@
+{
+  "job_id": "kaggle_mochi_hybrid_nope_partialrope_20261224",
+  "status": "ok",
+  "arms": {
+    "rope_base": {
+      "val_L256": 5.15657,
+      "dataset": "train_0013.bin",
+      "val_L512": 4.91355,
+      "val_L1024": 4.91367,
+      "val_L2048": 4.90746,
+      "tok_per_s": 63162.4
+    },
+    "mochi_partial_rope_swa": {
+      "val_L256": 5.15886,
+      "dataset": "train_0013.bin",
+      "val_L512": 4.95188,
+      "val_L1024": 4.9314,
+      "val_L2048": 4.892,
+      "tok_per_s": 68097.7
+    },
+    "mochi_3to1_nope_logscale": {
+      "val_L256": 5.13664,
+      "dataset": "train_0013.bin",
+      "val_L512": 4.93136,
+      "val_L1024": 4.91869,
+      "val_L2048": 4.88153,
+      "tok_per_s": 67699.4
+    },
+    "mochi_full_attn_xsa_qk166": {
+      "val_L256": 5.08081,
+      "dataset": "train_0013.bin",
+      "val_L512": 4.8947,
+      "val_L1024": 4.88906,
+      "val_L2048": 4.87208,
+      "tok_per_s": 61090.9
+    }
+  },
+  "peak_mem_gb": 1.058
+}

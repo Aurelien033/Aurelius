@@ -1,0 +1,27 @@
+{
+  "job_id": "kaggle_opd_branch_drgrpo_gspo_chain_20261224",
+  "status": "ok",
+  "arms": {
+    "sft_base": {
+      "val_L256": 4.96434,
+      "elapsed_s": 5.8,
+      "dataset": "train_0025.bin"
+    },
+    "joint_opd_rl": {
+      "val_L256": 6.99225,
+      "elapsed_s": 4.4,
+      "dataset": "train_0025.bin"
+    },
+    "seq_opd_then_drgrpo": {
+      "val_L256": 4.94587,
+      "elapsed_s": 4.4,
+      "dataset": "train_0025.bin"
+    },
+    "seq_opdvr_then_gspo": {
+      "val_L256": 4.9664,
+      "elapsed_s": 4.5,
+      "dataset": "train_0025.bin"
+    }
+  },
+  "peak_mem_gb": 1.03
+}
