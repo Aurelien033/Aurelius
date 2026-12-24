@@ -79,6 +79,134 @@ NEW_APROJ_INIT = """                elif "spinor_" in canon or "a_proj" in canon
                     spinor_params.append(target_p)
                     spinor_names.append(canon)"""
 
+OLD_MOE_DEAD_ZERO = """        else:
+            flat_r, topk_idx_r, topk_w_r, keep_mask_r = flat, topk_idx, topk_w, keep_mask
+        out_r = torch.zeros_like(flat_r)"""
+
+NEW_MOE_DEAD_ZERO = """        else:
+            flat_r, topk_idx_r, topk_w_r, keep_mask_r = flat, topk_idx, topk_w, keep_mask"""
+
+OLD_MOE_OUT_TOP = """        else:
+            topk_idx = parent_idx
+        out = torch.zeros_like(flat)
+        act_idx = None"""
+
+NEW_MOE_OUT_TOP = """        else:
+            topk_idx = parent_idx
+        act_idx = None"""
+
+OLD_GROUPED_COUNTS_1 = """                x_sorted = flat_r[order].bfloat16()
+                counts = ids.new_zeros(self.n_experts)
+                counts.scatter_add_(0, ids, torch.ones_like(ids))
+                offs = counts.cumsum(0).to(torch.int32)"""
+
+NEW_GROUPED_COUNTS_1 = """                x_sorted = flat_r[order].bfloat16()
+                counts = torch.bincount(ids, minlength=self.n_experts)
+                offs = counts.cumsum(0).to(torch.int32)"""
+
+OLD_GROUPED_COUNTS_2 = """                x_sorted = flat_rep[order].bfloat16()
+                counts = ids.new_zeros(self.n_experts)
+                counts.scatter_add_(0, ids, torch.ones_like(ids))
+                offs = counts.cumsum(0).to(torch.int32)"""
+
+NEW_GROUPED_COUNTS_2 = """                x_sorted = flat_rep[order].bfloat16()
+                counts = torch.bincount(ids, minlength=self.n_experts)
+                offs = counts.cumsum(0).to(torch.int32)"""
+
+OLD_MOE_ELSE_ALLOC = """        else:
+            for ei in range(self.n_experts):"""
+
+NEW_MOE_ELSE_ALLOC = """        else:
+            out_r = torch.zeros_like(flat_r)
+            for ei in range(self.n_experts):"""
+
+OLD_MOE_ACT_ALLOC = """        if act_idx is not None:
+            out.index_copy_(0, act_idx, out_r)
+        else:
+            out = out_r"""
+
+NEW_MOE_ACT_ALLOC = """        if act_idx is not None:
+            out = torch.zeros_like(flat)
+            out.index_copy_(0, act_idx, out_r)
+        else:
+            out = out_r"""
+
+OLD_ROUTER_TOLIST = """                if hasattr(self, "split_parent"):
+                    sp_row = self.split_parent[p_idx]
+                    for p_id in sp_row.tolist():
+                        if 0 <= int(p_id) < self.n_parent:
+                            cap[int(p_id)] += 1.0"""
+
+NEW_ROUTER_TOLIST = """                if hasattr(self, "split_parent"):
+                    sp_row = self.split_parent[p_idx].to(load.device)
+                    valid_sp = sp_row[(sp_row >= 0) & (sp_row < self.n_parent)]
+                    if valid_sp.numel() > 0:
+                        cap.scatter_add_(0, valid_sp, torch.ones_like(valid_sp, dtype=torch.float32))"""
+
+OLD_CAUTIOUS_CLONE = """                        cautious_snaps.append((p, p.detach().clone(), p.grad.detach().clone(), lr_g, wd_g))"""
+NEW_CAUTIOUS_CLONE = """                        cautious_snaps.append((p, p.detach().clone(), p.grad, lr_g, wd_g))"""
+
+OLD_MUON_SR_HELPER = """    rounded = ((x.view(torch.int32) + u16) & ~0xFFFF).view(torch.float32)
+    return rounded.bfloat16()
+
+
+class HybridMuonAdamW:"""
+
+NEW_MUON_SR_HELPER = """    rounded = ((x.view(torch.int32) + u16) & ~0xFFFF).view(torch.float32)
+    return rounded.bfloat16()
+
+
+def _muon_sr_apply(p: torch.Tensor, upd: torch.Tensor, wd_keep: float, step_alpha: float) -> torch.Tensor:
+    pf = p.float()
+    if wd_keep != 1.0:
+        pf = pf * wd_keep
+    pf = pf + upd.float() * step_alpha
+    return _to_bf16_sr(pf)
+
+
+class HybridMuonAdamW:"""
+
+OLD_MUON_SR_INIT = """        else:
+            self._orth_fn = base_orth
+        self.muon_rms_scale, self.polar_express, self.cautious, self.muon_sr = bool(muon_rms_scale), bool(polar_express), bool(cautious), bool(muon_sr)"""
+
+NEW_MUON_SR_INIT = """        else:
+            self._orth_fn = base_orth
+        if compile_orth and torch.cuda.is_available():
+            try:
+                self._muon_sr_fn = torch.compile(_muon_sr_apply, dynamic=True)
+            except Exception:
+                self._muon_sr_fn = _muon_sr_apply
+        else:
+            self._muon_sr_fn = _muon_sr_apply
+        self.muon_rms_scale, self.polar_express, self.cautious, self.muon_sr = bool(muon_rms_scale), bool(polar_express), bool(cautious), bool(muon_sr)"""
+
+OLD_MUON_SR_FASTPATH = """                if self.muon_sr and p.dtype == torch.bfloat16:
+                    pf = p.float()"""
+
+NEW_MUON_SR_FASTPATH = """                if self.muon_sr and p.dtype == torch.bfloat16:
+                    _has_eq = self.expert_equinorm_wd > 0.0 and p.ndim == 3 and p.shape[0] > 1
+                    _has_ssbr = (self.ssbr_eta > 0.0 or self.manifold_muon_core_cap > 0.0) and self._is_core_2d[i] and (self._step_count % self.ssbr_every == 0)
+                    if not _has_eq and not _has_ssbr:
+                        p.copy_(self._muon_sr_fn(p, upd, 1.0 - self.muon_lr * lr_scale * self.muon_wd, -self.muon_lr * lr_scale * scale))
+                        continue
+                    pf = p.float()"""
+
+OLD_CUDA_TF32 = """    if device == "cuda":
+        torch.set_float32_matmul_precision("high")"""
+
+NEW_CUDA_TF32 = """    if device == "cuda":
+        torch.set_float32_matmul_precision("high")
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+        try:
+            torch._inductor.config.epilogue_fusion = True
+        except Exception:
+            pass"""
+
+OLD_PIN_MEM = """            chunk = torch.from_numpy(np_chunk).to(device, non_blocking=True).long()"""
+NEW_PIN_MEM = """            chunk = (torch.from_numpy(np_chunk).pin_memory().to(device, non_blocking=True) if device == "cuda" else torch.from_numpy(np_chunk).to(device)).long()"""
+
 OLD_OPT_STEP = """                else:
                     buf.mul_(self.momentum).add_(g)
                     upd = orth_fn(g + self.momentum * buf, steps=steps)
@@ -150,6 +278,19 @@ def apply_patch(target: Path) -> dict:
         ("bincount_router", OLD_BINCOUNT, NEW_BINCOUNT),
         ("aproj_zero_wd", OLD_APROJ_INIT, NEW_APROJ_INIT),
         ("pre_orth_cautious_normuon", OLD_OPT_STEP, NEW_OPT_STEP),
+        ("moe_dead_zero_out_r", OLD_MOE_DEAD_ZERO, NEW_MOE_DEAD_ZERO),
+        ("moe_dead_zero_out", OLD_MOE_OUT_TOP, NEW_MOE_OUT_TOP),
+        ("moe_grouped_bincount_1", OLD_GROUPED_COUNTS_1, NEW_GROUPED_COUNTS_1),
+        ("moe_grouped_bincount_2", OLD_GROUPED_COUNTS_2, NEW_GROUPED_COUNTS_2),
+        ("moe_else_alloc", OLD_MOE_ELSE_ALLOC, NEW_MOE_ELSE_ALLOC),
+        ("moe_act_alloc", OLD_MOE_ACT_ALLOC, NEW_MOE_ACT_ALLOC),
+        ("router_gpu_scatter", OLD_ROUTER_TOLIST, NEW_ROUTER_TOLIST),
+        ("cautious_no_grad_clone", OLD_CAUTIOUS_CLONE, NEW_CAUTIOUS_CLONE),
+        ("muon_sr_apply_helper", OLD_MUON_SR_HELPER, NEW_MUON_SR_HELPER),
+        ("muon_sr_compile_init", OLD_MUON_SR_INIT, NEW_MUON_SR_INIT),
+        ("muon_sr_fastpath", OLD_MUON_SR_FASTPATH, NEW_MUON_SR_FASTPATH),
+        ("cuda_tf32_epilogue", OLD_CUDA_TF32, NEW_CUDA_TF32),
+        ("pinned_h2d_shard", OLD_PIN_MEM, NEW_PIN_MEM),
     ]
     out = src
     for label, old, new in replacements:

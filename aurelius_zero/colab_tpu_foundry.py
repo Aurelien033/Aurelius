@@ -468,74 +468,99 @@ def run_foundry(args: argparse.Namespace) -> dict:
         rb_state = [jnp.zeros((cfg.n_experts,), dtype=jnp.float32) for _ in range(cfg.n_layers)]
         rv_state = [jnp.zeros((cfg.n_experts,), dtype=jnp.float32) for _ in range(cfg.n_layers)]
 
-        def make_step_fn(n_passes: int):
+        def single_step_core(p, mm, am, av, rbs, rvs, x, y, step_i, n_passes: int):
             use_tbptd = (tbptd_mode != "none") and (n_passes >= 2)
             use_tbptd_nm = (tbptd_mode == "joint_nm_ramp") and (n_passes >= 2)
-            @jax.jit
+            nm_alpha = jnp.minimum(1.0, (step_i + 1.0) / 200.0) if use_tbptd_nm else 0.0
+            (loss, avg_loads), grads = jax.value_and_grad(loss_fn, argnums=0, has_aux=True)(
+                p, x, y, n_passes, loop_beta, pass_gated_cayley, 2,
+                gdhc_mode, use_lora, lora_scale, use_head_gate, use_conv7, swa_window,
+                (rbs if rb_mode != "none" else None), kd_mode, use_tbptd, nm_alpha,
+                use_xsa, qk_mult,
+            )
+            gnorm = jnp.sqrt(sum(jnp.sum(g.astype(jnp.float32) ** 2) for g in jax.tree_util.tree_leaves(grads)))
+            clip = jnp.minimum(1.0, 1.0 / (gnorm + 1e-6))
+            grads = jax.tree_util.tree_map(lambda g: g * clip.astype(g.dtype), grads)
+            lr_s = jnp.minimum(1.0, (step_i + 1.0) / 25.0)
+            def upd(path, pv, gv, mv, amv, avv, r0):
+                ps = "/".join(str(z) for z in path)
+                if is_muon_key(ps, pv):
+                    nm = 0.95 * mv + gv.astype(pv.dtype)
+                    u = orth_update(gv.astype(pv.dtype) + 0.95 * nm, steps=ns_steps, polar_express=polar_express, fp32_orth=fp32_orth, s8_orth=s8_orth)
+                    if cautious_muon:
+                        mask = (u.astype(jnp.float32) * gv.astype(jnp.float32) > 0).astype(pv.dtype)
+                        u = u * mask
+                    if hyperball_muon:
+                        u_f = u.astype(jnp.float32)
+                        u_dir = u_f / (jnp.linalg.norm(u_f) + 1e-7)
+                        npv_f = pv.astype(jnp.float32) - (muon_lr * lr_s * r0) * u_dir
+                        npv = (npv_f * (r0 / jnp.maximum(jnp.linalg.norm(npv_f), 1e-6))).astype(pv.dtype)
+                    else:
+                        damp = (ssbr_eta / (1.0 + gnorm)) if adaptive_ssbr else ssbr_eta
+                        npv = pv * (1.0 - muon_lr * lr_s * (0.005 + damp)) - (muon_lr * lr_s) * u.astype(pv.dtype)
+                    if qk_clip_cap > 0.0 and ("['q']" in ps or "['k']" in ps):
+                        rms = jnp.sqrt(jnp.mean(npv.astype(jnp.float32) ** 2) + 1e-8)
+                        sc = jnp.minimum(1.0, qk_clip_cap / rms).astype(pv.dtype)
+                        npv = npv * sc
+                    return npv, nm, amv, avv
+                nam = 0.9 * amv + 0.1 * gv.astype(jnp.float32)
+                nav = 0.99 * avv + 0.01 * (gv.astype(jnp.float32) ** 2)
+                npv = (pv.astype(jnp.float32) - (3e-4 * lr_s) * nam / (jnp.sqrt(nav) + 1e-8)).astype(pv.dtype)
+                return npv, mv, nam, nav
+            flat_p, td = jax.tree_util.tree_flatten_with_path(p)
+            res = [upd(pp, pv, gv, mv, amv, avv, r0) for (pp, pv), gv, mv, amv, avv, r0 in zip(flat_p, jax.tree_util.tree_leaves(grads), jax.tree_util.tree_leaves(mm), jax.tree_util.tree_leaves(am), jax.tree_util.tree_leaves(av), jax.tree_util.tree_leaves(init_norms))]
+            new_rbs, new_rvs = rbs, rvs
+            if rb_mode != "none":
+                target = 1.0 / float(cfg.n_experts)
+                new_rbs, new_rvs = [], []
+                for bi in range(cfg.n_layers):
+                    err = target - jax.lax.stop_gradient(avg_loads[bi])
+                    if rb_mode == "sign":
+                        new_rbs.append(jnp.clip(rbs[bi] + rb_lr * jnp.sign(err), -1.0, 1.0))
+                        new_rvs.append(rvs[bi])
+                    else:
+                        nv = 0.9 * rvs[bi] + 0.1 * jnp.tanh(err * float(cfg.n_experts) * 2.0)
+                        new_rbs.append(jnp.clip(rbs[bi] + rb_lr * nv, -1.0, 1.0))
+                        new_rvs.append(nv)
+            return (
+                jax.tree_util.tree_unflatten(td, [r[0] for r in res]),
+                jax.tree_util.tree_unflatten(td, [r[1] for r in res]),
+                jax.tree_util.tree_unflatten(td, [r[2] for r in res]),
+                jax.tree_util.tree_unflatten(td, [r[3] for r in res]),
+                new_rbs, new_rvs, loss, avg_loads,
+            )
+
+        def make_step_fn(n_passes: int):
+            @jax.jit(donate_argnums=(0, 1, 2, 3, 4, 5))
             def step_fn(p, mm, am, av, rbs, rvs, x, y, step_i):
-                nm_alpha = jnp.minimum(1.0, (step_i + 1.0) / 200.0) if use_tbptd_nm else 0.0
-                (loss, avg_loads), grads = jax.value_and_grad(loss_fn, argnums=0, has_aux=True)(
-                    p, x, y, n_passes, loop_beta, pass_gated_cayley, 2,
-                    gdhc_mode, use_lora, lora_scale, use_head_gate, use_conv7, swa_window,
-                    (rbs if rb_mode != "none" else None), kd_mode, use_tbptd, nm_alpha,
-                    use_xsa, qk_mult,
-                )
-                gnorm = jnp.sqrt(sum(jnp.sum(g.astype(jnp.float32) ** 2) for g in jax.tree_util.tree_leaves(grads)))
-                clip = jnp.minimum(1.0, 1.0 / (gnorm + 1e-6))
-                grads = jax.tree_util.tree_map(lambda g: g * clip.astype(g.dtype), grads)
-                lr_s = jnp.minimum(1.0, (step_i + 1.0) / 25.0)
-                def upd(path, pv, gv, mv, amv, avv, r0):
-                    ps = "/".join(str(z) for z in path)
-                    if is_muon_key(ps, pv):
-                        nm = 0.95 * mv + gv.astype(pv.dtype)
-                        u = orth_update(gv.astype(pv.dtype) + 0.95 * nm, steps=ns_steps, polar_express=polar_express, fp32_orth=fp32_orth, s8_orth=s8_orth)
-                        if cautious_muon:
-                            mask = (u.astype(jnp.float32) * gv.astype(jnp.float32) > 0).astype(pv.dtype)
-                            u = u * mask
-                        if hyperball_muon:
-                            u_f = u.astype(jnp.float32)
-                            u_dir = u_f / (jnp.linalg.norm(u_f) + 1e-7)
-                            npv_f = pv.astype(jnp.float32) - (muon_lr * lr_s * r0) * u_dir
-                            npv = (npv_f * (r0 / jnp.maximum(jnp.linalg.norm(npv_f), 1e-6))).astype(pv.dtype)
-                        else:
-                            damp = (ssbr_eta / (1.0 + gnorm)) if adaptive_ssbr else ssbr_eta
-                            npv = pv * (1.0 - muon_lr * lr_s * (0.005 + damp)) - (muon_lr * lr_s) * u.astype(pv.dtype)
-                        if qk_clip_cap > 0.0 and ("['q']" in ps or "['k']" in ps):
-                            rms = jnp.sqrt(jnp.mean(npv.astype(jnp.float32) ** 2) + 1e-8)
-                            sc = jnp.minimum(1.0, qk_clip_cap / rms).astype(pv.dtype)
-                            npv = npv * sc
-                        return npv, nm, amv, avv
-                    nam = 0.9 * amv + 0.1 * gv.astype(jnp.float32)
-                    nav = 0.99 * avv + 0.01 * (gv.astype(jnp.float32) ** 2)
-                    npv = (pv.astype(jnp.float32) - (3e-4 * lr_s) * nam / (jnp.sqrt(nav) + 1e-8)).astype(pv.dtype)
-                    return npv, mv, nam, nav
-                flat_p, td = jax.tree_util.tree_flatten_with_path(p)
-                res = [upd(pp, pv, gv, mv, amv, avv, r0) for (pp, pv), gv, mv, amv, avv, r0 in zip(flat_p, jax.tree_util.tree_leaves(grads), jax.tree_util.tree_leaves(mm), jax.tree_util.tree_leaves(am), jax.tree_util.tree_leaves(av), jax.tree_util.tree_leaves(init_norms))]
-                new_rbs, new_rvs = rbs, rvs
-                if rb_mode != "none":
-                    target = 1.0 / float(cfg.n_experts)
-                    new_rbs, new_rvs = [], []
-                    for bi in range(cfg.n_layers):
-                        err = target - jax.lax.stop_gradient(avg_loads[bi])
-                        if rb_mode == "sign":
-                            new_rbs.append(jnp.clip(rbs[bi] + rb_lr * jnp.sign(err), -1.0, 1.0))
-                            new_rvs.append(rvs[bi])
-                        else:
-                            nv = 0.9 * rvs[bi] + 0.1 * jnp.tanh(err * float(cfg.n_experts) * 2.0)
-                            new_rbs.append(jnp.clip(rbs[bi] + rb_lr * nv, -1.0, 1.0))
-                            new_rvs.append(nv)
-                return (
-                    jax.tree_util.tree_unflatten(td, [r[0] for r in res]),
-                    jax.tree_util.tree_unflatten(td, [r[1] for r in res]),
-                    jax.tree_util.tree_unflatten(td, [r[2] for r in res]),
-                    jax.tree_util.tree_unflatten(td, [r[3] for r in res]),
-                    new_rbs, new_rvs, loss, avg_loads,
-                )
+                return single_step_core(p, mm, am, av, rbs, rvs, x, y, step_i, n_passes)
             return step_fn
+
+        bs = 4 if args.self_test else 16
+        tr_mod = max(1, len(tr_data) - bs)
+        tr_seq_w = tr_data.shape[1]
+
+        def make_scan_fn(n_passes: int, scan_k: int = 10):
+            @jax.jit(donate_argnums=(0, 1, 2, 3, 4, 5))
+            def scan_fn(p, mm, am, av, rbs, rvs, tr_dev, start_step):
+                def body(carry, k_off):
+                    pc, mmc, amc, avc, rbsc, rvsc = carry
+                    s_cur = start_step + k_off
+                    idx = (s_cur * bs) % tr_mod
+                    batch = jax.lax.dynamic_slice(tr_dev, (idx, 0), (bs, tr_seq_w))
+                    np, nmm, nam, nav, nrbs, nrvs, loss_v, loads_v = single_step_core(
+                        pc, mmc, amc, avc, rbsc, rvsc, batch[:, :-1], batch[:, 1:], s_cur, n_passes
+                    )
+                    return (np, nmm, nam, nav, nrbs, nrvs), (loss_v, loads_v)
+                carry_out, (losses, loads_seq) = jax.lax.scan(body, (p, mm, am, av, rbs, rvs), jnp.arange(scan_k))
+                return (*carry_out, losses[-1], [l[-1] for l in loads_seq])
+            return scan_fn
 
         step_fns = {1: make_step_fn(1), 2: make_step_fn(2)}
         if stochastic_k:
             step_fns[3] = make_step_fn(3)
+        scan_k = 10
+        scan_fns = {1: make_scan_fn(1, scan_k), 2: make_scan_fn(2, scan_k)}
 
         @jax.jit(static_argnums=(4,))
         def eval_out_fn(p, rbs, x, y, k_eval):
@@ -550,7 +575,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
             arg = jnp.argmax(out[:, : min(128, x.shape[1])] @ p["head"].T, axis=-1)
             return ce, cm_last / jnp.maximum(cm_first, 1e-6), arg
 
-        bs = 4 if args.self_test else 8
+        tr_dev = jax.device_put(jnp.asarray(tr_data))
         budget = 4.0 if args.self_test else float(args.budget_s)
         max_steps = 3 if args.self_test else int(args.max_steps)
         t0 = time.time()
@@ -568,11 +593,22 @@ def run_foundry(args: argparse.Namespace) -> dict:
                 k_cur = 1 if step < int(switch_frac * max_steps) else 2
             else:
                 k_cur = 1 if el < (switch_frac * budget) else 2
-            i = (step * bs) % max(1, len(tr_data) - bs)
-            batch = tr_data[i : i + bs]
+            if not args.self_test and not stochastic_k and tbptd_mode == "none" and kd_mode == "none":
+                sw_step = int(switch_frac * max_steps) if max_steps > 0 else -1
+                can_scan = (max_steps <= 0 or step + scan_k <= max_steps) and (sw_step < 0 or step >= sw_step or step + scan_k <= sw_step)
+                if can_scan and k_cur in scan_fns:
+                    params, muon_m, adam_m, adam_v, rb_state, rv_state, loss_v, last_loads = scan_fns[k_cur](
+                        params, muon_m, adam_m, adam_v, rb_state, rv_state, tr_dev, step
+                    )
+                    step += scan_k
+                    if step == scan_k or step % 50 == 0:
+                        log(f"arm={name} step={step} k={k_cur} loss={float(loss_v):.4f} elapsed={time.time()-t0:.1f}s")
+                    continue
+            i = (step * bs) % tr_mod
+            batch = jax.lax.dynamic_slice(tr_dev, (i, 0), (bs, tr_seq_w))
             params, muon_m, adam_m, adam_v, rb_state, rv_state, loss_v, last_loads = step_fns[k_cur](
                 params, muon_m, adam_m, adam_v, rb_state, rv_state,
-                jnp.asarray(batch[:, :-1]), jnp.asarray(batch[:, 1:]), step,
+                batch[:, :-1], batch[:, 1:], step,
             )
             step += 1
             if step == 1 or step % 50 == 0:

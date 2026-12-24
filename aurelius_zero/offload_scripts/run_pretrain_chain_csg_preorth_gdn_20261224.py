@@ -14,6 +14,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 torch.backends.cudnn.benchmark = True
+torch.backends.cuda.matmul.allow_tf32 = True
 
 
 def load_real_tokens(seq_len: int = 256, max_toks: int = 3_000_000) -> tuple[torch.Tensor, torch.Tensor, str]:
@@ -36,7 +37,7 @@ def load_real_tokens(seq_len: int = 256, max_toks: int = 3_000_000) -> tuple[tor
     return tr, va, Path(cands[0]).name
 
 
-def chunked_ce_loss(head: nn.Linear, h: torch.Tensor, targets: torch.Tensor, chunk: int = 512) -> torch.Tensor:
+def chunked_ce_loss(head: nn.Linear, h: torch.Tensor, targets: torch.Tensor, chunk: int = 1024) -> torch.Tensor:
     h_flat = h.reshape(-1, h.shape[-1])
     t_flat = targets.reshape(-1)
     total_loss = h.new_zeros((), dtype=torch.float32)
@@ -99,20 +100,32 @@ class GDNBlock(nn.Module):
                 q.transpose(1, 2), k.transpose(1, 2), v.transpose(1, 2), is_causal=True
             ).transpose(1, 2).reshape(B, T, D)
         else:
-            alpha = torch.exp(-F.softplus(self.a_proj(h).float())).view(B, T, self.nh, 1)
+            g = -F.softplus(self.a_proj(h).float()).transpose(1, 2)  # (B, nh, T)
             er = self.gdn2_erase(h).float()
             wr = self.gdn2_write(h).float()
             if self.cap4:
                 er = 4.0 * torch.tanh(er / 4.0)
                 wr = 4.0 * torch.tanh(wr / 4.0)
-            k_e = k.float() * (2.0 * torch.sigmoid(er)).view(B, T, self.nh, self.hd)
-            v_w = v.float() * (2.0 * torch.sigmoid(wr)).view(B, T, self.nh, self.hd)
+            qf = q.float().transpose(1, 2)
+            kf = (k.float() * (2.0 * torch.sigmoid(er)).view(B, T, self.nh, self.hd)).transpose(1, 2)
+            vf = (v.float() * (2.0 * torch.sigmoid(wr)).view(B, T, self.nh, self.hd)).transpose(1, 2)
             S = torch.zeros(B, self.nh, self.hd, self.hd, device=x.device, dtype=torch.float32)
+            c_size = 32
+            tril_m = torch.tril(torch.ones(c_size, c_size, device=x.device, dtype=torch.bool))
             ys = []
-            for t in range(T):
-                S = S * alpha[:, t].unsqueeze(-1) + k_e[:, t].unsqueeze(-1) * v_w[:, t].unsqueeze(-2)
-                ys.append((q[:, t].float().unsqueeze(-2) @ S).squeeze(-2))
-            y = torch.stack(ys, dim=1).reshape(B, T, D).to(x.dtype)
+            for s in range(0, T, c_size):
+                e = min(T, s + c_size)
+                cl = e - s
+                q_c, k_c, v_c, g_c = qf[:, :, s:e, :], kf[:, :, s:e, :], vf[:, :, s:e, :], g[:, :, s:e]
+                g_cum = torch.cumsum(g_c, dim=-1)
+                d_mat = torch.exp((g_cum.unsqueeze(-1) - g_cum.unsqueeze(-2)).clamp(max=0.0)) * tril_m[:cl, :cl]
+                y_intra = torch.matmul(torch.matmul(q_c, k_c.transpose(-1, -2)) * d_mat, v_c)
+                y_inter = torch.matmul(q_c * torch.exp(g_cum).unsqueeze(-1), S)
+                ys.append(y_intra + y_inter)
+                g_end = g_cum[..., -1:]
+                k_decay = k_c * torch.exp((g_end - g_cum).clamp(max=0.0)).unsqueeze(-1)
+                S = S * torch.exp(g_end).unsqueeze(-1) + torch.matmul(k_decay.transpose(-1, -2), v_c)
+            y = torch.cat(ys, dim=2).transpose(1, 2).reshape(B, T, D).to(x.dtype)
         x = x + self.o(y)
         xm = self.n2(x)
         return x + self.w3(F.silu(self.w1(xm)) * self.w2(xm))
@@ -145,7 +158,7 @@ def train_arm(mode: str, device: torch.device) -> dict:
             mat_params.append((n, p))
         else:
             vec_params.append((n, p))
-    opt_vec = torch.optim.AdamW([p for _, p in vec_params], lr=6e-4, weight_decay=0.0 if no_wd else 0.03)
+    opt_vec = torch.optim.AdamW([p for _, p in vec_params], lr=6e-4, weight_decay=0.0 if no_wd else 0.03, fused=(device.type == "cuda"))
     mom_buf = {n: torch.zeros_like(p) for n, p in mat_params}
     scaler = torch.amp.GradScaler("cuda")
     stage_metrics = {}
@@ -153,14 +166,16 @@ def train_arm(mode: str, device: torch.device) -> dict:
     t0 = time.time()
     for seq_len, steps in ((256, 100), (512, 60)):
         tr, va, ds_name = load_real_tokens(seq_len=seq_len)
+        tr_dev = tr.to(device, dtype=torch.int32)
+        va_dev = va.to(device, dtype=torch.int32)
         bs, ga = 8, 2
         for _ in range(steps):
             opt_vec.zero_grad(set_to_none=True)
             for _, p in mat_params:
                 p.grad = None
             for _ in range(ga):
-                idx = torch.randint(0, len(tr), (bs,))
-                batch = tr[idx].to(device, non_blocking=True)
+                idx = torch.randint(0, len(tr_dev), (bs,), device=device)
+                batch = tr_dev[idx].long()
                 with torch.amp.autocast("cuda", dtype=torch.float16):
                     h = model.forward_hidden(batch[:, :-1])
                     loss = chunked_ce_loss(model.head, h, batch[:, 1:]) / ga
@@ -192,8 +207,8 @@ def train_arm(mode: str, device: torch.device) -> dict:
         model.eval()
         val_losses = []
         with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.float16):
-            for i in range(0, min(len(va), 48), 8):
-                vb = va[i : i + 8].to(device)
+            for i in range(0, min(len(va_dev), 48), 8):
+                vb = va_dev[i : i + 8].long()
                 vh = model.forward_hidden(vb[:, :-1])
                 val_losses.append(float(chunked_ce_loss(model.head, vh, vb[:, 1:]).item()))
         model.train()

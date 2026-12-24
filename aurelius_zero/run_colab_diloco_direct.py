@@ -3,12 +3,14 @@
 Supports 500M-token (10-shard) chained legs, VRAM-aware G4/A100/L4 profiles,
 detached remote execution with 60s heartbeat polling, and incremental leg pulls."""
 import argparse
+import gzip
 import hashlib
 import json
 import os
 import subprocess
 import tempfile
 import time
+import zlib
 from pathlib import Path
 
 RUN_DIR = Path("/home/aurelien033/aurelius_zero/runs/stage2_v2_10b_loop2_xhc")
@@ -22,25 +24,29 @@ os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 import importlib.util
 import torch
 torch.backends.cuda.matmul.allow_tf32 = True
+torch.backends.cudnn.allow_tf32 = True
 torch._dynamo.config.cache_size_limit = 64
 torch._dynamo.config.recompile_limit = 32
 
 t0 = time.time()
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "safetensors", "flash-linear-attention"], check=True)
+subprocess.run([sys.executable, "-m", "pip", "install", "-q", "liger-kernel"], check=False)
 cap = torch.cuda.get_device_capability(0)
 vram_gib = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
 use_fp8 = False
 if vram_gib >= 75.0:
-    mbs, ga, use_act_ckpt, use_compile, use_offload, use_fp8_muon = "16", "2", False, True, False, False
+    mbs, ga, use_act_ckpt, act_ckpt_frac, use_compile, use_offload, use_fp8_muon = "16", "2", False, "0.0", True, False, False
 elif vram_gib >= 50.0:
-    mbs, ga, use_act_ckpt, use_compile, use_offload, use_fp8_muon = "8", "4", False, True, False, False
+    mbs, ga, use_act_ckpt, act_ckpt_frac, use_compile, use_offload, use_fp8_muon = "8", "4", True, "0.35", True, False, False
 elif vram_gib >= 26.0:
-    mbs, ga, use_act_ckpt, use_compile, use_offload, use_fp8_muon = "4", "8", True, True, False, True
+    mbs, ga, use_act_ckpt, act_ckpt_frac, use_compile, use_offload, use_fp8_muon = "4", "8", True, "0.55", True, False, True
+elif vram_gib >= 20.0:
+    mbs, ga, use_act_ckpt, act_ckpt_frac, use_compile, use_offload, use_fp8_muon = "2", "16", True, "0.80", True, True, True
 else:
-    mbs, ga, use_act_ckpt, use_compile, use_offload, use_fp8_muon = "1", "32", True, False, True, True
+    mbs, ga, use_act_ckpt, act_ckpt_frac, use_compile, use_offload, use_fp8_muon = "1", "32", True, "1.0", False, True, True
 print(
     f"[diloco_remote] GPU={torch.cuda.get_device_name(0)} vram={vram_gib:.1f}GiB cap={cap} "
-    f"fp8={use_fp8} act_ckpt={use_act_ckpt} compile={use_compile} cpu_offload={use_offload} mbs={mbs} ga={ga}",
+    f"fp8={use_fp8} act_ckpt={use_act_ckpt}({act_ckpt_frac}) compile={use_compile} cpu_offload={use_offload} mbs={mbs} ga={ga}",
     flush=True,
 )
 cmd = [
@@ -71,7 +77,7 @@ cmd = [
     "--rolling-ckpt", "--weights-only-ckpt",
 ]
 if use_act_ckpt:
-    cmd.append("--act-ckpt")
+    cmd.extend(["--act-ckpt", "--act-ckpt-policy", "knapsack", "--act-ckpt-frac", act_ckpt_frac])
 if use_compile:
     cmd.append("--compile")
 if use_offload:
@@ -148,11 +154,145 @@ def run_cli(cli_bin, args, check=True, timeout=None):
     return r
 
 
+def _xor_pair(a: "torch.Tensor", b: "torch.Tensor") -> "torch.Tensor":
+    import torch
+    dt = a.dtype
+    es = a.element_size()
+    if es == 2:
+        return (a.view(torch.uint16) ^ b.view(torch.uint16)).view(dt)
+    if es == 4:
+        return (a.view(torch.uint32) ^ b.view(torch.uint32)).view(dt)
+    if es == 8:
+        return (a.view(torch.int64) ^ b.view(torch.int64)).view(dt)
+    return b
+
+
+def xor_delta_encode(base_path: Path, branch_path: Path, delta_path: Path) -> None:
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+
+    out = {}
+    with safe_open(str(base_path), framework="pt", device="cpu") as fb, safe_open(str(branch_path), framework="pt", device="cpu") as fr:
+        b_map = {k.replace("._orig_mod.", "."): k for k in fb.keys()}
+        for rk in fr.keys():
+            ck = rk.replace("._orig_mod.", ".")
+            tr = fr.get_tensor(rk).contiguous()
+            if ck in b_map:
+                tb = fb.get_tensor(b_map[ck]).contiguous()
+                out[ck] = _xor_pair(tb, tr) if tb.shape == tr.shape and tb.dtype == tr.dtype else tr
+            else:
+                out[ck] = tr
+    save_file(out, str(delta_path))
+
+
+def xor_delta_decode(base_path: Path, delta_path: Path, out_path: Path) -> None:
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+
+    out = {}
+    with safe_open(str(base_path), framework="pt", device="cpu") as fb, safe_open(str(delta_path), framework="pt", device="cpu") as fd:
+        b_map = {k.replace("._orig_mod.", "."): k for k in fb.keys()}
+        for dk in fd.keys():
+            ck = dk.replace("._orig_mod.", ".")
+            td = fd.get_tensor(dk).contiguous()
+            if ck in b_map:
+                tb = fb.get_tensor(b_map[ck]).contiguous()
+                out[ck] = _xor_pair(tb, td) if tb.shape == td.shape and tb.dtype == td.dtype else td
+            else:
+                out[ck] = td
+    save_file(out, str(out_path))
+
+
+def download_branch_delta(cli_bin, sess, base_path: Path, remote_branch: str, local_out: Path) -> None:
+    remote_py = (
+        "import torch, sys; from safetensors import safe_open; from safetensors.torch import save_file; "
+        "fb=safe_open('/content/model.safetensors', framework='pt', device='cpu'); "
+        f"fr=safe_open('{remote_branch}', framework='pt', device='cpu'); "
+        "bm={k.replace('._orig_mod.','.'):k for k in fb.keys()}; out={}; "
+        "\nfor rk in fr.keys():\n"
+        " ck=rk.replace('._orig_mod.','.'); tr=fr.get_tensor(rk).contiguous(); tb=fb.get_tensor(bm[ck]).contiguous() if ck in bm else None\n"
+        " if tb is not None and tb.shape==tr.shape and tb.dtype==tr.dtype:\n"
+        "  es=tr.element_size()\n"
+        "  if es==2: out[ck]=(tb.view(torch.uint16)^tr.view(torch.uint16)).view(tr.dtype)\n"
+        "  elif es==4: out[ck]=(tb.view(torch.uint32)^tr.view(torch.uint32)).view(tr.dtype)\n"
+        "  elif es==8: out[ck]=(tb.view(torch.int64)^tr.view(torch.int64)).view(tr.dtype)\n"
+        "  else: out[ck]=tr\n"
+        " else: out[ck]=tr\n"
+        "save_file(out, '/tmp/branch_delta.safetensors')"
+    )
+    ssh_cmd = [
+        cli_bin, "ssh", "-i", SSH_ID_PUB, "-s", sess, "--",
+        f"python3 -c \"{remote_py}\" && (command -v zstd >/dev/null && echo ZSTD && zstd -3 -T0 -c /tmp/branch_delta.safetensors || (echo GZIP && gzip -1 -c /tmp/branch_delta.safetensors))",
+    ]
+    try:
+        r = subprocess.run(ssh_cmd, capture_output=True, timeout=1800)
+        if r.returncode == 0 and len(r.stdout) > 5:
+            nl = r.stdout.find(b"\n")
+            hdr = r.stdout[:nl].decode("utf-8", errors="ignore").strip()
+            payload = r.stdout[nl + 1 :]
+            with tempfile.TemporaryDirectory() as td:
+                dp = Path(td) / "delta.safetensors"
+                if hdr == "ZSTD":
+                    dec = subprocess.run(["zstd", "-d", "-c"], input=payload, capture_output=True, check=True)
+                    dp.write_bytes(dec.stdout)
+                else:
+                    dp.write_bytes(gzip.decompress(payload))
+                tmp_out = Path(td) / "reconstructed.safetensors"
+                xor_delta_decode(base_path, dp, tmp_out)
+                os.replace(tmp_out, local_out)
+                print(f"[diloco] Delta download ({hdr}): {len(payload)/1e6:.1f} MB -> {local_out.name}", flush=True)
+                return
+    except Exception as e:
+        print(f"[diloco] Delta download fallback to SCP ({str(e)[:160]})", flush=True)
+    tmp_st = Path(str(local_out) + ".tmp")
+    scp_transfer(cli_bin, sess, f"root@colab:{remote_branch}", str(tmp_st), timeout=3600)
+    os.replace(tmp_st, local_out)
+
+
+def run_self_test_delta() -> None:
+    import torch
+    from safetensors import safe_open
+    from safetensors.torch import save_file
+
+    torch.manual_seed(0)
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        base_p = td_p / "base.safetensors"
+        branch_p = td_p / "branch.safetensors"
+        delta_p = td_p / "delta.safetensors"
+        rec_p = td_p / "reconstructed.safetensors"
+        w_bf16 = torch.randn(512, 512, dtype=torch.bfloat16)
+        w_fp32 = torch.randn(512, dtype=torch.float32)
+        base_sd = {"w_bf16": w_bf16, "w_fp32": w_fp32}
+        # Sparse/small delta typical of 100-step DiLoCo branch
+        br_sd = {
+            "w_bf16": (w_bf16.float() + 1e-3 * torch.randn_like(w_bf16, dtype=torch.float32)).bfloat16(),
+            "w_fp32": w_fp32 + 1e-4 * torch.randn_like(w_fp32),
+        }
+        save_file(base_sd, str(base_p))
+        save_file(br_sd, str(branch_p))
+        xor_delta_encode(base_p, branch_p, delta_p)
+        raw_bytes = branch_p.stat().st_size
+        comp = zlib.compress(delta_p.read_bytes(), level=6)
+        xor_delta_decode(base_p, delta_p, rec_p)
+        with safe_open(str(rec_p), framework="pt", device="cpu") as f:
+            for k, v in br_sd.items():
+                assert torch.equal(f.get_tensor(k), v), f"Mismatch on {k}"
+        assert len(comp) < raw_bytes, f"Expected compressed delta < raw ({len(comp)} >= {raw_bytes})"
+        print(json.dumps({
+            "DELTA_XOR_SELF_TEST": "PASS",
+            "raw_bytes": raw_bytes,
+            "compressed_delta_bytes": len(comp),
+            "ratio": round(raw_bytes / max(1, len(comp)), 2),
+        }))
+
+
 def scp_transfer(cli_bin, sess, src, dst, timeout=3600, retries=2):
     proxy = f"{cli_bin} ssh -i {SSH_ID_PUB} --proxy-mode -s {sess}"
     cmd = [
         "scp", "-q",
         "-i", SSH_ID_PRIV,
+        "-o", "Compression=yes",
         "-o", "StrictHostKeyChecking=no",
         "-o", "UserKnownHostsFile=/dev/null",
         "-o", "BatchMode=yes",
@@ -186,7 +326,12 @@ def main():
     ap.add_argument("--out-dir", default="/home/aurelien033/aurelius_zero/diloco_branches/r1_colab")
     ap.add_argument("--init-ckpt", default=None)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--self-test-delta", action="store_true")
     args = ap.parse_args()
+
+    if args.self_test_delta:
+        run_self_test_delta()
+        return
 
     accts = [a.strip() for a in args.accts.split(",") if a.strip()]
     gpus = [g.strip() for g in args.gpus.split(",") if g.strip() and g.strip().upper() != "H100"]
@@ -202,7 +347,24 @@ def main():
     assert os.path.exists(SSH_ID_PRIV), f"Missing {SSH_ID_PRIV}"
     assert os.path.exists(SSH_ID_PUB), f"Missing {SSH_ID_PUB}"
     ckpt_st = Path(args.init_ckpt) if args.init_ckpt else latest_ckpt()
-    shards = [SHARDS_DIR / s for s in shard_names] + [SHARDS_DIR / "val_0000.bin"]
+    manifest_full = json.loads((SHARDS_DIR / "manifest.json").read_text())
+    tok_map = {s["file"]: int(s.get("tokens", 0)) for s in manifest_full.get("shards", [])}
+    toks_needed = int(args.steps * 32 * 2049 * 1.25)
+    selected_train = []
+    acc_toks = 0
+    for s_name in shard_names:
+        sp = SHARDS_DIR / s_name
+        assert sp.exists(), f"Missing {sp}"
+        selected_train.append(s_name)
+        acc_toks += tok_map.get(s_name, sp.stat().st_size // 2)
+        if acc_toks >= toks_needed:
+            break
+    print(
+        f"[diloco] Exact shard budget: uploading {len(selected_train)}/{len(shard_names)} train shards "
+        f"({acc_toks / 1e6:.1f}M toks) for steps={args.steps}",
+        flush=True,
+    )
+    shards = [SHARDS_DIR / s for s in selected_train] + [SHARDS_DIR / "val_0000.bin"]
     for sp in shards:
         assert sp.exists(), f"Missing {sp}"
     assert TRAIN_PY.exists(), f"Missing {TRAIN_PY}"
@@ -226,7 +388,6 @@ def main():
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    manifest_full = json.loads((SHARDS_DIR / "manifest.json").read_text())
     keep = {s.name for s in shards}
     slim_manifest = dict(manifest_full)
     slim_manifest["shards"] = [s for s in manifest_full["shards"] if s["file"] in keep]
@@ -332,9 +493,7 @@ def main():
                     st_step = int(meta.get("step", 0))
                     if st_step > last_pulled_step:
                         print(f"[diloco] Pulling rolling checkpoint step {st_step}...", flush=True)
-                        tmp_st = out_dir / "model.safetensors.tmp"
-                        scp_transfer(cli_bin, sess, "root@colab:/content/diloco_out/ckpt_latest/model.safetensors", str(tmp_st), timeout=3600)
-                        os.replace(tmp_st, branch_st)
+                        download_branch_delta(cli_bin, sess, ckpt_st, "/content/diloco_out/ckpt_latest/model.safetensors", branch_st)
                         scp_transfer(cli_bin, sess, "root@colab:/content/diloco_out/train_metrics.jsonl", str(metrics_p), timeout=120)
                         last_pulled_step = st_step
                 except Exception as pe:
@@ -345,10 +504,8 @@ def main():
                 break
 
         if done_rc == 0:
-            print("[diloco] Training finished cleanly; SCP downloading ckpt_final & metrics...", flush=True)
-            tmp_st = out_dir / "model.safetensors.tmp"
-            scp_transfer(cli_bin, sess, "root@colab:/content/diloco_out/ckpt_final/model.safetensors", str(tmp_st), timeout=3600)
-            os.replace(tmp_st, branch_st)
+            print("[diloco] Training finished cleanly; pulling ckpt_final (XOR delta) & metrics...", flush=True)
+            download_branch_delta(cli_bin, sess, ckpt_st, "/content/diloco_out/ckpt_final/model.safetensors", branch_st)
             scp_transfer(cli_bin, sess, "root@colab:/content/diloco_out/train_metrics.jsonl", str(metrics_p), timeout=120)
         elif done_rc is not None:
             raise RuntimeError(f"Remote training exited with rc={done_rc}")

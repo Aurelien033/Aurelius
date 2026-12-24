@@ -496,14 +496,14 @@
       "id": "colab_gpu_chain_leg2_r1",
       "shard_start": 40,
       "shard_end": 50,
-      "gpus": "A100,L4,G4",
+      "gpus": "L4,A100,G4",
       "steps": 100
     },
     {
       "id": "colab_gpu_chain_leg2_r2",
       "shard_start": 50,
       "shard_end": 60,
-      "gpus": "A100,L4,G4",
+      "gpus": "L4,A100,G4",
       "steps": 100,
       "chain_from": "colab_gpu_chain_leg2_r1"
     },
@@ -511,7 +511,7 @@
       "id": "colab_gpu_chain_leg2_r3",
       "shard_start": 60,
       "shard_end": 70,
-      "gpus": "A100,L4,G4",
+      "gpus": "L4,A100,G4",
       "steps": 100,
       "chain_from": "colab_gpu_chain_leg2_r2"
     },
@@ -519,7 +519,7 @@
       "id": "colab_gpu_chain_leg2_r4",
       "shard_start": 70,
       "shard_end": 80,
-      "gpus": "A100,L4,G4",
+      "gpus": "L4,A100,G4",
       "steps": 100,
       "chain_from": "colab_gpu_chain_leg2_r3"
     },
@@ -527,7 +527,7 @@
       "id": "colab_gpu_chain_leg2_r5",
       "shard_start": 80,
       "shard_end": 90,
-      "gpus": "A100,L4,G4",
+      "gpus": "L4,A100,G4",
       "steps": 100,
       "chain_from": "colab_gpu_chain_leg2_r4"
     },
@@ -535,7 +535,7 @@
       "id": "colab_gpu_chain_leg2_r6",
       "shard_start": 90,
       "shard_end": 100,
-      "gpus": "A100,L4,G4",
+      "gpus": "L4,A100,G4",
       "steps": 100,
       "chain_from": "colab_gpu_chain_leg2_r5"
     }
