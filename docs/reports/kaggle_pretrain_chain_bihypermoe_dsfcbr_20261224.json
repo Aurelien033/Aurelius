@@ -1,0 +1,25 @@
+{
+  "job_id": "kaggle_pretrain_chain_bihypermoe_dsfcbr_20261224",
+  "status": "ok",
+  "arms": {
+    "indep_moe_base": {
+      "val_L256": 5.22592,
+      "dataset": "train_0013.bin",
+      "val_L512": 4.9911,
+      "tok_per_s": 20645.9
+    },
+    "bihypermoe_orth": {
+      "val_L256": 5.33127,
+      "dataset": "train_0013.bin",
+      "val_L512": 5.13989,
+      "tok_per_s": 28198.7
+    },
+    "bihypermoe_dsfcbr_lcmhc": {
+      "val_L256": 5.33129,
+      "dataset": "train_0013.bin",
+      "val_L512": 5.14166,
+      "tok_per_s": 28469.1
+    }
+  },
+  "peak_mem_gb": 2.454
+}

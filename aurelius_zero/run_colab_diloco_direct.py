@@ -403,7 +403,7 @@ def main():
                     try:
                         r = run_cli(cand_cli, ["new", "--gpu", gpu, "-s", cand_sess], check=False, timeout=180)
                     except subprocess.TimeoutExpired:
-                        print(f"[diloco] colab{acct} {gpu} alloc timed out after 120s; cleaning up...", flush=True)
+                        print(f"[diloco] colab{acct} {gpu} alloc timed out after 180s; cleaning up...", flush=True)
                         run_cli(cand_cli, ["stop", "-s", cand_sess], check=False, timeout=60)
                         continue
                     if r.returncode == 0:

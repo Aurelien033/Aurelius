@@ -1,0 +1,39 @@
+{
+  "job_id": "kaggle_pretrain_chain_longctx_yarn_nope_20261224",
+  "status": "ok",
+  "arms": {
+    "rope_base": {
+      "val_L256": 4.70741,
+      "dataset": "train_0025.bin",
+      "val_L512": 4.24438,
+      "val_L1024": 3.853,
+      "val_L2048": 3.85588,
+      "tok_per_s": 63986.1
+    },
+    "yarn_gqa_logscale": {
+      "val_L256": 4.70635,
+      "dataset": "train_0025.bin",
+      "val_L512": 4.22549,
+      "val_L1024": 3.82626,
+      "val_L2048": 3.84148,
+      "tok_per_s": 72964.6
+    },
+    "nope_last_v0": {
+      "val_L256": 4.68797,
+      "dataset": "train_0025.bin",
+      "val_L512": 4.23168,
+      "val_L1024": 3.87383,
+      "val_L2048": 3.83804,
+      "tok_per_s": 72108.6
+    },
+    "multiscale_gdn_v0_logscale": {
+      "val_L256": 4.69779,
+      "dataset": "train_0025.bin",
+      "val_L512": 4.21911,
+      "val_L1024": 3.85957,
+      "val_L2048": 3.81384,
+      "tok_per_s": 70127.4
+    }
+  },
+  "peak_mem_gb": 1.01
+}

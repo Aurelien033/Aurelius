@@ -1,0 +1,56 @@
+{
+  "experiment": "kaggle_rescue_orthoh16_proxmuloco_20261224",
+  "device": "cuda",
+  "data_source": "train_0013.bin",
+  "stage_a_ortho_h16": {
+    "N_256": {
+      "cos_welch": 0.5835,
+      "cos_ortho_h16": 0.9681,
+      "mult": 1.66
+    },
+    "N_1024": {
+      "cos_welch": 0.3317,
+      "cos_ortho_h16": 0.8703,
+      "mult": 2.62
+    },
+    "N_4096": {
+      "cos_welch": 0.171,
+      "cos_ortho_h16": 0.5811,
+      "mult": 3.4
+    }
+  },
+  "stage_b_prox_muloco": [
+    {
+      "H": 100,
+      "mu_prox": 0.0,
+      "branch_0_1_cos": 0.9024,
+      "snr_opt_outer_lr": 0.9487,
+      "val_loss_base": 4.7667,
+      "val_loss_merged": 4.344
+    },
+    {
+      "H": 100,
+      "mu_prox": 0.05,
+      "branch_0_1_cos": 0.0945,
+      "snr_opt_outer_lr": 0.1728,
+      "val_loss_base": 4.7667,
+      "val_loss_merged": 4.7484
+    },
+    {
+      "H": 400,
+      "mu_prox": 0.0,
+      "branch_0_1_cos": 0.889,
+      "snr_opt_outer_lr": 0.9413,
+      "val_loss_base": 4.7667,
+      "val_loss_merged": 3.9707
+    },
+    {
+      "H": 400,
+      "mu_prox": 0.05,
+      "branch_0_1_cos": 0.1074,
+      "snr_opt_outer_lr": 0.1939,
+      "val_loss_base": 4.7667,
+      "val_loss_merged": 4.7166
+    }
+  ]
+}

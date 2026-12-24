@@ -1,0 +1,25 @@
+{
+  "job_id": "kaggle_pretrain_chain_ortho_h16_cls_20261224",
+  "status": "ok",
+  "arms": {
+    "chunk_gdn_base": {
+      "val_L256": 5.30951,
+      "dataset": "train_0013.bin",
+      "val_L512": 4.99729,
+      "tok_per_s": 24322.8
+    },
+    "ortho_h16_mem": {
+      "val_L256": 5.13476,
+      "dataset": "train_0013.bin",
+      "val_L512": 4.79564,
+      "tok_per_s": 25638.9
+    },
+    "cls_engram_orthoh16_ttt": {
+      "val_L256": 5.13063,
+      "dataset": "train_0013.bin",
+      "val_L512": 4.79637,
+      "tok_per_s": 25664.8
+    }
+  },
+  "peak_mem_gb": 1.558
+}

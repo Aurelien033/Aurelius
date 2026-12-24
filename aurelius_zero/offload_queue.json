@@ -303,6 +303,46 @@
       "id": "kaggle_pretrain_chain_longctx_yarn_nope_20261224",
       "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_pretrain_chain_longctx_yarn_nope_20261224.py",
       "slug": "aurelius-pretrain-chain-longctx-yarn-nope-20261224"
+    },
+    {
+      "id": "kaggle_mochi_sconv3_latent_moe_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_mochi_sconv3_latent_moe_20261224.py",
+      "slug": "aurelius-mochi-sconv3-latent-moe-20261224"
+    },
+    {
+      "id": "kaggle_mochi_hybrid_nope_partialrope_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_mochi_hybrid_nope_partialrope_20261224.py",
+      "slug": "aurelius-mochi-hybrid-nope-partialrope-20261224"
+    },
+    {
+      "id": "kaggle_mochi_emb_rmsnorm_hyperball_head_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_mochi_emb_rmsnorm_hyperball_head_20261224.py",
+      "slug": "aurelius-mochi-emb-rmsnorm-hyperball-head-20261224"
+    },
+    {
+      "id": "kaggle_winner_bihyper_lcmhc_orthoh16_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_winner_bihyper_lcmhc_orthoh16_20261224.py",
+      "slug": "aurelius-winner-bihyper-lcmhc-orthoh16-20261224"
+    },
+    {
+      "id": "kaggle_winner_phantom_k2_xsa_mochi_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_winner_phantom_k2_xsa_mochi_20261224.py",
+      "slug": "aurelius-winner-phantom-k2-xsa-mochi-20261224"
+    },
+    {
+      "id": "kaggle_winner_diloco_h400_hyperball_swa_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_winner_diloco_h400_hyperball_swa_20261224.py",
+      "slug": "aurelius-winner-diloco-h400-hyperball-swa-20261224"
+    },
+    {
+      "id": "kaggle_mamba3_trapezoidal_mimo_gdn_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_mamba3_trapezoidal_mimo_gdn_20261224.py",
+      "slug": "aurelius-mamba3-trapezoidal-mimo-gdn-20261224"
+    },
+    {
+      "id": "kaggle_opd_branch_drgrpo_gspo_chain_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_opd_branch_drgrpo_gspo_chain_20261224.py",
+      "slug": "aurelius-opd-branch-drgrpo-gspo-chain-20261224"
     }
   ],
   "colab_tpu": [
@@ -433,6 +473,20 @@
       "preferred_acct": "2",
       "max_steps": 4000,
       "budget_s": 720
+    },
+    {
+      "id": "colab_tpu_mochi_sconv_xsa_qk166",
+      "suite": "mochi_sconv_xsa_qk166_tpu",
+      "preferred_acct": "1",
+      "max_steps": 4000,
+      "budget_s": 720
+    },
+    {
+      "id": "colab_tpu_mochi_hyperball_smebu_beta085",
+      "suite": "mochi_hyperball_smebu_beta085_tpu",
+      "preferred_acct": "2",
+      "max_steps": 4000,
+      "budget_s": 720
     }
   ],
   "colab_gpu": [
@@ -538,6 +592,38 @@
       "gpus": "L4,A100,G4",
       "steps": 100,
       "chain_from": "colab_gpu_chain_leg2_r5"
+    },
+    {
+      "id": "colab_gpu_chain_leg2_r7",
+      "shard_start": 100,
+      "shard_end": 110,
+      "gpus": "L4,A100,G4",
+      "steps": 200,
+      "chain_from": "colab_gpu_chain_leg2_r6"
+    },
+    {
+      "id": "colab_gpu_chain_leg2_r8",
+      "shard_start": 110,
+      "shard_end": 120,
+      "gpus": "L4,A100,G4",
+      "steps": 200,
+      "chain_from": "colab_gpu_chain_leg2_r7"
+    },
+    {
+      "id": "colab_gpu_chain_leg2_r9",
+      "shard_start": 120,
+      "shard_end": 130,
+      "gpus": "L4,A100,G4",
+      "steps": 200,
+      "chain_from": "colab_gpu_chain_leg2_r8"
+    },
+    {
+      "id": "colab_gpu_chain_leg2_r10",
+      "shard_start": 130,
+      "shard_end": 140,
+      "gpus": "L4,A100,G4",
+      "steps": 200,
+      "chain_from": "colab_gpu_chain_leg2_r9"
     }
   ],
   "colab_free_t4": [

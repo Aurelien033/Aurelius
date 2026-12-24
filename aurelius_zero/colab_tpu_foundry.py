@@ -134,6 +134,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
         "muon_ns3_stabilized_pe", "liquid_tri_hybrid_swa_conv", "opd_topk_self_distill_pretrain",
         "marin_hyperball_xsa_tpu", "smebu_qk_mult_anneal_tpu",
         "v0_pass_xsa_wavelet_tpu", "lcmhc_preorth_cfpcs_tpu",
+        "mochi_sconv_xsa_qk166_tpu", "mochi_hyperball_smebu_beta085_tpu",
     ]
     def init_params(seed=42, lora_rank: int = 0, use_gdhc: bool = False, use_head_gate: bool = False, use_conv7: bool = False):
         key = jax.random.PRNGKey(seed)
@@ -635,7 +636,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
         has_nan = False
         for vname, vdata in val_sets.items():
             n_vb = 1 if args.self_test else min(32, max(1, len(vdata) // bs))
-            max_p = 6 if args.suite in ("k1k2_switch_sweep", "pass_extrap_reg", "zamba_per_pass_lora_pretrain", "huginn_tbptd_v2_vs_full_k2", "pe_s8_cautious_extrap", "marin_hyperball_xsa_tpu", "smebu_qk_mult_anneal_tpu", "v0_pass_xsa_wavelet_tpu", "lcmhc_preorth_cfpcs_tpu") else 4
+            max_p = 6 if args.suite in ("k1k2_switch_sweep", "pass_extrap_reg", "zamba_per_pass_lora_pretrain", "huginn_tbptd_v2_vs_full_k2", "pe_s8_cautious_extrap", "marin_hyperball_xsa_tpu", "smebu_qk_mult_anneal_tpu", "v0_pass_xsa_wavelet_tpu", "lcmhc_preorth_cfpcs_tpu", "mochi_sconv_xsa_qk166_tpu", "mochi_hyperball_smebu_beta085_tpu") else 4
             pfx = "" if vname == "val" else f"{vname}_"
             vl_acc: dict[int, list[float]] = {p_eval: [] for p_eval in range(1, max_p + 1)}
             cm_acc: list[float] = []
@@ -776,6 +777,16 @@ def run_foundry(args: argparse.Namespace) -> dict:
         arms_out.append(run_arm("s8_hg_cayley_gdhc", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, pass_gated_cayley=True, gdhc_mode="decay_erase"))
         arms_out.append(run_arm("s8_hg_muonh_cayley_gdhc", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, hyperball_muon=True, pass_gated_cayley=True, gdhc_mode="decay_erase"))
         arms_out.append(run_arm("s8_hg_muonh_cayley_gdhc_smebu", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, hyperball_muon=True, pass_gated_cayley=True, gdhc_mode="decay_erase", rb_mode="smebu", rb_lr=1e-4))
+    elif args.suite == "mochi_sconv_xsa_qk166_tpu":
+        arms_out.append(run_arm("s8_hg_base", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True))
+        arms_out.append(run_arm("s8_hg_xsa_qk166", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, use_xsa=True, qk_mult=1.66))
+        arms_out.append(run_arm("s8_hg_conv7_xsa_qk166", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, use_conv7=True, use_xsa=True, qk_mult=1.66))
+        arms_out.append(run_arm("s8_hg_muonh_conv7_xsa_qk166", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, hyperball_muon=True, use_conv7=True, use_xsa=True, qk_mult=1.66))
+    elif args.suite == "mochi_hyperball_smebu_beta085_tpu":
+        arms_out.append(run_arm("s8_hg_base", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True))
+        arms_out.append(run_arm("s8_hg_muonh_qk166", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, hyperball_muon=True, qk_mult=1.66))
+        arms_out.append(run_arm("s8_hg_muonh_qk166_smebu", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, hyperball_muon=True, qk_mult=1.66, rb_mode="smebu", rb_lr=1e-4))
+        arms_out.append(run_arm("s8_hg_muonh_qk166_smebu_beta085", tr_s, {"val": val_s}, ns_steps=5, polar_express=True, s8_orth=True, cautious_muon=True, use_head_gate=True, hyperball_muon=True, qk_mult=1.66, rb_mode="smebu", rb_lr=1e-4, loop_beta=0.85))
 
     res = {"experiment": args.job_id, "suite": args.suite, "arms": arms_out}
     Path("results.json").write_text(json.dumps(res, indent=2))
@@ -806,6 +817,7 @@ def main() -> None:
         "pe_s8_cautious_combo", "pe_s8_cautious_extrap", "pe_s8_cautious_best_stack",
         "marin_hyperball_xsa_tpu", "smebu_qk_mult_anneal_tpu",
         "v0_pass_xsa_wavelet_tpu", "lcmhc_preorth_cfpcs_tpu",
+        "mochi_sconv_xsa_qk166_tpu", "mochi_hyperball_smebu_beta085_tpu",
     ])
     ap.add_argument("--job-id", default="colab_tpu_foundry")
     ap.add_argument("--budget-s", type=float, default=540.0)

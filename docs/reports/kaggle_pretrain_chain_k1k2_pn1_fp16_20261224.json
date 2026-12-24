@@ -1,0 +1,31 @@
+{
+  "job_id": "kaggle_pretrain_chain_k1k2_pn1_fp16_20261224",
+  "status": "ok",
+  "arms": {
+    "k1_only": {
+      "val_L256": 5.15088,
+      "dataset": "train_0013.bin",
+      "val_L512": 4.79567,
+      "tok_per_s": 65496.2
+    },
+    "full_k2": {
+      "val_L256": 5.10173,
+      "dataset": "train_0013.bin",
+      "val_L512": 4.76093,
+      "tok_per_s": 68332.4
+    },
+    "pn1_phantom": {
+      "val_L256": 5.25963,
+      "dataset": "train_0013.bin",
+      "val_L512": 4.88025,
+      "tok_per_s": 79828.3
+    },
+    "stochk_mono_beta085": {
+      "val_L256": 5.33434,
+      "dataset": "train_0013.bin",
+      "val_L512": 4.90842,
+      "tok_per_s": 78737.6
+    }
+  },
+  "peak_mem_gb": 1.303
+}

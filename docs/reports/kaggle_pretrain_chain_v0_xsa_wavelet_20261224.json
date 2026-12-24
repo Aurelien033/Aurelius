@@ -1,0 +1,31 @@
+{
+  "job_id": "kaggle_pretrain_chain_v0_xsa_wavelet_20261224",
+  "status": "ok",
+  "arms": {
+    "base_gqa": {
+      "val_L256": 4.06152,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.78269,
+      "tok_per_s": 56765.8
+    },
+    "value_residual_v0": {
+      "val_L256": 4.05889,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.77774,
+      "tok_per_s": 58423.1
+    },
+    "v0_pass_xsa_wavelet": {
+      "val_L256": 4.05246,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.76837,
+      "tok_per_s": 50425.8
+    },
+    "v0_pass_xsa_wavelet_engram": {
+      "val_L256": 4.09436,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.75683,
+      "tok_per_s": 49505.7
+    }
+  },
+  "peak_mem_gb": 1.545
+}

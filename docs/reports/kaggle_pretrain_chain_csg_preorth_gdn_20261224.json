@@ -1,0 +1,25 @@
+{
+  "job_id": "kaggle_pretrain_chain_csg_preorth_gdn_20261224",
+  "status": "ok",
+  "arms": {
+    "leg1_wd003_post_cautious": {
+      "val_L256": 5.78302,
+      "dataset": "train_0025.bin",
+      "val_L512": 4.45178,
+      "tok_per_s": 3580.7
+    },
+    "pre_orth_csg_pe5_nowd": {
+      "val_L256": 5.22496,
+      "dataset": "train_0025.bin",
+      "val_L512": 4.24623,
+      "tok_per_s": 3645.1
+    },
+    "pre_orth_csg_pe5_nowd_gdn2cap4": {
+      "val_L256": 5.22532,
+      "dataset": "train_0025.bin",
+      "val_L512": 4.24664,
+      "tok_per_s": 3664.3
+    }
+  },
+  "peak_mem_gb": 2.557
+}

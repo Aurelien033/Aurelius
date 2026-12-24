@@ -107,6 +107,8 @@ def reconcile_kaggle(queue: dict, state: dict, dry_run: bool) -> None:
             out_dir.mkdir(parents=True, exist_ok=True)
             subprocess.run([KAGGLE_BIN, "kernels", "output", kref, "-p", str(out_dir)], env=kaggle_env(acct), capture_output=True, text=True, timeout=60)
             res_f = out_dir / "results.json"
+            if not res_f.exists():
+                res_f = out_dir / "result.json"
             if res_f.exists():
                 REPORTS_DIR.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(res_f, REPORTS_DIR / f"{jid}.json")
