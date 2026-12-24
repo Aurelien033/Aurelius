@@ -404,7 +404,8 @@ def forward_stage2_from_memo(
     n_passes: int | None = None,
     prefix_len: int | None = None,
     tx: CacheTransaction | None = None,
-) -> torch.Tensor:
+    return_hidden: bool = False,
+) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
     """Run Stage-2 (Core Pass 1..K-1 + Coda) on memo[:prefix_len] without recomputing Stage-1."""
     L = memo.h_p1.shape[1] if prefix_len is None else int(prefix_len)
     h = memo.h_p1[:, :L]
@@ -442,17 +443,25 @@ def forward_stage2_from_memo(
         if m.cfg.rms_vis_scale:
             ctx_res = ctx_res / _rms_scale(ctx_res) * _rms_scale(h)
         h = h + m.eta_attnres.to(h.dtype) * ctx_res
-    return m.head(m.norm(h))
+    h_norm = m.norm(h)
+    logits = m.head(h_norm)
+    return (logits, h_norm) if return_hidden else logits
 
 
 @torch.no_grad()
-def forward_step_cached(m: AureliusZeroLM, idx: torch.Tensor, cache: ZeroStateCache, n_passes: int | None = None) -> torch.Tensor:
+def forward_step_cached(
+    m: AureliusZeroLM,
+    idx: torch.Tensor,
+    cache: ZeroStateCache,
+    n_passes: int | None = None,
+    return_hidden: bool = False,
+) -> torch.Tensor | tuple[torch.Tensor, torch.Tensor]:
     """Incremental forward pass updating ZeroStateCache; returns logits [B, T, V]."""
     tx = CacheTransaction(start_pos=cache.pos, prev_toks_before=cache.prev_toks)
     memo = forward_stage1_memo(m, idx, cache, tx=tx)
-    logits = forward_stage2_from_memo(m, memo, cache, n_passes=n_passes, prefix_len=idx.shape[1], tx=tx)
+    res = forward_stage2_from_memo(m, memo, cache, n_passes=n_passes, prefix_len=idx.shape[1], tx=tx, return_hidden=return_hidden)
     tx.commit_prefix(cache, idx.shape[1])
-    return logits
+    return res
 
 
 @torch.no_grad()
@@ -574,7 +583,8 @@ def cascade_pm_ssd_generate(
     assert prompt_ids.shape[0] == 1
     m.eval()
     cache = ZeroStateCache()
-    logits = forward_step_cached(m, prompt_ids, cache, n_passes=verify_passes)
+    logits, h_prompt = forward_step_cached(m, prompt_ids, cache, n_passes=verify_passes, return_hidden=True)
+    ctx_h = h_prompt[:, -1, :]
     p_lg = logits[:, -1, :].float()
     if temperature <= 0.0:
         anchor = p_lg.argmax(dim=-1, keepdim=True)
@@ -586,7 +596,6 @@ def cascade_pm_ssd_generate(
     while len(gen) < max_new_tokens:
         rem = max_new_tokens - len(gen)
         g_cur = min(gamma, drafter.block_size, rem)
-        ctx_h = m.emb(anchor[:, 0])
         draft, q_probs = drafter.draft_block_with_probs(ctx_h, m.emb, g_cur=g_cur, temperature=temperature, top_k=top_k, top_p=top_p)
         cand = torch.cat([anchor, draft], dim=1)
         tx = CacheTransaction(start_pos=cache.pos, prev_toks_before=cache.prev_toks)
@@ -609,7 +618,7 @@ def cascade_pm_ssd_generate(
                 pruned += (g_cur - i)
                 break
         L_run = m_surv + 1
-        s2_logits = forward_stage2_from_memo(m, memo, cache, n_passes=verify_passes, prefix_len=L_run, tx=tx)
+        s2_logits, s2_h = forward_stage2_from_memo(m, memo, cache, n_passes=verify_passes, prefix_len=L_run, tx=tx, return_hidden=True)
         s2_toks += L_run
         rounds += 1
         n_acc_cached = 0
@@ -657,6 +666,7 @@ def cascade_pm_ssd_generate(
                 accepted += 1
             gen.append(x_next)
             anchor = x_next
+        ctx_h = s2_h[:, min(n_acc_cached, s2_h.shape[1] - 1), :]
     dt = max(1e-6, time.time() - t0)
     return torch.cat([prompt_ids] + gen[:max_new_tokens], dim=1), {
         "tok_per_s": round(max_new_tokens / dt, 2),
@@ -748,14 +758,15 @@ def bd_speculative_generate(
     prompt_len = seq.shape[1]
     accepted, drafted, verify_calls = 0, 0, 0
     t0 = time.time()
+    _, h_p = forward_logits(m, seq[:, -m.cfg.seq_len :], n_passes=verify_passes, return_hidden=True)
+    ctx_h = h_p[:, -1, :]
     while seq.shape[1] - prompt_len < max_new_tokens:
         rem = max_new_tokens - (seq.shape[1] - prompt_len)
-        ctx_h = m.emb(seq[:, -1])  # lightweight context seed
         draft = drafter.draft_block(ctx_h, m.emb)[:, : min(drafter.block_size, rem)]
         g_cur = draft.shape[1]
         drafted += g_cur
         cand = torch.cat([seq, draft], dim=1)
-        v_logits = forward_logits(m, cand[:, -m.cfg.seq_len :], n_passes=verify_passes)
+        v_logits, v_h = forward_logits(m, cand[:, -m.cfg.seq_len :], n_passes=verify_passes, return_hidden=True)
         verify_calls += 1
         base = v_logits.shape[1] - g_cur - 1
         n_acc = 0
@@ -774,6 +785,7 @@ def bd_speculative_generate(
             if next_tok is None:
                 next_tok = v_logits[:, base + g_cur, :].argmax(dim=-1, keepdim=True)
             seq = torch.cat([seq, next_tok], dim=1)
+        ctx_h = v_h[:, min(base + n_acc, v_h.shape[1] - 1), :]
     dt = max(1e-6, time.time() - t0)
     return seq[:, : prompt_len + max_new_tokens], {
         "tok_per_s": round(max_new_tokens / dt, 2),
@@ -806,6 +818,7 @@ def forward_logits(
     n_passes: int | None = None,
     act_ckpt: bool = False,
     return_p1_logits: bool = False,
+    return_hidden: bool = False,
 ):
     """Compute next-token logits [B, T, V] faithfully mirroring AureliusZeroLM.forward_loss.
     When return_p1_logits=True, returns (logits_final, logits_p1) with zero extra layers.
@@ -952,9 +965,12 @@ def forward_logits(
         if m.cfg.rms_vis_scale:
             ctx_res = ctx_res / _rms_scale(ctx_res) * _rms_scale(h)
         h = h + m.eta_attnres.to(h.dtype) * ctx_res
-    logits_final = m.head(m.norm(h))
+    h_norm = m.norm(h)
+    logits_final = m.head(h_norm)
     if return_p1_logits:
         return logits_final, (logits_final if logits_p1_tap is None else logits_p1_tap)
+    if return_hidden:
+        return logits_final, h_norm
     return logits_final
 
 

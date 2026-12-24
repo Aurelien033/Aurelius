@@ -31,6 +31,7 @@ torch._dynamo.config.recompile_limit = 32
 t0 = time.time()
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "safetensors", "flash-linear-attention"], check=True)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "liger-kernel"], check=False)
+subprocess.run(["bash", "-c", "command -v zstd >/dev/null || (apt-get -qq update && apt-get -qq install -y zstd)"], check=False)
 cap = torch.cuda.get_device_capability(0)
 vram_gib = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
 use_fp8 = False

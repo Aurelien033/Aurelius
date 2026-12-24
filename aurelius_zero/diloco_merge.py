@@ -110,6 +110,9 @@ def merge_diloco(
     diagnostics_only: bool = False,
     hyperball_swa: bool = False,
     snr_opt_lr: bool = False,
+    branch_staleness: list[float] | None = None,
+    cgad_lambda: float = 0.0,
+    error_feedback_dir: str | None = None,
 ):
     n = len(branch_paths)
     assert n >= 1, "Need at least 1 branch"
@@ -147,6 +150,13 @@ def merge_diloco(
     if w_sum <= 0:
         raise ValueError("branch_weights sum must be > 0")
     weights = [w / w_sum for w in weights]
+    if branch_staleness is not None:
+        if len(branch_staleness) != n:
+            raise ValueError(f"branch_staleness len {len(branch_staleness)} != branches {n}")
+        if cgad_lambda > 0.0:
+            weights = [w * math.exp(-float(cgad_lambda) * max(0.0, float(tau))) for w, tau in zip(weights, branch_staleness)]
+            w_sum2 = sum(weights)
+            weights = [w / max(1e-12, w_sum2) for w in weights]
     sr_gen = torch.Generator(device="cpu").manual_seed(sr_seed) if stochastic_rounding else None
     base_sha = sha256_file(base_path)
     if expected_base_sha256 and base_sha != expected_base_sha256:
@@ -162,6 +172,18 @@ def merge_diloco(
     merged = {}
     branch_l2 = [0.0] * n
     pair_dots = {(i, j): 0.0 for i in range(n) for j in range(i + 1, n)}
+    ef_handles: list[object | None] = [None] * n
+    ef_maps: list[dict[str, str]] = [{} for _ in range(n)]
+    ef_next: list[dict[str, torch.Tensor]] = [{} for _ in range(n)]
+    ef_dir_p = Path(error_feedback_dir) if error_feedback_dir else None
+    if ef_dir_p is not None and sparse_k_frac > 0.0 and not diagnostics_only and not hyperball_swa:
+        ef_dir_p.mkdir(parents=True, exist_ok=True)
+        for bi in range(n):
+            ef_file = ef_dir_p / f"ef_worker_{bi}.safetensors"
+            if ef_file.exists():
+                fh = safe_open(ef_file, framework="pt", device="cpu")
+                ef_handles[bi] = fh
+                ef_maps[bi] = {k.replace("._orig_mod.", "."): k for k in fh.keys()}
 
     with safe_open(base_path, framework="pt", device="cpu") as f_base:
         keys = list(f_base.keys())
@@ -218,7 +240,14 @@ def merge_diloco(
                         if not torch.isfinite(d).all():
                             raise ValueError(f"Non-finite delta in branch {bi} tensor {k}")
                     if sparse_k_frac > 0.0 and not ck.endswith(".split_cut") and not hyperball_swa:
-                        d = _sparse_compress_delta(d, sparse_k_frac, use_2bit=sparse_2bit)
+                        if ef_handles[bi] is not None and ck in ef_maps[bi]:
+                            d_eff = d + ef_handles[bi].get_tensor(ef_maps[bi][ck]).float()
+                        else:
+                            d_eff = d
+                        d_comp = _sparse_compress_delta(d_eff, sparse_k_frac, use_2bit=sparse_2bit)
+                        if ef_dir_p is not None and not diagnostics_only:
+                            ef_next[bi][ck] = (d_eff - d_comp).to(torch.bfloat16).contiguous()
+                        d = d_comp
                     branch_l2[bi] += float(d.pow(2).sum().item())
                     deltas.append(d)
                 for i in range(n):
@@ -351,8 +380,17 @@ def merge_diloco(
         "polar_cautious": bool(polar_cautious),
         "sparse_k_frac": float(sparse_k_frac),
         "sparse_2bit": bool(sparse_2bit),
+        "cgad_lambda": float(cgad_lambda),
+        "branch_staleness": branch_staleness,
         "diagnostics_only": bool(diagnostics_only),
     }
+    if ef_dir_p is not None and sparse_k_frac > 0.0 and not diagnostics_only and not hyperball_swa:
+        for bi in range(n):
+            if ef_next[bi]:
+                ef_out = ef_dir_p / f"ef_worker_{bi}.safetensors"
+                ef_tmp = str(ef_out) + ".tmp"
+                st_save_file(ef_next[bi], ef_tmp)
+                os.replace(ef_tmp, ef_out)
     if receipt_path:
         tmp_r = receipt_path + ".tmp"
         Path(tmp_r).write_text(json.dumps(rec, indent=2))
@@ -459,7 +497,25 @@ def run_self_test():
         assert diag_rec["diagnostics_only"] is True and not (td_p / "never_written.safetensors").exists()
         hb_rec = merge_diloco(str(td_p / "sc_base.safetensors"), [str(td_p / "sc_b1.safetensors")], str(td_p / "hb_out.safetensors"), hyperball_swa=True)
         assert hb_rec["hyperball_swa"] is True
-        print(json.dumps({"DILOCO_SELF_TEST": "PASS", "negative_tests": "PASS", "sr_test": "PASS", "staggered_base": "PASS", "norm_equalized_sqrt": "PASS", "cosine_gate": "PASS", "polar_cautious": "PASS", "split_cut_sparse_diag": "PASS", "hyperball_swa": "PASS", "rec": rec}, indent=2))
+        # Test persistent error-feedback SparseLoCo + CGAD staleness damping
+        ef_dir = td_p / "ef_buf"
+        st_save_file({"w": torch.zeros(16, dtype=torch.bfloat16)}, str(td_p / "ef_base.safetensors"))
+        st_save_file({"w": torch.cat([torch.ones(4), torch.full((12,), 0.05)]).bfloat16()}, str(td_p / "ef_b0.safetensors"))
+        merge_diloco(
+            str(td_p / "ef_base.safetensors"), [str(td_p / "ef_b0.safetensors")], str(td_p / "ef_out1.safetensors"),
+            outer_lr=1.0, outer_mom=0.0, sparse_k_frac=0.25, error_feedback_dir=str(ef_dir),
+        )
+        assert (ef_dir / "ef_worker_0.safetensors").exists()
+        with safe_open(str(ef_dir / "ef_worker_0.safetensors"), framework="pt", device="cpu") as fef:
+            ef_t = fef.get_tensor("w").float()
+            assert float(ef_t[4:].abs().mean().item()) > 0.03
+        cg_rec = merge_diloco(
+            str(td_p / "base.safetensors"), [str(td_p / "b1.safetensors"), str(td_p / "b2.safetensors")],
+            str(td_p / "cg_out.safetensors"), outer_lr=1.0, outer_mom=0.0,
+            weighting="uniform", branch_staleness=[0.0, 10.0], cgad_lambda=0.5,
+        )
+        assert cg_rec["branch_weights"][0] > 0.99 and cg_rec["branch_weights"][1] < 0.01
+        print(json.dumps({"DILOCO_SELF_TEST": "PASS", "negative_tests": "PASS", "sr_test": "PASS", "staggered_base": "PASS", "norm_equalized_sqrt": "PASS", "cosine_gate": "PASS", "polar_cautious": "PASS", "split_cut_sparse_diag": "PASS", "hyperball_swa": "PASS", "ef_sparseloco": "PASS", "cgad": "PASS", "rec": rec}, indent=2))
 
 
 def main():
@@ -487,6 +543,9 @@ def main():
     ap.add_argument("--diagnostics-only", action="store_true")
     ap.add_argument("--hyperball-swa", action="store_true")
     ap.add_argument("--snr-opt-lr", action="store_true")
+    ap.add_argument("--branch-staleness", nargs="+", type=float, default=None)
+    ap.add_argument("--cgad-lambda", type=float, default=0.0)
+    ap.add_argument("--error-feedback-dir", default=None)
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
@@ -501,6 +560,7 @@ def main():
         args.branch_tokens, args.weighting, args.min_cosine, args.allow_low_cosine,
         args.polar_cautious, args.sparse_k_frac, args.sparse_2bit, args.diagnostics_only,
         args.hyperball_swa, args.snr_opt_lr,
+        args.branch_staleness, args.cgad_lambda, args.error_feedback_dir,
     )
     print(json.dumps(rec, indent=2))
 

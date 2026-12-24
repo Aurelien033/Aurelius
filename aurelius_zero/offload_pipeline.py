@@ -246,7 +246,11 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
 
         # Credit-aware upgrade: GPU training when balance >= min_gpu_cu
         if bal >= float(cfg["min_gpu_cu"]):
-            pending_gpu = [j for j in queue["colab_gpu"] if j["id"] not in c_jobs]
+            pending_gpu = [
+                j for j in queue["colab_gpu"]
+                if j["id"] not in c_jobs
+                and (not j.get("chain_from") or c_jobs.get(j["chain_from"], {}).get("status") == "completed")
+            ]
             if pending_gpu:
                 job = pending_gpu[0]
                 jid = job["id"]

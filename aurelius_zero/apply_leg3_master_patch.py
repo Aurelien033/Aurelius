@@ -207,6 +207,48 @@ NEW_CUDA_TF32 = """    if device == "cuda":
 OLD_PIN_MEM = """            chunk = torch.from_numpy(np_chunk).to(device, non_blocking=True).long()"""
 NEW_PIN_MEM = """            chunk = (torch.from_numpy(np_chunk).pin_memory().to(device, non_blocking=True) if device == "cuda" else torch.from_numpy(np_chunk).to(device)).long()"""
 
+OLD_GDN2_FLA = """            if self.gdn2_decoupled:
+                k_sc = k.float() * (2.0 * torch.sigmoid(self.gdn2_erase(x).float())).view(B, T, self.nh, self.hd)
+                k_n2 = k_sc.pow(2).sum(dim=-1, keepdim=True)
+                c_sc = (1.95 / (beta.unsqueeze(-1) * k_n2).clamp_min(1e-6)).clamp(max=1.0).sqrt()
+                k = (k_sc * c_sc).to(x.dtype).contiguous()
+                v = (v * (2.0 * torch.sigmoid(self.gdn2_write(x))).view(B, T, self.nh, self.hd)).contiguous()"""
+
+NEW_GDN2_FLA = """            if self.gdn2_decoupled:
+                _er = 4.0 * torch.tanh(self.gdn2_erase(x).float() / 4.0)
+                _wr = 4.0 * torch.tanh(self.gdn2_write(x).float() / 4.0)
+                k_sc = k.float() * (2.0 * torch.sigmoid(_er)).view(B, T, self.nh, self.hd)
+                k_n2 = k_sc.pow(2).sum(dim=-1, keepdim=True)
+                c_sc = (1.95 / (beta.unsqueeze(-1) * k_n2).clamp_min(1e-6)).clamp(max=1.0).sqrt()
+                k = (k_sc * c_sc).to(x.dtype).contiguous()
+                v = (v * (2.0 * torch.sigmoid(_wr)).view(B, T, self.nh, self.hd).to(v.dtype)).contiguous()"""
+
+OLD_GDN2_PY = """        if self.gdn2_decoupled:
+            k = k * (2.0 * torch.sigmoid(self.gdn2_erase(x).float())).view(B, T, self.nh, self.hd).transpose(1, 2)
+            k_n2 = k.pow(2).sum(dim=-1, keepdim=True)
+            k = k * (1.95 / (beta.unsqueeze(-1) * k_n2).clamp_min(1e-6)).clamp(max=1.0).sqrt()
+            v = v * (2.0 * torch.sigmoid(self.gdn2_write(x).float())).view(B, T, self.nh, self.hd).transpose(1, 2)"""
+
+NEW_GDN2_PY = """        if self.gdn2_decoupled:
+            _er = 4.0 * torch.tanh(self.gdn2_erase(x).float() / 4.0)
+            _wr = 4.0 * torch.tanh(self.gdn2_write(x).float() / 4.0)
+            k = k * (2.0 * torch.sigmoid(_er)).view(B, T, self.nh, self.hd).transpose(1, 2)
+            k_n2 = k.pow(2).sum(dim=-1, keepdim=True)
+            k = k * (1.95 / (beta.unsqueeze(-1) * k_n2).clamp_min(1e-6)).clamp(max=1.0).sqrt()
+            v = v * (2.0 * torch.sigmoid(_wr)).view(B, T, self.nh, self.hd).transpose(1, 2)"""
+
+OLD_XHC_STATIC = """            return torch.einsum("ij,btjd->btid", T_mat.to(streams.dtype), streams) + torch.einsum("n,btd->btnd", hp_post_base.to(streams.dtype), delta)"""
+NEW_XHC_STATIC = """            _out = torch.einsum("ij,btjd->btid", T_mat.to(streams.dtype), streams) + torch.einsum("n,btd->btnd", hp_post_base.to(streams.dtype), delta)
+            _r_in = streams.float().pow(2).mean(dim=(-2, -1), keepdim=True).sqrt().clamp_min(1e-6)
+            _r_out = _out.float().pow(2).mean(dim=(-2, -1), keepdim=True).sqrt().clamp_min(1e-6)
+            return _out * (2.5 * _r_in / _r_out).clamp(max=1.0).to(_out.dtype)"""
+
+OLD_XHC_DYN = """        return torch.einsum("btij,btjd->btid", T_mat.to(streams.dtype), streams) + torch.einsum("btn,btd->btnd", hpost, delta)"""
+NEW_XHC_DYN = """        _out = torch.einsum("btij,btjd->btid", T_mat.to(streams.dtype), streams) + torch.einsum("btn,btd->btnd", hpost, delta)
+        _r_in = streams.float().pow(2).mean(dim=(-2, -1), keepdim=True).sqrt().clamp_min(1e-6)
+        _r_out = _out.float().pow(2).mean(dim=(-2, -1), keepdim=True).sqrt().clamp_min(1e-6)
+        return _out * (2.5 * _r_in / _r_out).clamp(max=1.0).to(_out.dtype)"""
+
 OLD_OPT_STEP = """                else:
                     buf.mul_(self.momentum).add_(g)
                     upd = orth_fn(g + self.momentum * buf, steps=steps)
@@ -291,6 +333,10 @@ def apply_patch(target: Path) -> dict:
         ("muon_sr_fastpath", OLD_MUON_SR_FASTPATH, NEW_MUON_SR_FASTPATH),
         ("cuda_tf32_epilogue", OLD_CUDA_TF32, NEW_CUDA_TF32),
         ("pinned_h2d_shard", OLD_PIN_MEM, NEW_PIN_MEM),
+        ("gdn2_smooth_cap_fla", OLD_GDN2_FLA, NEW_GDN2_FLA),
+        ("gdn2_smooth_cap_py", OLD_GDN2_PY, NEW_GDN2_PY),
+        ("xhc_lcmhc_guard_static", OLD_XHC_STATIC, NEW_XHC_STATIC),
+        ("xhc_lcmhc_guard_dyn", OLD_XHC_DYN, NEW_XHC_DYN),
     ]
     out = src
     for label, old, new in replacements:

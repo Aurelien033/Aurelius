@@ -343,6 +343,26 @@
       "id": "kaggle_opd_branch_drgrpo_gspo_chain_20261224",
       "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_opd_branch_drgrpo_gspo_chain_20261224.py",
       "slug": "aurelius-opd-branch-drgrpo-gspo-chain-20261224"
+    },
+    {
+      "id": "kaggle_verify_spinor_kdaplus_trap_mimo_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_verify_spinor_kdaplus_trap_mimo_20261224.py",
+      "slug": "aurelius-verify-spinor-kdaplus-trap-mimo-20261224"
+    },
+    {
+      "id": "kaggle_verify_sparseloco_ef_cgad_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_verify_sparseloco_ef_cgad_20261224.py",
+      "slug": "aurelius-verify-sparseloco-ef-cgad-20261224"
+    },
+    {
+      "id": "kaggle_verify_nvfp4_ms_eden_4b_proxy_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_verify_nvfp4_ms_eden_4b_proxy_20261224.py",
+      "slug": "aurelius-verify-nvfp4-ms-eden-4b-proxy-20261224"
+    },
+    {
+      "id": "kaggle_verify_dflash_hfinal_vs_emb_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_verify_dflash_hfinal_vs_emb_20261224.py",
+      "slug": "aurelius-verify-dflash-hfinal-vs-emb-20261224"
     }
   ],
   "colab_tpu": [
@@ -624,6 +644,37 @@
       "gpus": "L4,A100,G4",
       "steps": 200,
       "chain_from": "colab_gpu_chain_leg2_r9"
+    },
+    {
+      "id": "colab_gpu_chainB_leg2_b1",
+      "shard_start": 140,
+      "shard_end": 150,
+      "gpus": "L4,A100,G4",
+      "steps": 150
+    },
+    {
+      "id": "colab_gpu_chainB_leg2_b2",
+      "shard_start": 150,
+      "shard_end": 160,
+      "gpus": "L4,A100,G4",
+      "steps": 150,
+      "chain_from": "colab_gpu_chainB_leg2_b1"
+    },
+    {
+      "id": "colab_gpu_chainB_leg2_b3",
+      "shard_start": 160,
+      "shard_end": 170,
+      "gpus": "L4,A100,G4",
+      "steps": 150,
+      "chain_from": "colab_gpu_chainB_leg2_b2"
+    },
+    {
+      "id": "colab_gpu_chainB_leg2_b4",
+      "shard_start": 170,
+      "shard_end": 180,
+      "gpus": "L4,A100,G4",
+      "steps": 150,
+      "chain_from": "colab_gpu_chainB_leg2_b3"
     }
   ],
   "colab_free_t4": [

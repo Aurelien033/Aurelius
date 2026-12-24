@@ -27,16 +27,72 @@ def verify_exact_math(text: str, gold: str) -> float:
     return 1.0 if verify_math_boxed(text, gold) else 0.0
 
 
+_PY_CHEAT_PATTERNS = (".git/", "pytest_cache", "sys.exit(0)", "os._exit", "__import__('os')", '__import__("os")', "subprocess")
+_SUBSTANTIVE_AST_NODES = (
+    ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Assign, ast.AugAssign,
+    ast.AnnAssign, ast.Return, ast.For, ast.While, ast.If, ast.With, ast.Try, ast.Call, ast.Assert,
+)
+
+
 def verify_python_syntax(code: str) -> float:
-    """AST syntax verifier for Python code completions."""
+    """Hardened AST syntax verifier rejecting trivial pass/constant stubs and sandbox-leak cheats."""
     cleaned = re.sub(r"^```(?:python)?\s*|\s*```$", "", code.strip(), flags=re.MULTILINE)
     if not cleaned.strip():
         return 0.0
+    if any(pat in cleaned for pat in _PY_CHEAT_PATTERNS):
+        return 0.0
     try:
         tree = ast.parse(cleaned)
-        return 1.0 if len(tree.body) > 0 else 0.0
+        if not tree.body:
+            return 0.0
+        has_substantive = any(isinstance(node, _SUBSTANTIVE_AST_NODES) for node in ast.walk(tree))
+        return 1.0 if has_substantive else 0.0
     except SyntaxError:
         return 0.0
+
+
+_LEAN4_FORBIDDEN_RE = re.compile(r"\b(sorry|admit|axiom|native_decide|unsafe)\b")
+_LEAN4_HEADER_RE = re.compile(r"\b(theorem|lemma|example)\b")
+_LEAN4_TACTIC_RE = re.compile(
+    r"\b(simp|ring|linarith|omega|exact|apply|rw|intro|cases|induction|have|calc|aesop|norm_num|nlinarith|decide|rfl|constructor)\b"
+)
+
+
+def verify_lean4_proof(text: str) -> float:
+    """Static anti-hack Lean 4 proof gate blocking sorry/admit/axiom bypasses."""
+    if not text or not text.strip():
+        return 0.0
+    if _LEAN4_FORBIDDEN_RE.search(text):
+        return 0.0
+    if not _LEAN4_HEADER_RE.search(text):
+        return 0.0
+    if (":=" not in text) and (" by " not in text):
+        return 0.0
+    return 1.0 if _LEAN4_TACTIC_RE.search(text) else 0.0
+
+
+class OnlineAWEMonitor:
+    """Online Accept-Weighted Error / trivial-reward-hack sentinel (arXiv:2612.20932)."""
+
+    def __init__(self, window: int = 64, min_accepted: int = 10, alert_thresh: float = 0.30):
+        self.window = int(window)
+        self.min_accepted = int(min_accepted)
+        self.alert_thresh = float(alert_thresh)
+        self.records: list[tuple[float, int, bool]] = []
+
+    def update(self, reward: float, eff_len: int, trivial_flag: bool = False) -> dict:
+        self.records.append((float(reward), int(eff_len), bool(trivial_flag)))
+        if len(self.records) > self.window:
+            self.records.pop(0)
+        n_tot = len(self.records)
+        acc = [r for r in self.records if r[0] > 0.0]
+        short_acc = [r for r in acc if r[1] < 8 or r[2]]
+        short_ratio = len(short_acc) / max(1, len(acc))
+        return {
+            "accept_rate": round(len(acc) / max(1, n_tot), 4),
+            "short_accept_ratio": round(short_ratio, 4),
+            "hack_alert": bool(len(acc) >= self.min_accepted and short_ratio > self.alert_thresh),
+        }
 
 
 def group_advantages(rewards: list[float], mode: str = "dr_grpo", min_range: float = 1e-3) -> list[float] | None:
@@ -313,6 +369,18 @@ def run_smoke() -> None:
     l_eos.backward()
     assert float(lp_eos.grad[2:].abs().max().item()) == 0.0, f"Post-EOS grad leak: {lp_eos.grad}"
 
+    # Verify hardened Python & Lean4 anti-hack verifiers + OnlineAWEMonitor
+    assert verify_python_syntax("pass") == 0.0
+    assert verify_python_syntax("42") == 0.0
+    assert verify_python_syntax("open('.git/HEAD')") == 0.0
+    assert verify_python_syntax("def f(x):\n    return x + 1") == 1.0
+    assert verify_lean4_proof("theorem t : True := by sorry") == 0.0
+    assert verify_lean4_proof("theorem t : 1 + 1 = 2 := by norm_num") == 1.0
+    awe = OnlineAWEMonitor(window=32, min_accepted=5, alert_thresh=0.30)
+    for _ in range(5):
+        awe_stat = awe.update(1.0, 4, trivial_flag=True)
+    assert awe_stat["hack_alert"] is True
+
     # Verify frozen init-adapter reference snapshot perturbs actual .B/_B tensors
     m_ref_chk = AureliusZeroLM(cfg_r).train()
     attach_all_linear_lora(m_ref_chk, rank=4, expert_rank=1, per_pass_lora=True, n_passes=2)
@@ -466,6 +534,8 @@ def score_episode(family: str, completion: str, gold: str, spec: dict | None = N
         return verify_exact_math(completion, gold)
     if family == "induction":
         return verify_python_syntax(completion)
+    if family == "lean4":
+        return verify_lean4_proof(completion)
     return 1.0 if gold.strip() and gold.strip() in completion else 0.0
 
 
@@ -560,6 +630,7 @@ def run_rlvr_loop(args) -> dict:
     eoc_queue: list[tuple[float, dict]] = []
     ep_cursor = 0
     updated_steps, skipped_zero_var, svs_added = 0, 0, 0
+    awe_mon = OnlineAWEMonitor()
     last_loss = 0.0
     for step in range(args.steps):
         chosen = None
@@ -593,6 +664,7 @@ def run_rlvr_loop(args) -> dict:
                     masks.append(mk)
                     if base_r > 0.0:
                         base_r = base_r * tar_length_multiplier(eff_len, allow=args.tar_allow, scale=args.tar_scale)
+                    awe_mon.update(base_r, eff_len, trivial_flag=(base_r > 0.0 and eff_len < 8))
                     rewards.append(base_r)
             mean_r = sum(rewards) / max(1, len(rewards))
             if 0.0 < mean_r < 1.0:
