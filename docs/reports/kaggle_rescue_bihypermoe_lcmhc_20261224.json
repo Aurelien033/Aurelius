@@ -1,0 +1,35 @@
+{
+  "experiment": "kaggle_rescue_bihypermoe_lcmhc_20261224",
+  "device": "cuda",
+  "data_source": "train_0025.bin",
+  "arms": [
+    {
+      "arm": "indep_moe_base",
+      "elapsed_s": 96.91,
+      "val_loss_p1": 4.4388,
+      "val_loss_p2": 4.4365,
+      "val_loss_p3": 4.4775
+    },
+    {
+      "arm": "failed_hypermoe_4layer",
+      "elapsed_s": 140.74,
+      "val_loss_p1": 4.845,
+      "val_loss_p2": 4.756,
+      "val_loss_p3": 4.7678
+    },
+    {
+      "arm": "rescue_bihypermoe_orth",
+      "elapsed_s": 133.67,
+      "val_loss_p1": 4.7234,
+      "val_loss_p2": 4.6832,
+      "val_loss_p3": 4.6981
+    },
+    {
+      "arm": "rescue_bihypermoe_lcmhc",
+      "elapsed_s": 139.61,
+      "val_loss_p1": 4.3526,
+      "val_loss_p2": 4.2134,
+      "val_loss_p3": 4.3674
+    }
+  ]
+}

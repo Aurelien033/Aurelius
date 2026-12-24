@@ -70,6 +70,7 @@ class LoRAMuon:
         pinv_rtol: float = 1e-2,
         rank_norm_kl: bool = False,
         project_normal_block: bool = True,
+        use_csg_pe5: bool = False,
     ):
         from train_stage3_opd import BatchedLoRAExperts, LoRALinear, PassAwareLoRALinear
 
@@ -80,6 +81,7 @@ class LoRAMuon:
         self.gamma = float(gamma)
         self.pinv_rtol = float(pinv_rtol)
         self.project_normal_block = bool(project_normal_block)
+        self.use_csg_pe5 = bool(use_csg_pe5)
         self.pairs: list[dict] = []
         seen: set[int] = set()
 
@@ -235,7 +237,11 @@ class LoRAMuon:
             Kmat[:, :kL, :kR] = C00
             Kmat[:, :kL, kR:] = (sRp.unsqueeze(-1) * vhRp).transpose(-1, -2)
             Kmat[:, kL:, :kR] = sLp.unsqueeze(-1) * vhLp
-            S = _soft_msign_svd(Kmat, gamma=self.gamma)
+            if self.use_csg_pe5 and self.gamma == 0.0:
+                from failure_rescue_inventions_v5 import certified_schatten_polar
+                S = certified_schatten_polar(Kmat, steps=5)
+            else:
+                S = _soft_msign_svd(Kmat, gamma=self.gamma)
             if self.project_normal_block:
                 S[:, kL:, kR:] = 0.0
 

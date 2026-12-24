@@ -19,14 +19,20 @@ SSH_ID_PUB = "/home/aurelien033/.ssh/id_ed25519.pub"
 
 REMOTE_DRIVER = r'''import json, os, subprocess, sys, time
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+import importlib.util
 import torch
+torch.backends.cuda.matmul.allow_tf32 = True
+torch._dynamo.config.cache_size_limit = 64
+torch._dynamo.config.recompile_limit = 32
 
 t0 = time.time()
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "safetensors", "flash-linear-attention"], check=True)
 cap = torch.cuda.get_device_capability(0)
 vram_gib = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
 use_fp8 = False
-if vram_gib >= 50.0:
+if vram_gib >= 75.0:
+    mbs, ga, use_act_ckpt, use_compile, use_offload, use_fp8_muon = "16", "2", False, True, False, False
+elif vram_gib >= 50.0:
     mbs, ga, use_act_ckpt, use_compile, use_offload, use_fp8_muon = "8", "4", False, True, False, False
 elif vram_gib >= 26.0:
     mbs, ga, use_act_ckpt, use_compile, use_offload, use_fp8_muon = "4", "8", True, True, False, True
@@ -74,6 +80,8 @@ if use_fp8_muon:
     cmd.append("--fp8-muon-state")
 if use_fp8:
     cmd.append("--fp8")
+if importlib.util.find_spec("liger_kernel") is not None:
+    cmd.append("--liger-ce")
 rc = subprocess.run(cmd).returncode
 with open("/content/diloco_remote.done", "w") as f:
     json.dump({"rc": rc, "elapsed_s": round(time.time() - t0, 1)}, f)
@@ -232,7 +240,7 @@ def main():
                     cand_sess = f"aur-diloco-r1-a{acct}-{gpu.lower()}-{int(time.time())}"
                     print(f"[diloco] Round {rnd}/{args.max_rounds}: trying colab{acct} new --gpu {gpu} -s {cand_sess}...", flush=True)
                     try:
-                        r = run_cli(cand_cli, ["new", "--gpu", gpu, "-s", cand_sess], check=False, timeout=120)
+                        r = run_cli(cand_cli, ["new", "--gpu", gpu, "-s", cand_sess], check=False, timeout=180)
                     except subprocess.TimeoutExpired:
                         print(f"[diloco] colab{acct} {gpu} alloc timed out after 120s; cleaning up...", flush=True)
                         run_cli(cand_cli, ["stop", "-s", cand_sess], check=False, timeout=60)

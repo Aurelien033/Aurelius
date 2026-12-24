@@ -34,9 +34,15 @@ def main() -> None:
     ap.add_argument("--shard-start", type=int, default=0)
     ap.add_argument("--shard-end", type=int, default=10)
     ap.add_argument("--steps", type=int, default=400)
+    ap.add_argument("--chain-from", default=None)
+    ap.add_argument("--max-rounds", type=int, default=3)
     args = ap.parse_args()
 
     ckpt = latest_ckpt()
+    if args.chain_from:
+        cand = Path("/home/aurelien033/aurelius_zero/diloco_branches") / args.chain_from / "model.safetensors"
+        if cand.is_file():
+            ckpt = cand
     out_dir = Path("/home/aurelien033/aurelius_zero/diloco_branches") / args.job_id
     out_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -47,7 +53,7 @@ def main() -> None:
         "--steps", str(args.steps),
         "--init-ckpt", str(ckpt),
         "--out-dir", str(out_dir),
-        "--max-rounds", "1",
+        "--max-rounds", str(args.max_rounds),
     ]
     rc = subprocess.run(cmd).returncode
     res = {

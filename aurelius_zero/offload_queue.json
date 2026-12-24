@@ -273,6 +273,36 @@
       "id": "kaggle_rescue_orthoh16_proxmuloco_20261224",
       "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_rescue_orthoh16_proxmuloco_20261224.py",
       "slug": "aurelius-rescue-orthoh16-proxmuloco-20261224"
+    },
+    {
+      "id": "kaggle_pretrain_chain_k1k2_pn1_fp16_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_pretrain_chain_k1k2_pn1_fp16_20261224.py",
+      "slug": "aurelius-pretrain-chain-k1k2-pn1-fp16-20261224"
+    },
+    {
+      "id": "kaggle_pretrain_chain_v0_xsa_wavelet_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_pretrain_chain_v0_xsa_wavelet_20261224.py",
+      "slug": "aurelius-pretrain-chain-v0-xsa-wavelet-20261224"
+    },
+    {
+      "id": "kaggle_pretrain_chain_csg_preorth_gdn_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_pretrain_chain_csg_preorth_gdn_20261224.py",
+      "slug": "aurelius-pretrain-chain-csg-preorth-gdn-20261224"
+    },
+    {
+      "id": "kaggle_pretrain_chain_ortho_h16_cls_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_pretrain_chain_ortho_h16_cls_20261224.py",
+      "slug": "aurelius-pretrain-chain-ortho-h16-cls-20261224"
+    },
+    {
+      "id": "kaggle_pretrain_chain_bihypermoe_dsfcbr_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_pretrain_chain_bihypermoe_dsfcbr_20261224.py",
+      "slug": "aurelius-pretrain-chain-bihypermoe-dsfcbr-20261224"
+    },
+    {
+      "id": "kaggle_pretrain_chain_longctx_yarn_nope_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_pretrain_chain_longctx_yarn_nope_20261224.py",
+      "slug": "aurelius-pretrain-chain-longctx-yarn-nope-20261224"
     }
   ],
   "colab_tpu": [
@@ -389,6 +419,20 @@
       "preferred_acct": "2",
       "max_steps": 4000,
       "budget_s": 720
+    },
+    {
+      "id": "colab_tpu_v0_pass_xsa_wavelet",
+      "suite": "v0_pass_xsa_wavelet_tpu",
+      "preferred_acct": "1",
+      "max_steps": 4000,
+      "budget_s": 720
+    },
+    {
+      "id": "colab_tpu_lcmhc_preorth_cfpcs",
+      "suite": "lcmhc_preorth_cfpcs_tpu",
+      "preferred_acct": "2",
+      "max_steps": 4000,
+      "budget_s": 720
     }
   ],
   "colab_gpu": [
@@ -447,6 +491,53 @@
       "shard_end": 80,
       "gpus": "A100,L4,G4",
       "steps": 100
+    },
+    {
+      "id": "colab_gpu_chain_leg2_r1",
+      "shard_start": 40,
+      "shard_end": 50,
+      "gpus": "A100,L4,G4",
+      "steps": 100
+    },
+    {
+      "id": "colab_gpu_chain_leg2_r2",
+      "shard_start": 50,
+      "shard_end": 60,
+      "gpus": "A100,L4,G4",
+      "steps": 100,
+      "chain_from": "colab_gpu_chain_leg2_r1"
+    },
+    {
+      "id": "colab_gpu_chain_leg2_r3",
+      "shard_start": 60,
+      "shard_end": 70,
+      "gpus": "A100,L4,G4",
+      "steps": 100,
+      "chain_from": "colab_gpu_chain_leg2_r2"
+    },
+    {
+      "id": "colab_gpu_chain_leg2_r4",
+      "shard_start": 70,
+      "shard_end": 80,
+      "gpus": "A100,L4,G4",
+      "steps": 100,
+      "chain_from": "colab_gpu_chain_leg2_r3"
+    },
+    {
+      "id": "colab_gpu_chain_leg2_r5",
+      "shard_start": 80,
+      "shard_end": 90,
+      "gpus": "A100,L4,G4",
+      "steps": 100,
+      "chain_from": "colab_gpu_chain_leg2_r4"
+    },
+    {
+      "id": "colab_gpu_chain_leg2_r6",
+      "shard_start": 90,
+      "shard_end": 100,
+      "gpus": "A100,L4,G4",
+      "steps": 100,
+      "chain_from": "colab_gpu_chain_leg2_r5"
     }
   ],
   "colab_free_t4": [

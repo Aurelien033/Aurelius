@@ -205,7 +205,7 @@ def trust_gated_gspo_cispo_loss(
         gspo_obj = torch.maximum(torch.minimum(r_seq * adv_f, r_seq_clip * adv_f), floor_t)
         active_gate = (r_tok.detach() >= outer_low).float()
 
-    loss_gspo = -gspo_obj * (tok_count / float(denom)) if denom is not None else -gspo_obj
+    loss_gspo = -gspo_obj
     tw = torch.ones_like(r_tok) if token_weights is None else token_weights.detach().float()
     w_cispo = r_tok.detach().clamp(1.0 - eps_low, 1.0 + eps_high) * active_gate * tw
     loss_cispo = -(w_cispo * adv_f * logp_tok * m).sum() / (float(denom) if denom is not None else tok_count)
@@ -540,7 +540,7 @@ def run_rlvr_loop(args) -> dict:
         )
     else:
         opt = torch.optim.AdamW(trainable_params, lr=args.lr)
-    rollout_passes = min(2, max(1, cfg.loop_passes))
+    rollout_passes = max(1, cfg.loop_passes)
     ppo_epochs = max(1, int(getattr(args, "ppo_epochs", 3)))
     adv_mode = getattr(args, "adv_mode", "dr_grpo")
     len_norm = getattr(args, "len_norm", "dapo_tok")
@@ -704,7 +704,7 @@ def run_rlvr_loop(args) -> dict:
         meta={"lora_rank": lora_rank, "expert_rank": expert_rank, "per_pass_lora": per_pass_lora, "n_passes": n_passes_ad},
     ) if args.out_adapter is not None else 0
     out = {
-        "STAGE3_RLVR_REAL_LOOP_PASS": True,
+        "STAGE3_RLVR_REAL_LOOP_PASS": bool(updated_steps > 0),
         "device": device,
         "loss_mode": args.loss_mode,
         "ppo_epochs": ppo_epochs,

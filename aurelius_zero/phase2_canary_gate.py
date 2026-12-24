@@ -33,6 +33,7 @@ def evaluate_canary(
     leg1_final_loss: float,
     min_steps: int = 20,
     min_tps: float = 1800.0,
+    strict_telemetry: bool = False,
     ckpt_dir: Path | None = None,
     val_shard: Path | None = None,
 ) -> dict:
@@ -79,16 +80,19 @@ def evaluate_canary(
 
     # Gate 3: Core sigma_max bounds
     smax = geom_info.get("core_max_sigma_max", canary[-1].get("core_max_sigma_max"))
-    if smax is None:
-        g3_ok = True  # Not logged on metric row; evaluated when ckpt_dir is supplied
+    smax_present = smax is not None
+    if not smax_present:
+        g3_ok = not strict_telemetry
     else:
         g3_ok = 5.0 <= float(smax) <= 12.5
 
     # Gate 4: Router health
     r_ent = canary[-1].get("router_ent", canary[-1].get("routing_entropy"))
     r_skew = canary[-1].get("max_load_skew", canary[-1].get("router_max_skew"))
-    g4_ok = (True if r_ent is None else float(r_ent) >= 0.85) and (
-        True if r_skew is None else float(r_skew) <= 2.5
+    router_present = (r_ent is not None) or (r_skew is not None)
+    g4_ok = (
+        (not strict_telemetry if r_ent is None else float(r_ent) >= 0.85)
+        and (True if r_skew is None else float(r_skew) <= 2.5)
     )
 
     # Gate 5: GB10 throughput and VRAM
@@ -111,8 +115,8 @@ def evaluate_canary(
             "split_cut_p0_active_frac": sc_p0,
             "split_cut_p1_active_frac": sc_p1,
         },
-        "core_sigma_bounds": {"pass": g3_ok, "core_max_sigma_max": smax},
-        "router_health": {"pass": g4_ok, "router_ent": r_ent, "max_load_skew": r_skew},
+        "core_sigma_bounds": {"pass": g3_ok, "core_max_sigma_max": smax, "telemetry_present": smax_present},
+        "router_health": {"pass": g4_ok, "router_ent": r_ent, "max_load_skew": r_skew, "telemetry_present": router_present},
         "gb10_throughput_and_vram": {
             "pass": g5_ok,
             "peak_gib_max": round(peak_max, 2),
@@ -186,6 +190,7 @@ def main() -> None:
     ap.add_argument("--gate-out", type=Path, default=DEFAULT_GATE_OUT)
     ap.add_argument("--min-steps", type=int, default=20)
     ap.add_argument("--min-tps", type=float, default=1800.0)
+    ap.add_argument("--strict-telemetry", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
@@ -198,6 +203,7 @@ def main() -> None:
         leg1_final_loss=args.leg1_final_loss,
         min_steps=args.min_steps,
         min_tps=args.min_tps,
+        strict_telemetry=args.strict_telemetry,
         ckpt_dir=args.ckpt_dir,
         val_shard=args.val_shard,
     )

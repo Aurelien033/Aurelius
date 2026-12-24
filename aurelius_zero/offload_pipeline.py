@@ -258,7 +258,7 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
                     "--job-id", jid, "--acct", acct, "--gpus", job["gpus"],
                     "--shard-start", str(job["shard_start"]), "--shard-end", str(job["shard_end"]),
                     "--steps", str(job.get("steps", 400)),
-                ]
+                ] + (["--chain-from", job["chain_from"]] if job.get("chain_from") else [])
                 with open(log_p, "w") as lf:
                     proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
                 c_jobs[jid] = {"status": "running", "mode": "gpu", "acct": acct, "pid": proc.pid, "log_path": str(log_p), "started_at": now}

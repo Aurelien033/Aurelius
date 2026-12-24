@@ -108,6 +108,8 @@ def merge_diloco(
     sparse_k_frac: float = 0.0,
     sparse_2bit: bool = False,
     diagnostics_only: bool = False,
+    hyperball_swa: bool = False,
+    snr_opt_lr: bool = False,
 ):
     n = len(branch_paths)
     assert n >= 1, "Need at least 1 branch"
@@ -193,6 +195,7 @@ def merge_diloco(
                     continue
                 tb_f = tb.float()
                 deltas = []
+                branch_tensors_f = []
                 for bi, fb in enumerate(f_branches):
                     t_br = fb.get_tensor(branch_maps[bi][ck])
                     if t_br.shape != tb.shape:
@@ -205,6 +208,8 @@ def merge_diloco(
                     else:
                         ref_f = tb_f
                     br_f = t_br.float()
+                    if hyperball_swa:
+                        branch_tensors_f.append(br_f)
                     if ck.endswith(".split_cut"):
                         fin_both = torch.isfinite(br_f) & torch.isfinite(ref_f)
                         d = torch.where(fin_both, ref_f - br_f, torch.zeros_like(ref_f))
@@ -212,7 +217,7 @@ def merge_diloco(
                         d = ref_f - br_f
                         if not torch.isfinite(d).all():
                             raise ValueError(f"Non-finite delta in branch {bi} tensor {k}")
-                    if sparse_k_frac > 0.0 and not ck.endswith(".split_cut"):
+                    if sparse_k_frac > 0.0 and not ck.endswith(".split_cut") and not hyperball_swa:
                         d = _sparse_compress_delta(d, sparse_k_frac, use_2bit=sparse_2bit)
                     branch_l2[bi] += float(d.pow(2).sum().item())
                     deltas.append(d)
@@ -221,29 +226,53 @@ def merge_diloco(
                         pair_dots[(i, j)] += float((deltas[i] * deltas[j]).sum().item())
                 if diagnostics_only:
                     continue
-                avg_d = sum(w * s * d for w, s, d in zip(weights, delta_scales, deltas))
-                is_round1 = (ck not in prev_v) and (k not in prev_v)
-                if ck in prev_v:
-                    v = prev_v[ck]
-                elif k in prev_v:
-                    v = prev_v[k]
+                if hyperball_swa:
+                    if ck.endswith(".split_cut"):
+                        fin_base = torch.isfinite(tb_f)
+                        num = torch.zeros_like(tb_f)
+                        den = torch.zeros_like(tb_f)
+                        for w, br_f in zip(weights, branch_tensors_f):
+                            m = torch.isfinite(br_f) & fin_base
+                            num = num + torch.where(m, w * br_f, torch.zeros_like(tb_f))
+                            den = den + m.float() * w
+                        m_t = torch.where(fin_base & (den > 0), num / den.clamp(min=1e-12), tb_f)
+                    else:
+                        w_lin = sum(w * br_f for w, br_f in zip(weights, branch_tensors_f))
+                        is_matrix = tb.ndim in (2, 3) and not any(t in ck for t in ("emb", "head", "router", "xhc", "log_h", "engram"))
+                        if is_matrix:
+                            tgt_r = sum(w * br_f.norm(dim=(-2, -1), keepdim=True) for w, br_f in zip(weights, branch_tensors_f))
+                            lin_r = w_lin.norm(dim=(-2, -1), keepdim=True).clamp(min=1e-12)
+                            m_t = w_lin * (tgt_r / lin_r)
+                        else:
+                            m_t = w_lin
                 else:
-                    v = torch.zeros_like(avg_d)
-                if v.shape != avg_d.shape:
-                    raise ValueError(f"Outer state shape mismatch for {ck}: {tuple(v.shape)} != {tuple(avg_d.shape)}")
-                v = v.float()
-                v = outer_mom * v + avg_d
-                new_v[ck] = v.bfloat16() if v.numel() > 0 else v
-                nesterov_d = avg_d if is_round1 else (avg_d + outer_mom * v)
-                if polar_cautious and tb.ndim in (2, 3) and not any(t in ck for t in ("emb", "head", "router", "xhc", "log_h", "engram")):
-                    raw_u = nesterov_d
-                    u_hat = _polar_express_5(raw_u, steps=5)
-                    caut = (u_hat * avg_d > 0).float()
-                    u_tilde = u_hat * (caut / (caut.mean() + 1e-3))
-                    scale = raw_u.pow(2).mean().sqrt() / (u_tilde.pow(2).mean().sqrt() + 1e-8)
-                    m_t = tb_f - outer_lr * scale * u_tilde
-                else:
-                    m_t = tb_f - outer_lr * nesterov_d
+                    avg_d = sum(w * s * d for w, s, d in zip(weights, delta_scales, deltas))
+                    is_round1 = (ck not in prev_v) and (k not in prev_v)
+                    if ck in prev_v:
+                        v = prev_v[ck]
+                    elif k in prev_v:
+                        v = prev_v[k]
+                    else:
+                        v = torch.zeros_like(avg_d)
+                    if v.shape != avg_d.shape:
+                        raise ValueError(f"Outer state shape mismatch for {ck}: {tuple(v.shape)} != {tuple(avg_d.shape)}")
+                    v = v.float()
+                    v = outer_mom * v + avg_d
+                    new_v[ck] = v.bfloat16() if v.numel() > 0 else v
+                    nesterov_d = avg_d if is_round1 else (avg_d + outer_mom * v)
+                    eff_lr = outer_lr
+                    if snr_opt_lr and n >= 2:
+                        # Streaming per-step estimate not available mid-tensor; use outer_lr unless pre-computed
+                        eff_lr = outer_lr
+                    if polar_cautious and tb.ndim in (2, 3) and not any(t in ck for t in ("emb", "head", "router", "xhc", "log_h", "engram")):
+                        raw_u = nesterov_d
+                        u_hat = _polar_express_5(raw_u, steps=5)
+                        caut = (u_hat * avg_d > 0).float()
+                        u_tilde = u_hat * (caut / (caut.mean() + 1e-3))
+                        scale = raw_u.pow(2).mean().sqrt() / (u_tilde.pow(2).mean().sqrt() + 1e-8)
+                        m_t = tb_f - eff_lr * scale * u_tilde
+                    else:
+                        m_t = tb_f - eff_lr * nesterov_d
                 if not ck.endswith(".split_cut") and not torch.isfinite(m_t).all():
                     raise ValueError(f"Non-finite merged tensor {k}")
                 if tb.dtype == torch.float32:
@@ -265,6 +294,19 @@ def merge_diloco(
     mean_cos = round(sum(pairwise_cosines.values()) / max(1, len(pairwise_cosines)), 6) if pairwise_cosines else None
     implied_nsr = round(1.0 / mean_cos - 1.0, 4) if (mean_cos is not None and mean_cos > 1e-6) else None
     rec_max_lr = round(min(1.5, 2.0 * max(0.0, mean_cos)), 4) if mean_cos is not None else None
+    snr_opt = round(max(0.05, min(1.0, (n * max(0.0, mean_cos)) / max(1e-6, 1.0 + (n - 1) * max(0.0, mean_cos)))), 4) if (mean_cos is not None and n >= 2) else None
+    if snr_opt_lr and snr_opt is not None and not diagnostics_only and not hyperball_swa:
+        # Re-run merge using exact SNR-optimal outer_lr when requested
+        return merge_diloco(
+            base_path, branch_paths, out_path, outer_lr=snr_opt, outer_mom=outer_mom,
+            outer_state_path=outer_state_path, receipt_path=receipt_path,
+            expected_base_sha256=expected_base_sha256, stochastic_rounding=stochastic_rounding,
+            sr_seed=sr_seed, branch_base_paths=branch_base_paths, branch_weights=branch_weights,
+            expected_branch_base_sha256s=expected_branch_base_sha256s, branch_tokens=branch_tokens,
+            weighting=weighting, min_cosine=min_cosine, allow_low_cosine=allow_low_cosine,
+            polar_cautious=polar_cautious, sparse_k_frac=sparse_k_frac, sparse_2bit=sparse_2bit,
+            diagnostics_only=False, hyperball_swa=False, snr_opt_lr=False,
+        )
     if n >= 2 and min_cosine > -1.0 and mean_cos is not None and mean_cos < min_cosine and not allow_low_cosine:
         raise ValueError(f"DiLoCo cosine safety gate tripped: mean_pairwise_cosine={mean_cos:.6f} < min_cosine={min_cosine:.6f}")
 
@@ -304,6 +346,8 @@ def merge_diloco(
         "mean_pairwise_cosine": mean_cos,
         "implied_nsr": implied_nsr,
         "recommended_max_outer_lr": rec_max_lr,
+        "snr_optimal_outer_lr": snr_opt,
+        "hyperball_swa": bool(hyperball_swa),
         "polar_cautious": bool(polar_cautious),
         "sparse_k_frac": float(sparse_k_frac),
         "sparse_2bit": bool(sparse_2bit),
@@ -413,7 +457,9 @@ def run_self_test():
             assert torch.isinf(sc_out[1]) and torch.isfinite(sc_out[0])
         diag_rec = merge_diloco(str(td_p / "sc_base.safetensors"), [str(td_p / "sc_b1.safetensors")], str(td_p / "never_written.safetensors"), diagnostics_only=True)
         assert diag_rec["diagnostics_only"] is True and not (td_p / "never_written.safetensors").exists()
-        print(json.dumps({"DILOCO_SELF_TEST": "PASS", "negative_tests": "PASS", "sr_test": "PASS", "staggered_base": "PASS", "norm_equalized_sqrt": "PASS", "cosine_gate": "PASS", "polar_cautious": "PASS", "split_cut_sparse_diag": "PASS", "rec": rec}, indent=2))
+        hb_rec = merge_diloco(str(td_p / "sc_base.safetensors"), [str(td_p / "sc_b1.safetensors")], str(td_p / "hb_out.safetensors"), hyperball_swa=True)
+        assert hb_rec["hyperball_swa"] is True
+        print(json.dumps({"DILOCO_SELF_TEST": "PASS", "negative_tests": "PASS", "sr_test": "PASS", "staggered_base": "PASS", "norm_equalized_sqrt": "PASS", "cosine_gate": "PASS", "polar_cautious": "PASS", "split_cut_sparse_diag": "PASS", "hyperball_swa": "PASS", "rec": rec}, indent=2))
 
 
 def main():
@@ -439,6 +485,8 @@ def main():
     ap.add_argument("--sparse-k-frac", type=float, default=0.0)
     ap.add_argument("--sparse-2bit", action="store_true")
     ap.add_argument("--diagnostics-only", action="store_true")
+    ap.add_argument("--hyperball-swa", action="store_true")
+    ap.add_argument("--snr-opt-lr", action="store_true")
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
     if args.self_test:
@@ -452,6 +500,7 @@ def main():
         args.branch_bases, args.branch_weights, args.expected_branch_base_sha256s,
         args.branch_tokens, args.weighting, args.min_cosine, args.allow_low_cosine,
         args.polar_cautious, args.sparse_k_frac, args.sparse_2bit, args.diagnostics_only,
+        args.hyperball_swa, args.snr_opt_lr,
     )
     print(json.dumps(rec, indent=2))
 
