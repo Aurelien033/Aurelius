@@ -253,6 +253,26 @@
       "id": "kaggle_pretrain_aux_router_engram_20261223",
       "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_pretrain_aux_router_engram_20261223.py",
       "slug": "aurelius-pretrain-aux-router-engram-20261223"
+    },
+    {
+      "id": "kaggle_rescue_tbptd_phantom_fourier_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_rescue_tbptd_phantom_fourier_20261224.py",
+      "slug": "aurelius-rescue-tbptd-phantom-fourier-20261224"
+    },
+    {
+      "id": "kaggle_rescue_bihypermoe_lcmhc_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_rescue_bihypermoe_lcmhc_20261224.py",
+      "slug": "aurelius-rescue-bihypermoe-lcmhc-20261224"
+    },
+    {
+      "id": "kaggle_rescue_csg_polar_delayed_hb_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_rescue_csg_polar_delayed_hb_20261224.py",
+      "slug": "aurelius-rescue-csg-polar-delayed-hb-20261224"
+    },
+    {
+      "id": "kaggle_rescue_orthoh16_proxmuloco_20261224",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_rescue_orthoh16_proxmuloco_20261224.py",
+      "slug": "aurelius-rescue-orthoh16-proxmuloco-20261224"
     }
   ],
   "colab_tpu": [

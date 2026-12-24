@@ -196,13 +196,13 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
         log_p = Path(jinfo["log_path"])
         txt = log_p.read_text(errors="replace") if log_p.exists() else ""
         res_line = [ln for ln in txt.splitlines() if ln.startswith("RESULT_JSON:")]
-        if res_line:
-            payload = json.loads(res_line[-1].split("RESULT_JSON:", 1)[1])
+        payload = json.loads(res_line[-1].split("RESULT_JSON:", 1)[1]) if res_line else None
+        if payload is not None and int(payload.get("rc", 0)) == 0 and "Allocation failed" not in txt:
             REPORTS_DIR.mkdir(parents=True, exist_ok=True)
             (REPORTS_DIR / f"{jid}.json").write_text(json.dumps(payload, indent=2) + "\n")
             jinfo["status"] = "completed"
             jinfo["finished_at"] = now
-        elif any(k in txt for k in ("HTTP 503", "capacity", "Backend rejected", "timed out", "TimeoutError", "ConnectionClosed", "Runtime disconnected", "broken pipe")):
+        elif any(k in txt for k in ("HTTP 503", "capacity", "Backend rejected", "timed out", "TimeoutError", "ConnectionClosed", "Runtime disconnected", "broken pipe", "Allocation failed")):
             c_accts_acct = c_accts.setdefault(jinfo["acct"], {})
             if jinfo.get("mode") == "tpu":
                 c_accts_acct["prefer_t4_until"] = now + 1800.0
