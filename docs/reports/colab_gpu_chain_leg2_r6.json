@@ -1,0 +1,7 @@
+{
+  "job_id": "colab_gpu_chain_leg2_r6",
+  "acct": "1",
+  "rc": 0,
+  "init_ckpt": "/home/aurelien033/aurelius_zero/diloco_branches/colab_gpu_chain_leg2_r5/model.safetensors",
+  "out_dir": "/home/aurelien033/aurelius_zero/diloco_branches/colab_gpu_chain_leg2_r6"
+}

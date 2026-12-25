@@ -1,0 +1,25 @@
+{
+  "job_id": "kaggle_verify_spinor_kdaplus_trap_mimo_20261224",
+  "status": "ok",
+  "arms": {
+    "chunk_gdn": {
+      "val_L256": 5.17183,
+      "dataset": "train_0013.bin",
+      "val_L512": 4.95638,
+      "tok_per_s": 29197.9
+    },
+    "trap_only": {
+      "val_L256": 5.3901,
+      "dataset": "train_0013.bin",
+      "val_L512": 5.17483,
+      "tok_per_s": 30715.6
+    },
+    "spinor_kdaplus_trap_mimo": {
+      "val_L256": 5.18252,
+      "dataset": "train_0013.bin",
+      "val_L512": 4.90916,
+      "tok_per_s": 29025.1
+    }
+  },
+  "peak_mem_gb": 1.572
+}

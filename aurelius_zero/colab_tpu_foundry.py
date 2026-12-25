@@ -486,7 +486,7 @@ def run_foundry(args: argparse.Namespace) -> dict:
             def upd(path, pv, gv, mv, amv, avv, r0):
                 ps = "/".join(str(z) for z in path)
                 if is_muon_key(ps, pv):
-                    nm = 0.95 * mv + gv.astype(pv.dtype)
+                    nm = (0.95 * mv.astype(jnp.float32) + gv.astype(jnp.float32)).astype(mv.dtype)
                     u = orth_update(gv.astype(pv.dtype) + 0.95 * nm, steps=ns_steps, polar_express=polar_express, fp32_orth=fp32_orth, s8_orth=s8_orth)
                     if cautious_muon:
                         mask = (u.astype(jnp.float32) * gv.astype(jnp.float32) > 0).astype(pv.dtype)
@@ -498,16 +498,16 @@ def run_foundry(args: argparse.Namespace) -> dict:
                         npv = (npv_f * (r0 / jnp.maximum(jnp.linalg.norm(npv_f), 1e-6))).astype(pv.dtype)
                     else:
                         damp = (ssbr_eta / (1.0 + gnorm)) if adaptive_ssbr else ssbr_eta
-                        npv = pv * (1.0 - muon_lr * lr_s * (0.005 + damp)) - (muon_lr * lr_s) * u.astype(pv.dtype)
+                        npv = (pv.astype(jnp.float32) * (1.0 - muon_lr * lr_s * (0.005 + damp)) - (muon_lr * lr_s) * u.astype(jnp.float32)).astype(pv.dtype)
                     if qk_clip_cap > 0.0 and ("['q']" in ps or "['k']" in ps):
                         rms = jnp.sqrt(jnp.mean(npv.astype(jnp.float32) ** 2) + 1e-8)
-                        sc = jnp.minimum(1.0, qk_clip_cap / rms).astype(pv.dtype)
-                        npv = npv * sc
-                    return npv, nm, amv, avv
-                nam = 0.9 * amv + 0.1 * gv.astype(jnp.float32)
-                nav = 0.99 * avv + 0.01 * (gv.astype(jnp.float32) ** 2)
-                npv = (pv.astype(jnp.float32) - (3e-4 * lr_s) * nam / (jnp.sqrt(nav) + 1e-8)).astype(pv.dtype)
-                return npv, mv, nam, nav
+                        sc = jnp.minimum(1.0, qk_clip_cap / rms)
+                        npv = (npv.astype(jnp.float32) * sc.astype(jnp.float32)).astype(pv.dtype)
+                    return npv.astype(pv.dtype), nm.astype(mv.dtype), amv.astype(amv.dtype), avv.astype(avv.dtype)
+                nam = (0.9 * amv.astype(jnp.float32) + 0.1 * gv.astype(jnp.float32)).astype(amv.dtype)
+                nav = (0.99 * avv.astype(jnp.float32) + 0.01 * (gv.astype(jnp.float32) ** 2)).astype(avv.dtype)
+                npv = (pv.astype(jnp.float32) - (3e-4 * lr_s) * nam.astype(jnp.float32) / (jnp.sqrt(nav.astype(jnp.float32)) + 1e-8)).astype(pv.dtype)
+                return npv.astype(pv.dtype), mv.astype(mv.dtype), nam.astype(amv.dtype), nav.astype(avv.dtype)
             flat_p, td = jax.tree_util.tree_flatten_with_path(p)
             res = [upd(pp, pv, gv, mv, amv, avv, r0) for (pp, pv), gv, mv, amv, avv, r0 in zip(flat_p, jax.tree_util.tree_leaves(grads), jax.tree_util.tree_leaves(mm), jax.tree_util.tree_leaves(am), jax.tree_util.tree_leaves(av), jax.tree_util.tree_leaves(init_norms))]
             new_rbs, new_rvs = rbs, rvs
@@ -517,19 +517,19 @@ def run_foundry(args: argparse.Namespace) -> dict:
                 for bi in range(cfg.n_layers):
                     err = target - jax.lax.stop_gradient(avg_loads[bi])
                     if rb_mode == "sign":
-                        new_rbs.append(jnp.clip(rbs[bi] + rb_lr * jnp.sign(err), -1.0, 1.0))
-                        new_rvs.append(rvs[bi])
+                        new_rbs.append(jnp.clip(rbs[bi].astype(jnp.float32) + rb_lr * jnp.sign(err), -1.0, 1.0).astype(rbs[bi].dtype))
+                        new_rvs.append(rvs[bi].astype(rvs[bi].dtype))
                     else:
-                        nv = 0.9 * rvs[bi] + 0.1 * jnp.tanh(err * float(cfg.n_experts) * 2.0)
-                        new_rbs.append(jnp.clip(rbs[bi] + rb_lr * nv, -1.0, 1.0))
+                        nv = (0.9 * rvs[bi].astype(jnp.float32) + 0.1 * jnp.tanh(err * float(cfg.n_experts) * 2.0)).astype(rvs[bi].dtype)
+                        new_rbs.append(jnp.clip(rbs[bi].astype(jnp.float32) + rb_lr * nv.astype(jnp.float32), -1.0, 1.0).astype(rbs[bi].dtype))
                         new_rvs.append(nv)
-            return (
-                jax.tree_util.tree_unflatten(td, [r[0] for r in res]),
-                jax.tree_util.tree_unflatten(td, [r[1] for r in res]),
-                jax.tree_util.tree_unflatten(td, [r[2] for r in res]),
-                jax.tree_util.tree_unflatten(td, [r[3] for r in res]),
-                new_rbs, new_rvs, loss, avg_loads,
-            )
+            new_p = jax.tree_util.tree_map(lambda o, i: o.astype(i.dtype), jax.tree_util.tree_unflatten(td, [r[0] for r in res]), p)
+            new_mm = jax.tree_util.tree_map(lambda o, i: o.astype(i.dtype), jax.tree_util.tree_unflatten(td, [r[1] for r in res]), mm)
+            new_am = jax.tree_util.tree_map(lambda o, i: o.astype(i.dtype), jax.tree_util.tree_unflatten(td, [r[2] for r in res]), am)
+            new_av = jax.tree_util.tree_map(lambda o, i: o.astype(i.dtype), jax.tree_util.tree_unflatten(td, [r[3] for r in res]), av)
+            new_rbs = [o.astype(i.dtype) for o, i in zip(new_rbs, rbs)]
+            new_rvs = [o.astype(i.dtype) for o, i in zip(new_rvs, rvs)]
+            return new_p, new_mm, new_am, new_av, new_rbs, new_rvs, loss, avg_loads
 
         def make_step_fn(n_passes: int):
             @jax.jit(donate_argnums=(0, 1, 2, 3, 4, 5))

@@ -1,0 +1,25 @@
+{
+  "job_id": "kaggle_verify_nvfp4_ms_eden_4b_proxy_20261224",
+  "status": "ok",
+  "arms": {
+    "bf16_base": {
+      "val_L256": 4.46985,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.9738,
+      "tok_per_s": 70318.0
+    },
+    "fp4_rtn_all": {
+      "val_L256": 4.48106,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.98066,
+      "tok_per_s": 65745.4
+    },
+    "nvfp4_rht16_mseden_ffn_only": {
+      "val_L256": 4.5168,
+      "dataset": "train_0025.bin",
+      "val_L512": 4.02606,
+      "tok_per_s": 64419.8
+    }
+  },
+  "peak_mem_gb": 1.354
+}

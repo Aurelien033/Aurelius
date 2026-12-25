@@ -336,11 +336,19 @@ def main():
 
     accts = [a.strip() for a in args.accts.split(",") if a.strip()]
     gpus = [g.strip() for g in args.gpus.split(",") if g.strip() and g.strip().upper() != "H100"]
+    manifest_full = json.loads((SHARDS_DIR / "manifest.json").read_text())
+    all_train_shards = sorted(
+        s["file"] for s in manifest_full.get("shards", [])
+        if str(s.get("file", "")).startswith("train_") and (SHARDS_DIR / s["file"]).exists()
+    )
+    assert all_train_shards, f"No train_*.bin shards found in {SHARDS_DIR}"
     if args.shards:
         shard_names = [s.strip() for s in args.shards.split(",") if s.strip()]
     else:
         lo, hi = [int(x) for x in args.shard_range.split(":")]
-        shard_names = [f"train_{i:04d}.bin" for i in range(lo, hi)]
+        shard_names = list(dict.fromkeys(
+            all_train_shards[i % len(all_train_shards)] for i in range(lo, hi)
+        ))
     for a in accts:
         cli = os.path.expanduser(f"~/.local/bin/colab{a}")
         assert os.path.exists(cli), f"Missing {cli}"
@@ -348,7 +356,6 @@ def main():
     assert os.path.exists(SSH_ID_PRIV), f"Missing {SSH_ID_PRIV}"
     assert os.path.exists(SSH_ID_PUB), f"Missing {SSH_ID_PUB}"
     ckpt_st = Path(args.init_ckpt) if args.init_ckpt else latest_ckpt()
-    manifest_full = json.loads((SHARDS_DIR / "manifest.json").read_text())
     tok_map = {s["file"]: int(s.get("tokens", 0)) for s in manifest_full.get("shards", [])}
     toks_needed = int(args.steps * 32 * 2049 * 1.25)
     selected_train = []

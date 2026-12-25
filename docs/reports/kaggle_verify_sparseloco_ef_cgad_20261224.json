@@ -1,0 +1,24 @@
+{
+  "job_id": "kaggle_verify_sparseloco_ef_cgad_20261224",
+  "status": "ok",
+  "elapsed_s": 56.0,
+  "arms": {
+    "single_branch": {
+      "val_L256": 5.08292,
+      "dataset": "train_0013.bin"
+    },
+    "stateless_sparseloco20": {
+      "val_L256": 5.75325,
+      "dataset": "train_0013.bin"
+    },
+    "stateful_ef_sparseloco20": {
+      "val_L256": 5.76498,
+      "dataset": "train_0013.bin"
+    },
+    "stateful_ef_sparseloco20_cgad_hyperball": {
+      "val_L256": 5.61527,
+      "dataset": "train_0013.bin"
+    }
+  },
+  "peak_mem_gb": 1.895
+}

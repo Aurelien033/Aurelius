@@ -1,0 +1,20 @@
+{
+  "job_id": "kaggle_verify_dflash_hfinal_vs_emb_20261224",
+  "status": "ok",
+  "elapsed_s": 11.4,
+  "arms": {
+    "emb_seed_drafter": {
+      "accept_rate": 0.2558,
+      "accepted": 11,
+      "total": 43,
+      "dataset": "train_0025.bin"
+    },
+    "h_final_dflash_drafter": {
+      "accept_rate": 0.38,
+      "accepted": 19,
+      "total": 50,
+      "dataset": "train_0025.bin"
+    }
+  },
+  "peak_mem_gb": 0.715
+}

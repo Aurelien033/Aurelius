@@ -1,0 +1,62 @@
+{
+  "complete": true,
+  "base": "/home/aurelien033/aurelius_zero/runs/stage2_v2_10b_loop2_xhc/ckpt_final/model.safetensors",
+  "base_sha256": "4e362c8ef4bd427d20866b5c6edf414cf25820e826841d4ffc9f8e3fa5e90836",
+  "branches": [
+    "/home/aurelien033/aurelius_zero/diloco_branches/colab_gpu_chain_leg2_r2/model.safetensors",
+    "/home/aurelien033/aurelius_zero/diloco_branches/colab_gpu_chain_leg2_r4/model.safetensors",
+    "/home/aurelien033/aurelius_zero/diloco_branches/colab_gpu_chain_leg2_r7/model.safetensors",
+    "/home/aurelien033/aurelius_zero/diloco_branches/colab_gpu_chainB_leg2_b1/model.safetensors"
+  ],
+  "branch_sha256": [
+    "f1d497a336a83c9319611f875266043e858d8f529d343513499ee262d150d9db",
+    "d00ee389b62271d389e6fa7d74fd99d8c41de5c56093726b41c08a7758e77b09",
+    "c80b7791c8dd55e42446b732b9ca8a620960958503875e74ec2f0e08e9f25347",
+    "0ee36214fbfabd2fef46a49bb7a3eca69b9a80470971930034e55fb3db234411"
+  ],
+  "out": "/tmp/unused_diag_out.safetensors",
+  "outer_lr": 0.7,
+  "outer_mom": 0.9,
+  "branch_bases": null,
+  "branch_base_sha256": null,
+  "weighting": "manual",
+  "branch_tokens": null,
+  "delta_scales": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "branch_weights": [
+    0.25,
+    0.25,
+    0.25,
+    0.25
+  ],
+  "branch_delta_l2": [
+    1449.314228,
+    1453.199396,
+    2297.841812,
+    1568.117924
+  ],
+  "branch_0_1_cosine": 0.008159,
+  "pairwise_cosines": {
+    "0_1": 0.008159,
+    "0_2": 0.009521,
+    "0_3": 0.006878,
+    "1_2": 0.009616,
+    "1_3": 0.006773,
+    "2_3": 0.009253
+  },
+  "mean_pairwise_cosine": 0.008367,
+  "implied_nsr": 118.5172,
+  "recommended_max_outer_lr": 0.0167,
+  "snr_optimal_outer_lr": 0.05,
+  "hyperball_swa": false,
+  "polar_cautious": false,
+  "sparse_k_frac": 0.0,
+  "sparse_2bit": false,
+  "cgad_lambda": 0.0,
+  "branch_staleness": null,
+  "diagnostics_only": true
+}
