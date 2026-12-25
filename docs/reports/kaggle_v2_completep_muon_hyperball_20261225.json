@@ -1,0 +1,28 @@
+{
+  "job_id": "kaggle_v2_completep_muon_hyperball_20261225",
+  "status": "ok",
+  "elapsed_s": 52.7,
+  "arms": {
+    "std_adamw": {
+      "val_d128": 5.39168,
+      "val_d256": 4.61883,
+      "width_gain": 0.77285
+    },
+    "muon_polar_cautious": {
+      "val_d128": 5.33701,
+      "val_d256": 4.57066,
+      "width_gain": 0.76635
+    },
+    "completep_muon_cautious": {
+      "val_d128": 5.38211,
+      "val_d256": 4.60605,
+      "width_gain": 0.77606
+    },
+    "completep_muon_hyperball_head": {
+      "val_d128": 5.38884,
+      "val_d256": 4.60844,
+      "width_gain": 0.7804
+    }
+  },
+  "peak_mem_gb": 0.992
+}

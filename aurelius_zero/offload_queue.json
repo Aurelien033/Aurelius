@@ -393,6 +393,21 @@
       "id": "kaggle_v2_completep_muon_hyperball_20261225",
       "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_v2_completep_muon_hyperball_20261225.py",
       "slug": "aurelius-v2-completep-muon-hyperball-20261225"
+    },
+    {
+      "id": "kaggle_v3_clean_ofat_spinor_ortho_engram_20261225",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_v3_clean_ofat_spinor_ortho_engram_20261225.py",
+      "slug": "aurelius-v3-clean-ofat-3seed-20261225"
+    },
+    {
+      "id": "kaggle_v3_clean_block_attnres_lcmhc_20261225",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_v3_clean_block_attnres_lcmhc_20261225.py",
+      "slug": "aurelius-v3-clean-attnres-lcmhc-20261225"
+    },
+    {
+      "id": "kaggle_v3_clean_dflash_vat_specopd_20261225",
+      "script": "/home/aurelien033/aurelius_zero/offload_scripts/run_v3_clean_dflash_vat_specopd_20261225.py",
+      "slug": "aurelius-v3-clean-dflash-vat-20261225"
     }
   ],
   "colab_tpu": [

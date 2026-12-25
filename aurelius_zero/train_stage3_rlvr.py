@@ -192,7 +192,8 @@ class FanoEntroPICController:
         self.err_int = 0.0
 
     def step(self, fork_entropy: float) -> float:
-        err = float(fork_entropy) - self.h_target
+        # Increase kl_beta when entropy drops below h_target to prevent collapse
+        err = self.h_target - float(fork_entropy)
         self.err_int = max(-5.0, min(5.0, self.err_int + err))
         self.beta = max(self.beta_min, min(self.beta_max, self.beta + self.kp * err + self.ki * self.err_int))
         return self.beta
@@ -242,6 +243,7 @@ def trust_gated_gspo_cispo_loss(
     outer_high: float = 1.56,
     denom: float | None = None,
     token_weights: torch.Tensor | None = None,
+    gspo_group_denom: float = 1.0,
 ) -> torch.Tensor:
     """Trust-Gated GSPO + CISPO + Dual-Clip with EOS masking and optional LCPR token_weights."""
     m = torch.ones_like(logp_tok) if mask is None else mask.float()
@@ -261,7 +263,7 @@ def trust_gated_gspo_cispo_loss(
         gspo_obj = torch.maximum(torch.minimum(r_seq * adv_f, r_seq_clip * adv_f), floor_t)
         active_gate = (r_tok.detach() >= outer_low).float()
 
-    loss_gspo = -gspo_obj
+    loss_gspo = -gspo_obj / max(1.0, float(gspo_group_denom))
     tw = torch.ones_like(r_tok) if token_weights is None else token_weights.detach().float()
     w_cispo = r_tok.detach().clamp(1.0 - eps_low, 1.0 + eps_high) * active_gate * tw
     loss_cispo = -(w_cispo * adv_f * logp_tok * m).sum() / (float(denom) if denom is not None else tok_count)
@@ -455,9 +457,9 @@ def run_smoke() -> None:
     assert not w_lcpr.requires_grad, "LCPR weight must be detached!"
     assert float(w_lcpr[0, 1].item()) > 1.5 * float(w_lcpr[0, 0].item()), f"LCPR fork weighting too weak: {w_lcpr}"
     epic = FanoEntroPICController(h_target=0.8, kp=0.05, ki=0.005, beta_init=0.20)
-    b_down = epic.step(0.4)
-    b_up = epic.step(1.6)
-    assert b_down < 0.20 and b_up > b_down, f"EntroPIC direction error: {b_down}, {b_up}"
+    b_up_on_collapse = epic.step(0.4)
+    b_down_on_high = epic.step(1.6)
+    assert b_up_on_collapse > 0.20 and b_down_on_high < b_up_on_collapse, f"EntroPIC direction error: {b_up_on_collapse}, {b_down_on_high}"
     lp_spike = torch.tensor([-0.05, -0.05, -0.05, -0.05, -0.05, -0.05, -0.05, -0.05, -0.05, -6.0])
     j_mk = j_clip_cov_mask(lp_spike, adv=1.0, k_sigma=2.0, min_keep_frac=0.5)
     assert float(j_mk[-1].item()) == 0.0 and float(j_mk[:-1].sum().item()) >= 5.0, f"J-Clip-Cov failed: {j_mk}"
@@ -533,9 +535,11 @@ def score_episode(family: str, completion: str, gold: str, spec: dict | None = N
     if family == "math_boxed":
         return verify_exact_math(completion, gold)
     if family == "induction":
-        return verify_python_syntax(completion)
+        # Never reward syntax-only stubs without executable test specs
+        return 0.0
     if family == "lean4":
-        return verify_lean4_proof(completion)
+        import shutil
+        return verify_lean4_proof(completion) if shutil.which("lean") else 0.0
     return 1.0 if gold.strip() and gold.strip() in completion else 0.0
 
 
@@ -664,7 +668,9 @@ def run_rlvr_loop(args) -> dict:
                     masks.append(mk)
                     if base_r > 0.0:
                         base_r = base_r * tar_length_multiplier(eff_len, allow=args.tar_allow, scale=args.tar_scale)
-                    awe_mon.update(base_r, eff_len, trivial_flag=(base_r > 0.0 and eff_len < 8))
+                    awe_res = awe_mon.update(base_r, eff_len, trivial_flag=(base_r > 0.0 and eff_len < 8))
+                    if awe_res.get("hack_alert"):
+                        print(f"[rlvr][AWE_ALERT] step={step} {awe_res}", flush=True)
                     rewards.append(base_r)
             mean_r = sum(rewards) / max(1, len(rewards))
             if 0.0 < mean_r < 1.0:
@@ -735,21 +741,22 @@ def run_rlvr_loop(args) -> dict:
             opt.zero_grad(set_to_none=True)
             ep_loss_val = 0.0
             ep_kl_num = 0.0
+            ep_h_num = 0.0
             for g_i, seq in enumerate(rollouts):
                 logits = forward_logits(m, seq[:, :-1], n_passes=rollout_passes, act_ckpt=use_act_ckpt)[:, len(p_ids) - 1 :, :].float()
                 logp_tok = F.log_softmax(logits, dim=-1).gather(-1, tgts[g_i].unsqueeze(-1)).squeeze(-1)
-                mk = masks[g_i]
-                if use_j_clip_cov:
-                    mk = j_clip_cov_mask(logp_tok, adv[g_i], mask=mk)
+                mk_eos = masks[g_i]
+                mk = j_clip_cov_mask(logp_tok, adv[g_i], mask=mk_eos) if use_j_clip_cov else mk_eos
                 denom_i = total_active_toks if len_norm == "dapo_tok" else (float(args.group_size * args.max_new_tokens) if len_norm == "dr_grpo" else None)
                 scale_i = 1.0 if denom_i is not None else (1.0 / float(len(rollouts)))
                 eff_kl_beta = entropic_ctrl.beta if entropic_ctrl is not None else args.kl_beta
-                kl = huberized_k3_kl(logp_tok, ref_logps[g_i], mask=mk, denom=denom_i)
+                kl = huberized_k3_kl(logp_tok, ref_logps[g_i], mask=mk_eos, denom=denom_i)
                 if args.loss_mode == "gspo_cispo":
                     pg_term = trust_gated_gspo_cispo_loss(
                         logp_tok, old_logps[g_i], adv[g_i], mask=mk,
                         eps_low=args.eps_low, eps_high=args.eps_high, alpha_gspo=args.alpha_gspo,
                         denom=denom_i, token_weights=lcpr_weights[g_i],
+                        gspo_group_denom=float(len(rollouts)),
                     )
                 else:
                     tw = torch.ones_like(logp_tok) if lcpr_weights[g_i] is None else lcpr_weights[g_i].detach().float()
@@ -759,11 +766,13 @@ def run_rlvr_loop(args) -> dict:
                 term.backward()
                 ep_loss_val += float(term.item())
                 with torch.no_grad():
-                    ep_kl_num += float((0.5 * (logp_tok - old_logps[g_i]).pow(2) * mk).sum().item())
+                    ep_kl_num += float((0.5 * (logp_tok - old_logps[g_i]).pow(2) * mk_eos).sum().item())
                     if entropic_ctrl is not None:
                         p_dist = F.softmax(logits.detach(), dim=-1)
                         h_tok = -(p_dist * p_dist.clamp_min(1e-12).log()).sum(dim=-1)
-                        entropic_ctrl.step(float((h_tok * mk).sum().item() / mk.sum().clamp_min(1.0).item()))
+                        ep_h_num += float((h_tok * mk_eos).sum().item())
+            if entropic_ctrl is not None:
+                entropic_ctrl.step(ep_h_num / total_active_toks)
             torch.nn.utils.clip_grad_norm_(trainable_params, 1.0)
             opt.step()
             last_loss = round(ep_loss_val, 4)

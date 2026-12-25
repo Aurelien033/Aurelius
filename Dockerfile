@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Stage 1: builder — install dependencies and build the wheel
-FROM python:3.12-slim-bullseye AS builder
+FROM python:3.12-slim-bookworm AS builder
 
 WORKDIR /src
 
@@ -31,7 +31,7 @@ COPY scripts/ ./scripts/
 
 # -----------------------------------------------------------------
 # Stage 2: runtime — minimal image containing only runtime deps
-FROM python:3.12-slim-bullseye
+FROM python:3.12-slim-bookworm
 
 WORKDIR /app
 

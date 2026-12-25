@@ -65,7 +65,8 @@ cmd = [
     "--cautious", "--rms-vis-scale", "--xhc-break-sym",
     "--normuon", "--polar-express", "--muon-sr",
     "--ssbr-eta", "2e-3", "--ssbr-every", "10", "--adaptive-ssbr",
-    "--expert-equinorm-wd", "0.05", "--attn-diff-gate", "--gdn-gate-thermostat", "1e-3",
+    "--expert-equinorm-wd", "0.05", "--attn-diff-gate", "--gdn-gate-thermostat", "0.0",
+    "--gdn-horizon-max", "0.995", "--parent-router-lr-mult", "0.2",
     "--train-loop-passes", "1",
     "--lr-muon", "0.015", "--muon-momentum", "0.75", "--adam-beta1", "0.75", "--adam-beta2", "0.999",
     "--muon-wd", "0.005", "--adam-wd", "0.03", "--ns-steps", "__NS_STEPS__", "--router-bias-lr", "2e-4",
@@ -98,14 +99,27 @@ sys.exit(rc)
 
 
 def latest_ckpt():
-    st = RUN_DIR / "ckpt_final" / "model.safetensors"
-    if st.exists():
-        return st
-    ckpts = sorted(RUN_DIR.glob("ckpt_step_*"), key=lambda p: int(p.name.split("_")[-1]))
-    for p in reversed(ckpts):
-        st = p / "model.safetensors"
-        if st.exists():
-            return st
+    cands = []
+    for d in [RUN_DIR / "ckpt_final", *RUN_DIR.glob("ckpt_step_*")]:
+        st = d / "model.safetensors"
+        if not st.exists():
+            continue
+        step = -1
+        meta_p = d / "meta.json"
+        if meta_p.exists():
+            try:
+                step = int(json.loads(meta_p.read_text()).get("step", -1))
+            except Exception:
+                step = -1
+        if step < 0 and d.name.startswith("ckpt_step_"):
+            try:
+                step = int(d.name.split("_")[-1])
+            except Exception:
+                step = -1
+        cands.append((step, st.stat().st_mtime, st))
+    if cands:
+        cands.sort(key=lambda x: (x[0], x[1]))
+        return cands[-1][2]
     up_st = RUN_DIR / "stage1_upcycled_4b_28exp" / "model.safetensors"
     assert up_st.exists(), f"No Stage-2 model.safetensors found in {RUN_DIR}"
     return up_st
@@ -320,7 +334,7 @@ def main():
     ap.add_argument("--steps", type=int, default=400)
     ap.add_argument("--ckpt-every", type=int, default=1000)
     ap.add_argument("--val-every", type=int, default=250)
-    ap.add_argument("--ns-steps", type=int, default=4)
+    ap.add_argument("--ns-steps", type=int, default=5)
     ap.add_argument("--poll-s", type=int, default=60)
     ap.add_argument("--shard-range", default="20:30")
     ap.add_argument("--shards", default=None)

@@ -32,7 +32,7 @@ def eval_pass_scaling(m: AureliusZeroLM, seqs: torch.Tensor, bs: int = 2, agree_
         avg = tot / max(1, n)
         out[f"val_loss_p{k}"] = round(avg, 4)
         out[f"val_ppl_p{k}"] = round(math.exp(min(avg, 20.0)), 2)
-    b0 = seqs[:1, : min(seqs.shape[1], agree_max_tokens + 1)].to(dev)
+    b0 = seqs[: min(16, seqs.shape[0]), : min(seqs.shape[1], agree_max_tokens + 1)].to(dev)
     x0 = b0[:, :-1]
     vf = ((x0 != m.cfg.eos_id) if m.cfg.doc_mask else torch.ones_like(x0, dtype=torch.bool)).float()
     v_den = vf.sum().clamp(min=1.0)
@@ -95,6 +95,11 @@ def eval_geometry(m: AureliusZeroLM, sigma_cap: float = 12.0) -> dict:
             cvs.append(float((w1.std() / w1.mean().clamp(min=1e-6)).item()))
     s_sorted = sorted(smaxs)
     p95 = s_sorted[min(len(s_sorted) - 1, int(0.95 * len(s_sorted)))] if s_sorted else 0.0
+    gdn2_max = 0.0
+    for nm, p in m.named_parameters():
+        if "gdn2_erase" in nm or "gdn2_write" in nm:
+            gdn2_max = max(gdn2_max, float(p.detach().float().abs().max().item()))
+    eng_rms = float(m.engram.engram_table.weight.detach().float().pow(2).mean().sqrt().item()) if hasattr(m, "engram") and hasattr(m.engram, "engram_table") else 0.0
     return {
         "core_mean_cond": round(sum(conds) / max(1, len(conds)), 2),
         "core_mean_erank": round(sum(eranks) / max(1, len(eranks)), 2),
@@ -104,6 +109,8 @@ def eval_geometry(m: AureliusZeroLM, sigma_cap: float = 12.0) -> dict:
         "core_p95_sigma_max": round(p95, 3) if smaxs else 0.0,
         "core_sigma_over_cap": sum(1 for v in smaxs if v > sigma_cap),
         "core_sigma_cap": sigma_cap,
+        "gdn2_max_abs": round(gdn2_max, 4),
+        "engram_table_rms": round(eng_rms, 5),
     }
 
 
@@ -172,7 +179,7 @@ def eval_expert_coactivation(m: AureliusZeroLM, seqs: torch.Tensor, window: int 
     """Measure unique top-1 experts per window using exact post-mix softmax+bias hook (Apple arXiv:2609.22471)."""
     m.eval()
     dev = next(m.parameters()).device
-    b0 = seqs[:1].to(dev)
+    b0 = seqs[: min(16, seqs.shape[0])].to(dev)
     uniq_counts = []
     handles = []
 
@@ -207,7 +214,7 @@ def eval_loop_faithfulness(m: AureliusZeroLM, seqs: torch.Tensor) -> dict:
     """
     m.eval()
     dev = next(m.parameters()).device
-    x0 = seqs[:1, : min(seqs.shape[1], 129)][:, :-1].to(dev)
+    x0 = seqs[: min(16, seqs.shape[0]), : min(seqs.shape[1], 129)][:, :-1].to(dev)
     l2, l1 = forward_logits(m, x0, n_passes=2, return_p1_logits=True)
     l1, l2 = l1.float(), l2.float()
     p2 = F.softmax(l2, dim=-1)
@@ -265,7 +272,7 @@ def main() -> None:
     ap.add_argument("--smoke", action="store_true")
     ap.add_argument("--ckpt", type=Path)
     ap.add_argument("--val-shard", type=Path)
-    ap.add_argument("--max-seqs", type=int, default=4)
+    ap.add_argument("--max-seqs", type=int, default=64)
     ap.add_argument("--n-experts", type=int, default=23)
     ap.add_argument("--model-config-json", type=Path, default=None)
     ap.add_argument("--out-json", type=Path)

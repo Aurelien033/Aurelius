@@ -477,7 +477,7 @@ class ChunkGDN(nn.Module):
         self.a_proj = nn.Linear(cfg.d, cfg.n_heads, bias=True)
         if cfg.gdn_long_memory_init:
             with torch.no_grad():
-                alphas = torch.exp(torch.linspace(math.log(0.50), math.log(0.995), cfg.n_heads))
+                alphas = torch.exp(torch.linspace(math.log(0.70), math.log(0.999), cfg.n_heads))
                 softplus_target = -torch.log(alphas)
                 self.a_proj.bias.copy_(torch.log(torch.expm1(softplus_target).clamp(min=1e-6)))
         self.b_proj = nn.Linear(cfg.d, cfg.n_heads, bias=True)
@@ -1084,11 +1084,28 @@ class AuxFreeSparseMoE(nn.Module):
             if getattr(self, "freeze_parent_router", False) or lr <= 0.0:
                 self._pending_counts.zero_()
                 return
+            # Wave-B winner: Capacity-Weighted Relative-Error Arcee SMEBU + finite split_cut guard
+            if hasattr(self, "split_cut"):
+                sc = self.split_cut.data
+                if not torch.isfinite(sc).all():
+                    sc.copy_(torch.where(torch.isfinite(sc), sc, torch.zeros_like(sc)))
+            if not hasattr(self, "_smebu_vel"):
+                self._smebu_vel = torch.zeros_like(self.router_bias, dtype=torch.float32)
             for p_idx in range(self.n_passes):
                 tot = self._pending_counts[p_idx].sum()
                 has_tot = tot > 0
                 load = self._pending_counts[p_idx] / tot.clamp(min=1.0)
-                upd = self.router_bias[p_idx] + lr * torch.sign((1.0 / self.n_parent) - load)
+                cap = torch.ones(self.n_parent, dtype=torch.float32, device=load.device)
+                if hasattr(self, "split_parent"):
+                    sp_row = self.split_parent[p_idx]
+                    for p_id in sp_row.tolist():
+                        if 0 <= int(p_id) < self.n_parent:
+                            cap[int(p_id)] += 1.0
+                tgt_p = cap / cap.sum().clamp(min=1.0)
+                rel_err = (tgt_p - load) / tgt_p.clamp(min=1e-6)
+                nv = 0.9 * self._smebu_vel[p_idx].to(load.device) + 0.1 * torch.tanh(rel_err * 2.0)
+                self._smebu_vel[p_idx].copy_(torch.where(has_tot, nv, self._smebu_vel[p_idx].to(load.device)))
+                upd = (self.router_bias[p_idx] + lr * nv).clamp(-1.0, 1.0)
                 upd = upd - upd.mean()
                 self.router_bias[p_idx].copy_(torch.where(has_tot, upd, self.router_bias[p_idx]))
                 self._pending_counts[p_idx].zero_()
@@ -2010,6 +2027,7 @@ def newton_schulz_5(G, steps=5):
 
 
 def polar_express_5(G, steps=5):
+    # Wave-B winner: Zero-state exact Schatten-8 Polar Express (PE-Mixed-5-S8)
     coeffs = [
         (8.2051, -22.9019, 16.4607),
         (4.0664, -2.8612, 0.5184),
@@ -2018,19 +2036,25 @@ def polar_express_5(G, steps=5):
         (2.2779, -1.6198, 0.3985),
     ]
     is_2d = G.ndim == 2
-    X = (G.unsqueeze(0) if is_2d else G).bfloat16()
+    X = (G.unsqueeze(0) if is_2d else G).float()
     tr = X.shape[-2] > X.shape[-1]
     if tr:
         X = X.transpose(-1, -2)
     X = X / (X.norm(dim=(-2, -1), keepdim=True) + 1e-7)
     if steps > len(coeffs):
         coeffs = coeffs + [coeffs[-1]] * (steps - len(coeffs))
-    for a, b, c in coeffs[:steps]:
+    for i, (a, b, c) in enumerate(coeffs[:steps]):
         A = torch.bmm(X, X.transpose(-1, -2))
-        X = a * X + torch.bmm(b * A + c * torch.bmm(A, A), X)
+        B = torch.bmm(A, A)
+        if i == 0:
+            s8 = (B * B).sum(dim=(-2, -1), keepdim=True).clamp(min=1e-30).pow(0.125)
+            alpha = (1.0 / (1.01 * s8)).clamp(max=1e6)
+            X = ((a * alpha) * X + torch.bmm((b * (alpha ** 3)) * A + (c * (alpha ** 5)) * B, X)).bfloat16()
+        else:
+            X = a * X + torch.bmm(b * A + c * B, X)
     if tr:
         X = X.transpose(-1, -2)
-    return X.squeeze(0) if is_2d else X
+    return (X.squeeze(0) if is_2d else X).bfloat16()
 
 
 def _to_bf16_sr(t: torch.Tensor) -> torch.Tensor:

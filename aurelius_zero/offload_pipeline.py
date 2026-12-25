@@ -100,12 +100,18 @@ def reconcile_kaggle(queue: dict, state: dict, dry_run: bool) -> None:
             continue
         acct = jinfo["acct"]
         kref = jinfo["ref"]
-        r = subprocess.run([KAGGLE_BIN, "kernels", "status", kref], env=kaggle_env(acct), capture_output=True, text=True, timeout=30)
-        out = r.stdout + "\n" + r.stderr
+        try:
+            r = subprocess.run([KAGGLE_BIN, "kernels", "status", kref], env=kaggle_env(acct), capture_output=True, text=True, timeout=30)
+            out = r.stdout + "\n" + r.stderr
+        except Exception as e:
+            out = f"STATUS_POLL_ERR: {e}"
         if "COMPLETE" in out:
             out_dir = Path(f"/tmp/{jid}_out")
             out_dir.mkdir(parents=True, exist_ok=True)
-            subprocess.run([KAGGLE_BIN, "kernels", "output", kref, "-p", str(out_dir)], env=kaggle_env(acct), capture_output=True, text=True, timeout=60)
+            try:
+                subprocess.run([KAGGLE_BIN, "kernels", "output", kref, "-p", str(out_dir)], env=kaggle_env(acct), capture_output=True, text=True, timeout=60)
+            except Exception:
+                pass
             res_f = out_dir / "results.json"
             if not res_f.exists():
                 res_f = out_dir / "result.json"
@@ -133,8 +139,12 @@ def reconcile_kaggle(queue: dict, state: dict, dry_run: bool) -> None:
                 jinfo["finished_at"] = now
                 jinfo["error_tail"] = tail
 
-    # 2. Dispatch pending Kaggle jobs (acct2 first, then acct1)
-    for acct in ("acct2", "acct1"):
+    # 2. Dispatch pending Kaggle jobs (balance by fewest active/completed jobs)
+    acct_order = sorted(
+        ("acct1", "acct2"),
+        key=lambda a: sum(1 for j in k_jobs.values() if j.get("acct") == a and j.get("status") in ("running", "completed")),
+    )
+    for acct in acct_order:
         ainfo = k_accts.setdefault(acct, {})
         if now < float(ainfo.get("quota_exhausted_until", 0.0)):
             continue
@@ -171,12 +181,17 @@ def reconcile_kaggle(queue: dict, state: dict, dry_run: bool) -> None:
                     "model_sources": [],
                 }
                 (td_p / "kernel-metadata.json").write_text(json.dumps(meta, indent=2) + "\n")
-                pr = subprocess.run([KAGGLE_BIN, "kernels", "push", "-p", str(td_p)], env=kaggle_env(acct), capture_output=True, text=True, timeout=60)
-                pout = pr.stdout + "\n" + pr.stderr
+                try:
+                    pr = subprocess.run([KAGGLE_BIN, "kernels", "push", "-p", str(td_p)], env=kaggle_env(acct), capture_output=True, text=True, timeout=60)
+                    pout = pr.stdout + "\n" + pr.stderr
+                    prc = pr.returncode
+                except Exception as e:
+                    pout = f"PUSH_ERR: {e}"
+                    prc = 1
                 if "Maximum weekly GPU quota" in pout or "quota" in pout.lower():
                     ainfo["quota_exhausted_until"] = now + float(cfg["kaggle_quota_cooldown_s"])
                     break
-                if pr.returncode != 0:
+                if prc != 0:
                     k_jobs[jid] = {"status": "failed", "acct": acct, "ref": kref, "error_tail": pout.splitlines()[-10:]}
                     break
                 k_jobs[jid] = {"status": "running", "acct": acct, "ref": kref, "started_at": now}
@@ -204,16 +219,32 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
             (REPORTS_DIR / f"{jid}.json").write_text(json.dumps(payload, indent=2) + "\n")
             jinfo["status"] = "completed"
             jinfo["finished_at"] = now
-        elif any(k in txt for k in ("HTTP 503", "capacity", "Backend rejected", "timed out", "TimeoutError", "ConnectionClosed", "Runtime disconnected", "broken pipe", "Allocation failed")):
+            if jinfo.get("mode") == "gpu":
+                c_accts.setdefault(jinfo["acct"], {})["gpu_fail_streak"] = 0
+                c_accts[jinfo["acct"]]["gpu_backoff_until"] = 0.0
+        elif any(k in txt for k in ("HTTP 503", "capacity", "Backend rejected", "timed out", "TimeoutError", "ConnectionClosed", "Runtime disconnected", "broken pipe", "Allocation failed")) and not any(oom in txt for oom in ("OutOfMemoryError", "CUDA out of memory")):
             c_accts_acct = c_accts.setdefault(jinfo["acct"], {})
+            t_fails = state.setdefault("colab_transient_failures", {})
+            t_fails[jid] = int(t_fails.get(jid, 0)) + 1
             if jinfo.get("mode") == "tpu":
-                c_accts_acct["prefer_t4_until"] = now + 1800.0
-                c_accts_acct["cooldown_until"] = now
+                has_t4 = any(j["id"] not in c_jobs for j in queue.get("colab_free_t4", []))
+                if has_t4:
+                    c_accts_acct["prefer_t4_until"] = now + 1800.0
+                    c_accts_acct["cooldown_until"] = now
+                else:
+                    c_accts_acct["prefer_t4_until"] = 0.0
+                    c_accts_acct["cooldown_until"] = now + float(cfg.get("colab_503_cooldown_s", 300))
                 c_accts_acct["next_tpu"] = "V5E1"
             else:
                 c_accts_acct["prefer_t4_until"] = 0.0
                 c_accts_acct["cooldown_until"] = now + float(cfg["colab_503_cooldown_s"])
-            del c_jobs[jid]  # Re-queue as pending without burning a retry
+                if jinfo.get("mode") == "gpu":
+                    streak = int(c_accts_acct.get("gpu_fail_streak", 0)) + 1
+                    c_accts_acct["gpu_fail_streak"] = streak
+                    if streak >= 2:
+                        gpu_bo = min(7200.0, 900.0 * (2 ** (streak - 2)))
+                        c_accts_acct["gpu_backoff_until"] = now + gpu_bo
+            del c_jobs[jid]  # Re-queue as pending with transient counter tracked
         else:
             c_retries = state.setdefault("colab_retries", {})
             n_try = int(c_retries.get(jid, 0)) + 1
@@ -244,8 +275,8 @@ def reconcile_colab(queue: dict, state: dict, dry_run: bool) -> None:
         if any(j.get("status") == "running" and j.get("acct") == acct for j in c_jobs.values()):
             continue
 
-        # Credit-aware upgrade: GPU training when balance >= min_gpu_cu
-        if bal >= float(cfg["min_gpu_cu"]):
+        # Credit-aware upgrade: GPU training when balance >= min_gpu_cu and GPU circuit breaker is closed
+        if bal >= float(cfg["min_gpu_cu"]) and now >= float(ainfo.get("gpu_backoff_until", 0.0)):
             pending_gpu = [
                 j for j in queue["colab_gpu"]
                 if j["id"] not in c_jobs

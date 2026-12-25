@@ -59,7 +59,7 @@ OLD_VAL_LOOP = """        if args.val_every > 0 and (step + 1) % args.val_every 
             m.eval()"""
 
 NEW_VAL_LOOP = """        if args.val_every > 0 and (step + 1) % args.val_every == 0 and val_shards:
-          with torch.compiler.disable():
+          with torch.compiler.set_stance("force_eager"):
             m.eval()"""
 
 OLD_VAL_END = """                        rec[f"val_loss_k{ep}"] = round(vt / max(1, vn), 4)
@@ -71,13 +71,63 @@ NEW_VAL_END = """                        rec[f"val_loss_k{ep}"] = round(vt / max
 OLD_BINCOUNT = """                counts = F.one_hot(parent_idx.reshape(-1), num_classes=self.n_parent).sum(dim=0).float()"""
 NEW_BINCOUNT = """                counts = torch.bincount(parent_idx.reshape(-1), minlength=self.n_parent).float()"""
 
+OLD_APROJ_LIST = """        gate_params, router_params, spinor_params = [], [], []
+        adam_base_names, gate_names, router_names, spinor_names = [], [], [], []"""
+
+NEW_APROJ_LIST = """        gate_params, router_params, spinor_params, nowd_params = [], [], [], []
+        adam_base_names, gate_names, router_names, spinor_names, nowd_names = [], [], [], [], []"""
+
 OLD_APROJ_INIT = """                elif "spinor_" in canon:
                     spinor_params.append(target_p)
                     spinor_names.append(canon)"""
 
-NEW_APROJ_INIT = """                elif "spinor_" in canon or "a_proj" in canon:
+NEW_APROJ_INIT = """                elif "spinor_" in canon:
                     spinor_params.append(target_p)
-                    spinor_names.append(canon)"""
+                    spinor_names.append(canon)
+                elif "a_proj" in canon or "b_proj" in canon:
+                    nowd_params.append(target_p)
+                    nowd_names.append(canon)"""
+
+OLD_ADAM_GROUPS = """        all_adam = adam_params + gate_params + router_params + spinor_params
+        use_fused = bool((not cpu_offload) and all_adam and all(p.is_cuda for p in all_adam))
+        adam_kw = dict(lr=adam_lr, betas=(adam_beta1, adam_beta2), weight_decay=adam_wd)
+        if use_fused:
+            adam_kw["fused"] = True
+        if gate_params or router_params or spinor_params:
+            groups = [{"params": adam_params, "lr": adam_lr, "lr_mult": 1.0, "group_name": "adam_base"}]
+            self._adam_group_names = [list(adam_base_names)]
+            if gate_params:
+                groups.append({"params": gate_params, "lr": adam_lr * float(gate_lr_mult), "lr_mult": float(gate_lr_mult), "group_name": "gate"})
+                self._adam_group_names.append(list(gate_names))
+            if router_params:
+                groups.append({"params": router_params, "lr": adam_lr * float(parent_router_lr_mult), "lr_mult": float(parent_router_lr_mult), "group_name": "parent_router"})
+                self._adam_group_names.append(list(router_names))
+            if spinor_params:
+                groups.append({"params": spinor_params, "lr": adam_lr * 0.1, "lr_mult": 0.1, "weight_decay": 0.0, "group_name": "spinor"})
+                self._adam_group_names.append(list(spinor_names))
+            self.adam = torch.optim.AdamW(groups, **adam_kw)"""
+
+NEW_ADAM_GROUPS = """        all_adam = adam_params + gate_params + router_params + spinor_params + nowd_params
+        use_fused = bool((not cpu_offload) and all_adam and all(p.is_cuda for p in all_adam))
+        adam_kw = dict(lr=adam_lr, betas=(adam_beta1, adam_beta2), weight_decay=adam_wd)
+        if use_fused:
+            adam_kw["fused"] = True
+        if gate_params or router_params or spinor_params or nowd_params:
+            groups = [{"params": adam_params, "lr": adam_lr, "lr_mult": 1.0, "group_name": "adam_base"}]
+            self._adam_group_names = [list(adam_base_names)]
+            if gate_params:
+                groups.append({"params": gate_params, "lr": adam_lr * float(gate_lr_mult), "lr_mult": float(gate_lr_mult), "group_name": "gate"})
+                self._adam_group_names.append(list(gate_names))
+            if router_params:
+                groups.append({"params": router_params, "lr": adam_lr * float(parent_router_lr_mult), "lr_mult": float(parent_router_lr_mult), "group_name": "parent_router"})
+                self._adam_group_names.append(list(router_names))
+            if spinor_params:
+                groups.append({"params": spinor_params, "lr": adam_lr * 0.1, "lr_mult": 0.1, "weight_decay": 0.0, "group_name": "spinor"})
+                self._adam_group_names.append(list(spinor_names))
+            if nowd_params:
+                groups.append({"params": nowd_params, "lr": adam_lr, "lr_mult": 1.0, "weight_decay": 0.0, "group_name": "no_wd"})
+                self._adam_group_names.append(list(nowd_names))
+            self.adam = torch.optim.AdamW(groups, **adam_kw)"""
 
 OLD_MOE_DEAD_ZERO = """        else:
             flat_r, topk_idx_r, topk_w_r, keep_mask_r = flat, topk_idx, topk_w, keep_mask
@@ -205,7 +255,96 @@ NEW_CUDA_TF32 = """    if device == "cuda":
             pass"""
 
 OLD_PIN_MEM = """            chunk = torch.from_numpy(np_chunk).to(device, non_blocking=True).long()"""
-NEW_PIN_MEM = """            chunk = (torch.from_numpy(np_chunk).pin_memory().to(device, non_blocking=True) if device == "cuda" else torch.from_numpy(np_chunk).to(device)).long()"""
+NEW_PIN_MEM = OLD_PIN_MEM
+
+OLD_VAL_SLICE_1 = """                for vi in range(0, min(len(val_arr) - (cfg.seq_len + 1), 16 * (cfg.seq_len + 1)), cfg.seq_len + 1):"""
+NEW_VAL_SLICE_1 = """                for vi in range(0, min(len(val_arr) - (cfg.seq_len + 1), 32 * (cfg.seq_len + 1)), cfg.seq_len + 1):"""
+
+OLD_VAL_SLICE_2 = """                        for vi in range(0, min(len(val_arr) - (cfg.seq_len + 1), 4 * (cfg.seq_len + 1)), cfg.seq_len + 1):"""
+NEW_VAL_SLICE_2 = """                        for vi in range(0, min(len(val_arr) - (cfg.seq_len + 1), 32 * (cfg.seq_len + 1)), cfg.seq_len + 1):"""
+
+OLD_CAUTIOUS_BF16 = """        if self.cautious:
+            for pg in self.adam.param_groups:
+                lr_g, wd_g = float(pg["lr"]), float(pg["weight_decay"])
+                for p in pg["params"]:
+                    if p.grad is not None:
+                        cautious_snaps.append((p, p.detach().clone(), p.grad.detach().clone(), lr_g, wd_g))
+        self.adam.step()
+        if self.cautious and cautious_snaps:
+            with torch.no_grad():
+                for p, pre_w, g_snap, lr_g, wd_g in cautious_snaps:
+                    pre_decayed = pre_w * (1.0 - lr_g * wd_g)
+                    adam_step = pre_decayed - p
+                    mask = (adam_step.float() * g_snap.float() > 0).to(p.dtype)
+                    mask = mask / mask.mean().clamp(min=1e-3)
+                    p.copy_(pre_decayed - adam_step * mask)"""
+
+NEW_CAUTIOUS_BF16 = """        if self.cautious:
+            _master_ids = {id(m_p) for _, m_p in self._masters.values()}
+            for pg in self.adam.param_groups:
+                lr_g, wd_g = float(pg["lr"]), float(pg["weight_decay"])
+                for p in pg["params"]:
+                    if p.grad is not None and (p.dtype == torch.float32 or id(p) in _master_ids):
+                        cautious_snaps.append((p, p.detach().clone(), p.grad, lr_g, wd_g))
+        self.adam.step()
+        if self.cautious and cautious_snaps:
+            with torch.no_grad():
+                for p, pre_w, g_snap, lr_g, wd_g in cautious_snaps:
+                    pre_decayed = pre_w * (1.0 - lr_g * wd_g)
+                    adam_step = pre_decayed - p
+                    mask = (adam_step.float() * g_snap.float() > 0).to(p.dtype)
+                    mask = mask / mask.mean().clamp(min=0.25)
+                    p.copy_(pre_decayed - adam_step * mask)"""
+
+OLD_SD_SAVE = """        result = {"muon_bufs": [b.cpu() for b in self.muon_bufs], "muon_scales": list(self.muon_scales), "adam": self.adam.state_dict()}"""
+NEW_SD_SAVE = """        result = {"muon_bufs": [b.cpu() for b in self.muon_bufs], "muon_scales": list(self.muon_scales), "adam": self.adam.state_dict(), "adam_group_names": [list(g) for g in self._adam_group_names]}"""
+
+OLD_LOAD_NOGRAFT = """            if not graft:
+                self.adam.load_state_dict(sd["adam"])
+                return"""
+
+NEW_LOAD_NOGRAFT = """            if not graft:
+                old_adam = sd["adam"]
+                old_pgs = old_adam.get("param_groups", [])
+                if len(old_pgs) == len(self.adam.param_groups):
+                    self.adam.load_state_dict(old_adam)
+                    return
+                old_names = sd.get("adam_group_names")
+                if old_names is None and len(old_pgs) == 3 and len(self._adam_group_names) >= 4:
+                    # Migrate Leg-2 3-group checkpoint [adam_base, gate, parent_router] -> 4+ groups (with no_wd split out of adam_base)
+                    nowd_set = set(self._adam_group_names[-1]) if self.adam.param_groups[-1].get("group_name") == "no_wd" else set()
+                    old_names = [
+                        [n for n in (self._adam_group_names[0] + list(nowd_set)) if True] if False else
+                        [c for c in self.adam_names if c not in set(self._adam_group_names[1]) and c not in set(self._adam_group_names[2]) and not ("spinor_" in c)],
+                        list(self._adam_group_names[1]),
+                        list(self._adam_group_names[2]),
+                    ]
+                if old_names is not None and sum(len(g) for g in old_names) == sum(len(pg["params"]) for pg in old_pgs):
+                    old_state = old_adam.get("state", {})
+                    by_name = {}
+                    for opg, onames in zip(old_pgs, old_names):
+                        for oid, cname in zip(opg["params"], onames):
+                            if oid in old_state:
+                                by_name[cname] = old_state[oid]
+                    new_state = {}
+                    new_pgs = []
+                    nid = 0
+                    for gi, gnames in enumerate(self._adam_group_names):
+                        cpg = self.adam.param_groups[gi]
+                        nids = []
+                        for cname in gnames:
+                            nids.append(nid)
+                            if cname in by_name:
+                                new_state[nid] = by_name[cname]
+                            nid += 1
+                        npg = {k: v for k, v in cpg.items() if k != "params"}
+                        npg["params"] = nids
+                        new_pgs.append(npg)
+                    self.adam.load_state_dict({"state": new_state, "param_groups": new_pgs})
+                    print(f"[resume] Migrated AdamW {len(old_pgs)}->{len(new_pgs)} groups cleanly ({len(new_state)} param states)", flush=True)
+                    return
+                self.adam.load_state_dict(old_adam)
+                return"""
 
 OLD_GDN2_FLA = """            if self.gdn2_decoupled:
                 k_sc = k.float() * (2.0 * torch.sigmoid(self.gdn2_erase(x).float())).view(B, T, self.nh, self.hd)
@@ -249,48 +388,8 @@ NEW_XHC_DYN = """        _out = torch.einsum("btij,btjd->btid", T_mat.to(streams
         _r_out = _out.float().pow(2).mean(dim=(-2, -1), keepdim=True).sqrt().clamp_min(1e-6)
         return _out * (2.5 * _r_in / _r_out).clamp(max=1.0).to(_out.dtype)"""
 
-OLD_OPT_STEP = """                else:
-                    buf.mul_(self.momentum).add_(g)
-                    upd = orth_fn(g + self.momentum * buf, steps=steps)
-                if self.normuon:
-                    v_row = upd.float().pow(2).mean(dim=-1, keepdim=True)
-                    v_buf = self.normuon_v[i]
-                    v_dev = v_buf.to(p.device) if self.cpu_offload else v_buf
-                    v_dev.mul_(self.normuon_beta2).add_(v_row, alpha=1.0 - self.normuon_beta2)
-                    if self.cpu_offload:
-                        v_buf.copy_(v_dev.cpu())
-                    r_scale = torch.rsqrt(v_dev + 1e-8)
-                    r_scale = r_scale / r_scale.mean().clamp(min=1e-6)
-                    upd = (upd.float() * r_scale).to(upd.dtype)
-                if self.cautious:
-                    mask = (upd.float() * g.float() > 0).to(upd.dtype)
-                    if p.ndim == 3:
-                        mask = mask / mask.mean(dim=(-2, -1), keepdim=True).clamp(min=1e-3)
-                    else:
-                        mask = mask / mask.mean().clamp(min=1e-3)
-                    upd = upd * mask"""
-
-NEW_OPT_STEP = """                else:
-                    buf.mul_(self.momentum).add_(g)
-                    pre = g + self.momentum * buf
-                    if self.cautious:
-                        mask = (pre.float() * g.float() > 0).to(pre.dtype)
-                        if p.ndim == 3:
-                            mask = mask / mask.mean(dim=(-2, -1), keepdim=True).clamp(min=1e-3)
-                        else:
-                            mask = mask / mask.mean().clamp(min=1e-3)
-                        pre = pre * mask
-                    if self.normuon:
-                        v_row = pre.float().pow(2).mean(dim=-1, keepdim=True)
-                        v_buf = self.normuon_v[i]
-                        v_dev = v_buf.to(p.device) if self.cpu_offload else v_buf
-                        v_dev.mul_(self.normuon_beta2).add_(v_row, alpha=1.0 - self.normuon_beta2)
-                        if self.cpu_offload:
-                            v_buf.copy_(v_dev.cpu())
-                        r_scale = torch.rsqrt(v_dev + 1e-8)
-                        r_scale = r_scale / r_scale.mean(dim=-2, keepdim=True).clamp(min=1e-6)
-                        pre = (pre.float() * r_scale).to(pre.dtype)
-                    upd = orth_fn(pre, steps=steps)"""
+OLD_OPT_STEP = """                    r_scale = r_scale / r_scale.mean().clamp(min=1e-6)"""
+NEW_OPT_STEP = """                    r_scale = r_scale / r_scale.mean(dim=-2, keepdim=True).clamp(min=1e-6)"""
 
 
 def _live_train_running() -> bool:
@@ -318,8 +417,10 @@ def apply_patch(target: Path) -> dict:
         ("val_compiler_disable", OLD_VAL_LOOP, NEW_VAL_LOOP),
         ("val_compiler_end", OLD_VAL_END, NEW_VAL_END),
         ("bincount_router", OLD_BINCOUNT, NEW_BINCOUNT),
+        ("aproj_list", OLD_APROJ_LIST, NEW_APROJ_LIST),
         ("aproj_zero_wd", OLD_APROJ_INIT, NEW_APROJ_INIT),
-        ("pre_orth_cautious_normuon", OLD_OPT_STEP, NEW_OPT_STEP),
+        ("adam_nowd_groups", OLD_ADAM_GROUPS, NEW_ADAM_GROUPS),
+        ("normuon_per_expert_scale", OLD_OPT_STEP, NEW_OPT_STEP),
         ("moe_dead_zero_out_r", OLD_MOE_DEAD_ZERO, NEW_MOE_DEAD_ZERO),
         ("moe_dead_zero_out", OLD_MOE_OUT_TOP, NEW_MOE_OUT_TOP),
         ("moe_grouped_bincount_1", OLD_GROUPED_COUNTS_1, NEW_GROUPED_COUNTS_1),
@@ -327,12 +428,15 @@ def apply_patch(target: Path) -> dict:
         ("moe_else_alloc", OLD_MOE_ELSE_ALLOC, NEW_MOE_ELSE_ALLOC),
         ("moe_act_alloc", OLD_MOE_ACT_ALLOC, NEW_MOE_ACT_ALLOC),
         ("router_gpu_scatter", OLD_ROUTER_TOLIST, NEW_ROUTER_TOLIST),
-        ("cautious_no_grad_clone", OLD_CAUTIOUS_CLONE, NEW_CAUTIOUS_CLONE),
+        ("cautious_bf16_catapult_fix", OLD_CAUTIOUS_BF16, NEW_CAUTIOUS_BF16),
+        ("adam_sd_save_names", OLD_SD_SAVE, NEW_SD_SAVE),
+        ("adam_load_group_migrate", OLD_LOAD_NOGRAFT, NEW_LOAD_NOGRAFT),
+        ("val_slice_match_k2", OLD_VAL_SLICE_1, NEW_VAL_SLICE_1),
+        ("val_slice_match_k13", OLD_VAL_SLICE_2, NEW_VAL_SLICE_2),
         ("muon_sr_apply_helper", OLD_MUON_SR_HELPER, NEW_MUON_SR_HELPER),
         ("muon_sr_compile_init", OLD_MUON_SR_INIT, NEW_MUON_SR_INIT),
         ("muon_sr_fastpath", OLD_MUON_SR_FASTPATH, NEW_MUON_SR_FASTPATH),
         ("cuda_tf32_epilogue", OLD_CUDA_TF32, NEW_CUDA_TF32),
-        ("pinned_h2d_shard", OLD_PIN_MEM, NEW_PIN_MEM),
         ("gdn2_smooth_cap_fla", OLD_GDN2_FLA, NEW_GDN2_FLA),
         ("gdn2_smooth_cap_py", OLD_GDN2_PY, NEW_GDN2_PY),
         ("xhc_lcmhc_guard_static", OLD_XHC_STATIC, NEW_XHC_STATIC),
@@ -380,6 +484,23 @@ def run_self_test() -> dict:
             assert torch.isfinite(loss)
             loss.backward()
             opt.step(lr_scale=1.0)
+        # Verify 3-group -> 4-group Leg-2 -> Leg-3 AdamW resume migration + force_eager stance
+        with torch.compiler.set_stance("force_eager"):
+            m.eval()
+            _ = m.forward_loss(idx, tgt, eval_passes=1)
+            m.train()
+        sd_cur = opt.state_dict()
+        # Simulate Leg-2 3-group checkpoint (merge no_wd back into adam_base)
+        old_adam = sd_cur["adam"]
+        old_pgs = old_adam["param_groups"]
+        if len(old_pgs) == 4:
+            sim_pgs = [dict(old_pgs[0]), dict(old_pgs[1]), dict(old_pgs[2])]
+            sim_pgs[0]["params"] = list(old_pgs[0]["params"]) + list(old_pgs[3]["params"])
+            sd_sim = dict(sd_cur)
+            sd_sim["adam"] = {"state": old_adam["state"], "param_groups": sim_pgs}
+            sd_sim.pop("adam_group_names", None)
+            opt2 = mod.HybridMuonAdamW(m, muon_lr=0.015, adam_lr=3e-4, adam_master="all", polar_express=True, normuon=True, cautious=True, gate_lr_mult=10.0, include_frozen_routers=True)
+            opt2.load_state_dict(sd_sim)
         res = {"LEG3_MASTER_PATCH_SELF_TEST": "PASS", **info, "loss": round(float(loss.item()), 4), "zero_wd_groups": zero_groups}
         print(json.dumps(res))
         return res

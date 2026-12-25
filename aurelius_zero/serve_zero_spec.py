@@ -290,16 +290,16 @@ def _attn_step_cached(
     sin = mix._rope_sin[0, 0, pos_ids].unsqueeze(0).unsqueeze(1).to(q.dtype)
     q = apply_rotary_emb(q, cos, sin)
     k = apply_rotary_emb(k, cos, sin)
-    if getattr(mix, "gqa_log_scaling_alpha", 0.0) > 0.0:
-        n_floor = float(getattr(mix, "gqa_log_scaling_n_floor", 2048))
-        scale_t = (1.0 + float(mix.gqa_log_scaling_alpha) * torch.log((pos_ids.float() + 1.0).clamp(min=1.0) / n_floor)).clamp(min=1.0)
-        q = q * scale_t.view(1, 1, T, 1).to(q.dtype)
     qk_cap = float(getattr(mix, "qk_l2_clip_threshold", 0.0))
     if qk_cap > 0.0:
         qn = q.float().norm(dim=-1, keepdim=True).clamp(min=1e-6)
         kn = k.float().norm(dim=-1, keepdim=True).clamp(min=1e-6)
         q = (q.float() * (qk_cap / qn).clamp(max=1.0)).to(q.dtype)
         k = (k.float() * (qk_cap / kn).clamp(max=1.0)).to(k.dtype)
+    if getattr(mix, "gqa_log_scaling_alpha", 0.0) > 0.0:
+        n_floor = float(getattr(mix, "gqa_log_scaling_n_floor", 2048))
+        scale_t = (1.0 + float(mix.gqa_log_scaling_alpha) * torch.log((pos_ids.float() + 1.0).clamp(min=1.0) / n_floor)).clamp(min=1.0)
+        q = q * scale_t.view(1, 1, T, 1).to(q.dtype)
     if key in cache.attn_k:
         k_all = torch.cat([cache.attn_k[key], k], dim=2)
         v_all = torch.cat([cache.attn_v[key], v], dim=2)
@@ -372,6 +372,8 @@ def forward_stage1_memo(
     if tx is not None:
         tx.idx_eng = idx_eng.detach()
         tx.p_tail_len = p_tail_len
+    elif m.engram is not None:
+        cache.prev_toks = idx_eng[:, -4:].detach()
     p_end = m.cfg.loop_prelude if m.cfg.loop_core > 0 else m.cfg.n_layers
     c_end = (p_end + m.cfg.loop_core) if m.cfg.loop_core > 0 else m.cfg.n_layers
     for bi in range(c_end):
@@ -666,7 +668,8 @@ def cascade_pm_ssd_generate(
                 accepted += 1
             gen.append(x_next)
             anchor = x_next
-        ctx_h = s2_h[:, min(n_acc_cached, s2_h.shape[1] - 1), :]
+        # Incorporate anchor token into ctx_h so the next draft does not lag by 1 token
+        ctx_h = s2_h[:, min(n_acc_cached, s2_h.shape[1] - 1), :] + m.emb(anchor[:, 0])
     dt = max(1e-6, time.time() - t0)
     return torch.cat([prompt_ids] + gen[:max_new_tokens], dim=1), {
         "tok_per_s": round(max_new_tokens / dt, 2),
@@ -785,7 +788,7 @@ def bd_speculative_generate(
             if next_tok is None:
                 next_tok = v_logits[:, base + g_cur, :].argmax(dim=-1, keepdim=True)
             seq = torch.cat([seq, next_tok], dim=1)
-        ctx_h = v_h[:, min(base + n_acc, v_h.shape[1] - 1), :]
+        ctx_h = v_h[:, -1, :]
     dt = max(1e-6, time.time() - t0)
     return seq[:, : prompt_len + max_new_tokens], {
         "tok_per_s": round(max_new_tokens / dt, 2),
@@ -1256,8 +1259,8 @@ def verify_tree_theorem3(
                 parent_node = node_idx
             else:
                 res_p = p_v.clone()
-                for s_tok, s_q in sibs:
-                    res_p[s_tok] = max(0.0, float(res_p[s_tok].item()) - float(s_q))
+                # Subtract only the tested spine candidate's draft probability to preserve exact residual mass
+                res_p[d_tok] = max(0.0, float(res_p[d_tok].item()) - q_d)
                 s_sum = float(res_p.sum().item())
                 res_p = (res_p / s_sum) if s_sum > 1e-12 else p_v
                 accepted.append(int(torch.multinomial(res_p, 1).item()))

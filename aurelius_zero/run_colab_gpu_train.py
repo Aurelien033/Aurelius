@@ -12,14 +12,27 @@ from pathlib import Path
 def latest_ckpt() -> Path:
     s2 = Path("/home/aurelien033/aurelius_zero/runs/stage2_v2_10b_loop2_xhc")
     if s2.exists():
-        final_st = s2 / "ckpt_final" / "model.safetensors"
-        if final_st.is_file():
-            return final_st
-        ckpts = sorted(s2.glob("ckpt_step_*"), key=lambda p: int(p.name.split("_")[-1]))
-        for p in reversed(ckpts):
-            st = p / "model.safetensors"
-            if st.is_file():
-                return st
+        cands = []
+        for d in [s2 / "ckpt_final", *s2.glob("ckpt_step_*")]:
+            st = d / "model.safetensors"
+            if not st.is_file():
+                continue
+            step = -1
+            meta_p = d / "meta.json"
+            if meta_p.is_file():
+                try:
+                    step = int(json.loads(meta_p.read_text()).get("step", -1))
+                except Exception:
+                    step = -1
+            if step < 0 and d.name.startswith("ckpt_step_"):
+                try:
+                    step = int(d.name.split("_")[-1])
+                except Exception:
+                    step = -1
+            cands.append((step, st.stat().st_mtime, st))
+        if cands:
+            cands.sort(key=lambda x: (x[0], x[1]))
+            return cands[-1][2]
         up_st = s2 / "stage1_upcycled_4b_28exp" / "model.safetensors"
         if up_st.is_file():
             return up_st
@@ -41,8 +54,8 @@ def main() -> None:
     ckpt = latest_ckpt()
     if args.chain_from:
         cand = Path("/home/aurelien033/aurelius_zero/diloco_branches") / args.chain_from / "model.safetensors"
-        if cand.is_file():
-            ckpt = cand
+        assert cand.is_file(), f"Missing --chain-from checkpoint: {cand}"
+        ckpt = cand
     out_dir = Path("/home/aurelien033/aurelius_zero/diloco_branches") / args.job_id
     out_dir.mkdir(parents=True, exist_ok=True)
     cmd = [

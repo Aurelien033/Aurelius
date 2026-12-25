@@ -1,0 +1,25 @@
+{
+  "job_id": "kaggle_v2_fenchel_fwpkm_engram_20261225",
+  "status": "ok",
+  "arms": {
+    "base_gdn": {
+      "val_L256": 4.3096,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.83763,
+      "tok_per_s": 26776.0
+    },
+    "static_engram": {
+      "val_L256": 4.28582,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.80909,
+      "tok_per_s": 28559.1
+    },
+    "fenchel_fwpkm": {
+      "val_L256": 4.31272,
+      "dataset": "train_0025.bin",
+      "val_L512": 3.83974,
+      "tok_per_s": 25615.0
+    }
+  },
+  "peak_mem_gb": 1.639
+}

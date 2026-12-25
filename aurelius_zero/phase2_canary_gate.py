@@ -33,7 +33,7 @@ def evaluate_canary(
     leg1_final_loss: float,
     min_steps: int = 20,
     min_tps: float = 1800.0,
-    strict_telemetry: bool = False,
+    strict_telemetry: bool = True,
     ckpt_dir: Path | None = None,
     val_shard: Path | None = None,
 ) -> dict:
@@ -61,8 +61,8 @@ def evaluate_canary(
     steps = [int(r["step"]) for r in canary]
     mono = all(steps[i] < steps[i + 1] for i in range(len(steps) - 1))
     n_adv = len(steps)
-    sc_p0 = canary[-1].get("split_cut_p0_active_frac", 1.0)
-    sc_p1 = canary[-1].get("split_cut_p1_active_frac", 1.0)
+    sc_p0 = canary[-1].get("split_cut_p0_active_frac")
+    sc_p1 = canary[-1].get("split_cut_p1_active_frac")
     geom_info = {}
     router_info = {}
     if ckpt_dir is not None and ckpt_dir.exists():
@@ -76,7 +76,11 @@ def evaluate_canary(
         router_info = eval_moe_router_health(m)
         sc_p0 = router_info.get("split_cut_p0_active_frac", sc_p0)
         sc_p1 = router_info.get("split_cut_p1_active_frac", sc_p1)
-    g2_ok = mono and (n_adv >= min_steps) and (float(sc_p0) == 1.0) and (float(sc_p1) >= 0.95)
+    if sc_p0 is None or sc_p1 is None:
+        sc_ok = not strict_telemetry
+    else:
+        sc_ok = (float(sc_p0) == 1.0) and (float(sc_p1) >= 0.95)
+    g2_ok = mono and (n_adv >= min_steps) and sc_ok
 
     # Gate 3: Core sigma_max bounds
     smax = geom_info.get("core_max_sigma_max", canary[-1].get("core_max_sigma_max"))
@@ -176,7 +180,14 @@ def run_self_test() -> dict:
         assert not res_f["gates"]["step_continuity_and_split_cut"]["pass"]
         assert not fail_gate.exists()
 
-    out = {"PHASE2_CANARY_GATE_SELF_TEST": "PASS", "pass_case": "PASS", "fail_case_blocked": True}
+        # Fail-closed check: missing telemetry must FAIL under default strict_telemetry=True
+        null_metrics = td_p / "null.jsonl"
+        null_rows = [{k: v for k, v in r.items() if k not in ("core_max_sigma_max", "router_ent", "split_cut_p0_active_frac")} for r in pass_rows]
+        null_metrics.write_text("\n".join(json.dumps(r) for r in null_rows) + "\n")
+        res_n = evaluate_canary(null_metrics, leg1_final_loss=2.10, min_steps=20)
+        assert not res_n["all_pass"], "Expected FAIL on missing telemetry!"
+
+    out = {"PHASE2_CANARY_GATE_SELF_TEST": "PASS", "pass_case": "PASS", "fail_case_blocked": True, "null_telemetry_blocked": True}
     print(json.dumps(out))
     return out
 

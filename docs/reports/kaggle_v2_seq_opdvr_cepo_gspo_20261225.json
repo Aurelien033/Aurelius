@@ -1,0 +1,28 @@
+{
+  "job_id": "kaggle_v2_seq_opdvr_cepo_gspo_20261225",
+  "status": "ok",
+  "elapsed_s": 21.4,
+  "arms": {
+    "sft_only": {
+      "val_nll": 5.39478,
+      "teacher_kl": 24.19986,
+      "dataset": "train_0013.bin"
+    },
+    "seq_opd_then_drgrpo": {
+      "val_nll": 5.94506,
+      "teacher_kl": 20.14487,
+      "dataset": "train_0013.bin"
+    },
+    "seq_opd_then_gspo": {
+      "val_nll": 5.92645,
+      "teacher_kl": 20.90668,
+      "dataset": "train_0013.bin"
+    },
+    "seq_opd_cepo_then_gspo": {
+      "val_nll": 5.92639,
+      "teacher_kl": 20.89768,
+      "dataset": "train_0013.bin"
+    }
+  },
+  "peak_mem_gb": 1.745
+}

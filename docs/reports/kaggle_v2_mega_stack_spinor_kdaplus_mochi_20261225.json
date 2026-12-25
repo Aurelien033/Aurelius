@@ -1,0 +1,31 @@
+{
+  "job_id": "kaggle_v2_mega_stack_spinor_kdaplus_mochi_20261225",
+  "status": "ok",
+  "arms": {
+    "base_gdn": {
+      "val_L256": 5.1743,
+      "dataset": "train_0013.bin",
+      "val_L512": 5.01835,
+      "tok_per_s": 25976.2
+    },
+    "spinor_kdaplus_trap_mimo": {
+      "val_L256": 5.14435,
+      "dataset": "train_0013.bin",
+      "val_L512": 4.94647,
+      "tok_per_s": 26760.7
+    },
+    "mochi_sconv3_qk166_hbhead": {
+      "val_L256": 5.26887,
+      "dataset": "train_0013.bin",
+      "val_L512": 5.16456,
+      "tok_per_s": 24503.1
+    },
+    "mega_stack_all": {
+      "val_L256": 5.37991,
+      "dataset": "train_0013.bin",
+      "val_L512": 5.2035,
+      "tok_per_s": 26876.8
+    }
+  },
+  "peak_mem_gb": 1.58
+}

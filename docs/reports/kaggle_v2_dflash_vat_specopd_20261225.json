@@ -1,0 +1,32 @@
+{
+  "job_id": "kaggle_v2_dflash_vat_specopd_20261225",
+  "status": "ok",
+  "elapsed_s": 14.9,
+  "arms": {
+    "dflash_hfinal_ce": {
+      "accept_rate": 0.3043,
+      "mean_accept_len": 0.4375,
+      "accepted": 14,
+      "total": 46,
+      "dataset": "train_0025.bin",
+      "final_loss": 7.16621
+    },
+    "dflash_hfinal_vat": {
+      "accept_rate": 0.434,
+      "mean_accept_len": 0.7188,
+      "accepted": 23,
+      "total": 53,
+      "dataset": "train_0025.bin",
+      "final_loss": 6.56889
+    },
+    "dflash_hfinal_specopd_kl": {
+      "accept_rate": 0.4918,
+      "mean_accept_len": 0.9375,
+      "accepted": 30,
+      "total": 61,
+      "dataset": "train_0025.bin",
+      "final_loss": 6.56701
+    }
+  },
+  "peak_mem_gb": 0.715
+}

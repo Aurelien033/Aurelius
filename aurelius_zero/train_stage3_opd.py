@@ -424,6 +424,8 @@ def main() -> None:
     ap.add_argument("--opd-topk", type=int, default=64)
     ap.add_argument("--opd-temp", type=float, default=1.0)
     ap.add_argument("--opd-reverse", action="store_true")
+    ap.add_argument("--cepo-entropy-floor", type=float, default=0.0)
+    ap.add_argument("--n-passes", type=int, default=2)
     ap.add_argument("--opd-mode", choices=("skewed_rkl", "jsd", "rkl", "fkl"), default="skewed_rkl")
     ap.add_argument("--opd-skew-alpha", type=float, default=0.1)
     ap.add_argument("--opd-gated", action="store_true", default=True)
@@ -450,7 +452,7 @@ def main() -> None:
         dtype=(torch.bfloat16 if device == "cuda" else torch.float32),
     )
     print(json.dumps({"load_keys": load_report["loaded_keys"], "n_experts": cfg.n_experts, "parent_experts": cfg.parent_experts}), flush=True)
-    attach_all_linear_lora(m, args.lora_rank, expert_rank=args.expert_rank, per_pass_lora=args.per_pass_lora, n_passes=3)
+    attach_all_linear_lora(m, args.lora_rank, expert_rank=args.expert_rank, per_pass_lora=args.per_pass_lora, n_passes=args.n_passes)
     trainable = [p for p in m.parameters() if p.requires_grad]
     if args.opt == "lora_muon":
         from lora_muon import LoRAMuon
@@ -469,7 +471,7 @@ def main() -> None:
     stride = eff_seq + 1
     n = len(arr) // stride
     gacc = max(1, int(args.grad_accum))
-    opd_mode = "rkl" if (args.opd_reverse and args.opd_mode == "rkl") else args.opd_mode
+    opd_mode = "rkl" if args.opd_reverse else args.opd_mode
     m.train()
     for step in range(args.steps):
         if step < args.warmup_steps:
@@ -485,7 +487,7 @@ def main() -> None:
         for ga in range(gacc):
             i = ((step * gacc + ga) * args.bs) % max(1, n - args.bs)
             b = torch.from_numpy(np.array(arr[i * stride : (i + args.bs) * stride], dtype=np.int64).reshape(args.bs, stride)).to(device)
-            l_p3 = forward_logits(m, b[:, :-1], n_passes=3, act_ckpt=args.act_ckpt).float()
+            l_p3 = forward_logits(m, b[:, :-1], n_passes=args.n_passes, act_ckpt=args.act_ckpt).float()
             ce_p3 = F.cross_entropy(l_p3.reshape(-1, cfg.vocab_size), b[:, 1:].reshape(-1), ignore_index=-100)
             (ce_p3 / float(gacc)).backward()
             l_p3_det = l_p3.detach()
@@ -500,6 +502,10 @@ def main() -> None:
                 mode=opd_mode, skew_alpha=args.opd_skew_alpha, token_weights=w_gate,
             )
             loss_p1 = (args.p1_weight * ce_p1 + args.opd_weight * kl_p1_p3) / float(gacc)
+            if args.cepo_entropy_floor > 0.0:
+                p_s1 = F.softmax(l_p1[:, :, : min(256, cfg.vocab_size)], dim=-1)
+                ent_s1 = -(p_s1 * p_s1.clamp_min(1e-12).log()).sum(dim=-1).mean()
+                loss_p1 = loss_p1 + (args.cepo_entropy_floor * F.relu(1.0 - ent_s1)) / float(gacc)
             loss_p1.backward()
             step_loss += (ce_p3_val / float(gacc)) + float(loss_p1.item())
             step_kl += float(kl_p1_p3.item()) / float(gacc)

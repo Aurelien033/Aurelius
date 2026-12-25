@@ -287,7 +287,7 @@ def merge_diloco(
                         raise ValueError(f"Outer state shape mismatch for {ck}: {tuple(v.shape)} != {tuple(avg_d.shape)}")
                     v = v.float()
                     v = outer_mom * v + avg_d
-                    new_v[ck] = v.bfloat16() if v.numel() > 0 else v
+                    new_v[ck] = v.float() if v.numel() > 0 else v
                     nesterov_d = avg_d if is_round1 else (avg_d + outer_mom * v)
                     eff_lr = outer_lr
                     if snr_opt_lr and n >= 2:
@@ -313,6 +313,12 @@ def merge_diloco(
         finally:
             for fb in f_branches:
                 fb.__exit__(None, None, None)
+            for fh in orig_handles.values():
+                if fh is not None and hasattr(fh, "__exit__"):
+                    fh.__exit__(None, None, None)
+            for eh in ef_handles:
+                if eh is not None and hasattr(eh, "__exit__"):
+                    eh.__exit__(None, None, None)
 
     norms = [round(x ** 0.5, 6) for x in branch_l2]
     pairwise_cosines = {}
@@ -323,7 +329,11 @@ def merge_diloco(
     mean_cos = round(sum(pairwise_cosines.values()) / max(1, len(pairwise_cosines)), 6) if pairwise_cosines else None
     implied_nsr = round(1.0 / mean_cos - 1.0, 4) if (mean_cos is not None and mean_cos > 1e-6) else None
     rec_max_lr = round(min(1.5, 2.0 * max(0.0, mean_cos)), 4) if mean_cos is not None else None
-    snr_opt = round(max(0.05, min(1.0, (n * max(0.0, mean_cos)) / max(1e-6, 1.0 + (n - 1) * max(0.0, mean_cos)))), 4) if (mean_cos is not None and n >= 2) else None
+    if mean_cos is not None and n >= 2:
+        snr_raw = (n * max(0.0, mean_cos)) / max(1e-6, 1.0 + (n - 1) * max(0.0, mean_cos))
+        snr_opt = round(min(snr_raw, max(0.005, rec_max_lr if rec_max_lr is not None else 1.0)), 4)
+    else:
+        snr_opt = None
     if snr_opt_lr and snr_opt is not None and not diagnostics_only and not hyperball_swa:
         # Re-run merge using exact SNR-optimal outer_lr when requested
         return merge_diloco(
@@ -335,6 +345,7 @@ def merge_diloco(
             weighting=weighting, min_cosine=min_cosine, allow_low_cosine=allow_low_cosine,
             polar_cautious=polar_cautious, sparse_k_frac=sparse_k_frac, sparse_2bit=sparse_2bit,
             diagnostics_only=False, hyperball_swa=False, snr_opt_lr=False,
+            branch_staleness=branch_staleness, cgad_lambda=cgad_lambda, error_feedback_dir=error_feedback_dir,
         )
     if n >= 2 and min_cosine > -1.0 and mean_cos is not None and mean_cos < min_cosine and not allow_low_cosine:
         raise ValueError(f"DiLoCo cosine safety gate tripped: mean_pairwise_cosine={mean_cos:.6f} < min_cosine={min_cosine:.6f}")

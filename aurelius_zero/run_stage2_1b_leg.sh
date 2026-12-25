@@ -25,7 +25,7 @@ STAGE2_ACT_CKPT_POLICY="${STAGE2_ACT_CKPT_POLICY:-knapsack}"
 V2_FLAGS=""
 if [ "${STAGE2_V2_UPCYCLE:-1}" = "1" ]; then
   if [ "$STAGE2_PROFILE" = "lean" ]; then
-    V2_FLAGS="--normuon --polar-express --muon-sr --ssbr-eta 2e-3 --ssbr-every 10 --adaptive-ssbr --expert-equinorm-wd 0.05 --attn-diff-gate --gdn-gate-thermostat 1e-3 --self-kd-stride 4"
+    V2_FLAGS="--normuon --polar-express --muon-sr --ssbr-eta 2e-3 --ssbr-every 10 --adaptive-ssbr --expert-equinorm-wd 0.05 --attn-diff-gate --gdn-gate-thermostat 0.0 --self-kd-stride 4"
     if [ "$STAGE2_SEQ_LEN" -eq 2048 ]; then
       STAGE2_MBS="${STAGE2_MBS_OVERRIDE:-16}"
       STAGE2_GACC="${STAGE2_GACC_OVERRIDE:-2}"
@@ -84,8 +84,8 @@ fi
 SHARD_SWITCH_FLAG=""
 if [ -n "${STAGE2_SHARDS_OVERRIDE:-}" ]; then
   SHARDS_DIR="$STAGE2_SHARDS_OVERRIDE"
-elif [ "$LEG_NUM" -ge 7 ] && [ -f "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v4_hq_anneal/manifest.json" ] && [ "$(ls "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v4_hq_anneal"/train_*.bin 2>/dev/null | wc -l)" -ge 40 ]; then
-  SHARDS_DIR="/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v4_hq_anneal"
+elif [ "$LEG_NUM" -ge 7 ] && [ -f "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v7_anneal/manifest.json" ] && [ "$(ls "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v7_anneal"/train_*.bin 2>/dev/null | wc -l)" -ge 40 ]; then
+  SHARDS_DIR="/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v7_anneal"
   SHARD_SWITCH_FLAG="--allow-shard-switch --rho1-keep-frac 0.65"
 elif [ "$LEG_NUM" -ge 7 ] && [ -f "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_anneal/manifest.json" ] && [ "$(ls "/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_anneal"/train_*.bin 2>/dev/null | wc -l)" -ge 40 ]; then
   SHARDS_DIR="/media/aurelien033/T7 Shield/aurelius_zero_shards_stage2_v3_anneal"
@@ -159,7 +159,7 @@ if [ -n "${STAGE2_ACT_CKPT_FRAC:-}" ]; then
 fi
 STAGE2_LEG5_PROMOTIONS="${STAGE2_LEG5_PROMOTIONS:-1}"
 if [ "$LEG_NUM" -ge 5 ] && [ "$STAGE2_LEG5_PROMOTIONS" = "1" ]; then
-  CURRICULUM_FLAGS="$CURRICULUM_FLAGS --relph-symploop --allow-optin-graft"
+  CURRICULUM_FLAGS="$CURRICULUM_FLAGS --relph-symploop --post-coda-aux --allow-optin-graft"
 fi
 
 echo "[stage2-leg${LEG_NUM}] Target=${TARGET_STEPS}/${TOTAL_STEPS} curriculum=${STAGE2_CURRICULUM} flags: $FLAGS $CURRICULUM_FLAGS $RESUME_OR_INIT"
@@ -186,7 +186,7 @@ exec /home/aurelien033/.venvs/q35/bin/python -I -u /home/aurelien033/aurelius_ze
   --topk1-ste \
   --grouped-moe \
   --skip-expert-tau 0.005 \
-  --adam-master selective \
+  --adam-master all \
   --doc-mask \
   --decoupled-clip \
   --qk-l2-clip-threshold 23.7 \
@@ -224,8 +224,8 @@ exec /home/aurelien033/.venvs/q35/bin/python -I -u /home/aurelien033/aurelius_ze
   --adam-beta1 0.75 \
   --muon-wd 0.005 \
   --adam-wd 0.03 \
-  --ns-steps 4 \
-  --ns-steps-cooldown 4 \
+  --ns-steps 5 \
+  --ns-steps-cooldown 5 \
   --lr-schedule wsd \
   --warmup-steps 500 \
   --val-every "${STAGE2_VAL_EVERY_OVERRIDE:-250}" \
